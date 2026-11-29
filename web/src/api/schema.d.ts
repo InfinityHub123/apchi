@@ -1658,8 +1658,15 @@ export interface components {
              *     Verification **stops at the first failure**, so at most one check is `failed` and everything after it is `not_reached` rather than passed or failed. That is not a gap in the record: there is no point asking a broken Cluster the next question, and Auto Rollback is waiting on the answer.
              *
              *     This Apply's own Verification only. Auto Rollback verifies again against the configuration it restored, which is a different question and is reported by `rollback`.
+             *
+             *     With several clusters, each is verified in its turn and this holds the checks of the last one verified -- on a failure, the cluster that failed. `verification_cluster` names it.
              */
             verification?: components["schemas"]["CheckResult"][];
+            /**
+             * Verification Cluster
+             * @description Which cluster `verification` is from, when there is more than one. Null with one cluster, and before any Verification has run.
+             */
+            verification_cluster?: string | null;
             /**
              * Warnings
              * @description What Validation found worth saying and not worth refusing over. An Apply that succeeded with warnings succeeded: these are reported so an Operator can see them next to the Apply that carried them, rather than having to run a separate Validation to find out. A Catalog the probe could not connect to is the one case today (§6).

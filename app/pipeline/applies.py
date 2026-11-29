@@ -181,7 +181,17 @@ class ApplyRecord(BaseModel):
             "question, and Auto Rollback is waiting on the answer.\n\n"
             "This Apply's own Verification only. Auto Rollback verifies again against the "
             "configuration it restored, which is a different question and is reported by "
-            "`rollback`."
+            "`rollback`.\n\n"
+            "With several clusters, each is verified in its turn and this holds the checks of "
+            "the last one verified -- on a failure, the cluster that failed. "
+            "`verification_cluster` names it."
+        ),
+    )
+    verification_cluster: str | None = Field(
+        default=None,
+        description=(
+            "Which cluster `verification` is from, when there is more than one. Null with one "
+            "cluster, and before any Verification has run."
         ),
     )
     base_snapshot: int | None = None
@@ -330,12 +340,19 @@ class ApplyStore:
             {"$set": {"failures": [failure.model_dump(mode="json") for failure in failures]}},
         )
 
-    async def record_verification(self, apply_id: str, checks: Sequence[CheckResult]) -> None:
-        """Which checks ran and how they came out. Written on both paths, because the
-        failing one is where this is read."""
+    async def record_verification(
+        self, apply_id: str, checks: Sequence[CheckResult], cluster: str | None = None
+    ) -> None:
+        """Which checks ran and how they came out, and on which cluster. Written on both paths,
+        because the failing one is where this is read."""
         await self._collection.update_one(
             {"_id": apply_id},
-            {"$set": {"verification": [check.model_dump(mode="json") for check in checks]}},
+            {
+                "$set": {
+                    "verification": [check.model_dump(mode="json") for check in checks],
+                    "verification_cluster": cluster,
+                }
+            },
         )
 
     async def fail(self, apply_id: str, reason: str) -> None:
@@ -549,7 +566,7 @@ class ApplyRunner:
                                 # Each cluster's, as it is verified: on a failure, the record
                                 # is left holding the checks of the cluster that failed.
                                 await self._store.record_verification(
-                                    apply_id, engine.verification()
+                                    apply_id, engine.verification(), member if named else None
                                 )
                     except Exception as exc:
                         if attempt == attempts:
@@ -582,8 +599,13 @@ class ApplyRunner:
             logger.exception("apply failed")
             # Before anything else in this handler: a failed Verification is the most likely
             # reason to be here, and which check failed is what the record has to carry once
-            # Auto Rollback has moved the Cluster on.
-            await self._store.record_verification(apply_id, engine.verification())
+            # Auto Rollback has moved the Cluster on. Only then: failing in another stage, the
+            # engine still holds the checks of a cluster before this one, which passed, and
+            # recording them now would put them under the failure.
+            if reached is Stage.VERIFYING:
+                await self._store.record_verification(
+                    apply_id, engine.verification(), failing if named else None
+                )
             if isinstance(exc, ValidationFailed):
                 await self._store.record_failures(apply_id, exc.failures)
             reason = f"{type(exc).__name__}: {exc}"
