@@ -28,12 +28,13 @@ with the client, so it could not follow without being rebuilt, and a CA reloaded
 destinations and not others splits trust, which is the failure this module exists to
 prevent. See `rotated` for how an Admin finds out.
 
-Both the bundle and MongoDB's joined certificate are written with `mkstemp`, so this module needs a
-**writable temporary directory**. A container hardened with `readOnlyRootFilesystem: true` would
-fail at startup; the chart does not set it, and a deployment that wants to would have to mount an
-`emptyDir` over the temporary directory.
+Both the bundle and MongoDB's joined certificate are written with `mkstemp`, and removed when
+the process exits, so this module needs a **writable temporary directory**. A container hardened
+with `readOnlyRootFilesystem: true` would fail at startup; the chart does not set it, and a
+deployment that wants to would have to mount an `emptyDir` over the temporary directory.
 """
 
+import atexit
 import hashlib
 import logging
 import ssl
@@ -117,6 +118,23 @@ def _describe(path: str, content: bytes) -> _Material:
     return _Material(digest, certificate.subject.rfc4514_string(), expires)
 
 
+def _temporary(prefix: str) -> tuple[int, str]:
+    """A new private file, removed when the process exits.
+
+    Removed at exit, not when its last reader is done: the clients that read these paths keep
+    reading them for the life of the process. A process that is killed leaves them, as a
+    container's exit takes them with it.
+    """
+    handle, path = mkstemp(prefix=prefix, suffix=".pem")
+    atexit.register(_remove, path)
+    return handle, path
+
+
+def _remove(path: str) -> None:
+    with suppress(FileNotFoundError):
+        Path(path).unlink()
+
+
 @cache
 def bundled_ca(ca_file: str | None) -> str | None:
     """The public trust store and `ca_file` in one file, or None to leave a client's default.
@@ -126,8 +144,9 @@ def bundled_ca(ca_file: str | None) -> str | None:
     PyMongo. Only a configured CA makes those two agree, and only then is it worth a file.
 
     Cached, so the bundle is built once per path for the life of the process. The result is
-    a public certificate list and nothing secret, so it is written 0644 and left for the
-    container's exit to remove.
+    a public certificate list and nothing secret, so it is written 0644. It is removed when the
+    process exits: outside a container -- tier 1 runs Apchi hundreds of times -- nothing else
+    would.
     """
     if ca_file is None:
         return None
@@ -139,7 +158,7 @@ def bundled_ca(ca_file: str | None) -> str | None:
             f"Apchi cannot start: {ca_file} does not exist. It comes from ca_file -- under "
             "Helm, caBundle naming a key its Secret or ConfigMap does not hold."
         )
-    handle, path = mkstemp(prefix="apchi-ca-", suffix=".pem")
+    handle, path = _temporary("apchi-ca-")
     with open(handle, "wb") as bundle:
         bundle.write(Path(certifi.where()).read_bytes())
         bundle.write(b"\n")
@@ -166,7 +185,7 @@ def combined(certificate_file: str | None, key_file: str | None) -> str | None:
     if certificate_file is None or key_file is None:
         return None
     parts = (_read(certificate_file).strip(), _read(key_file).strip())
-    handle, path = mkstemp(prefix="apchi-mongo-", suffix=".pem")
+    handle, path = _temporary("apchi-mongo-")
     with open(handle, "wb") as destination:
         destination.write(b"\n".join(parts) + b"\n")
     return path
