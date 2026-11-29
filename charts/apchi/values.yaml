@@ -142,11 +142,10 @@ expose:
     tlsSecret: ""
     annotations: {}
   trino:
+    # Each cluster's host. {cluster} stands for its letter (a, b, c; a when there is one):
+    # datafactory-{cluster}.west.company.com. Without it, several clusters get -a, -b after the
+    # first label (trino.example.com: trino-a.example.com), and one cluster this host as it is.
     host: ""
-    # Each cluster's host, with {cluster} for its letter (a, b, c; a when there is one), when
-    # the default does not fit -- a regional domain, say: datafactory-{cluster}.west.company.com.
-    # Empty puts -a, -b after the first label of host. Unused without a host.
-    clusterHost: ""
     # edge | passthrough | reencrypt. passthrough and reencrypt need trino.https. Behind
     # edge or reencrypt Trino is told to trust X-Forwarded-Proto, or it sees plain HTTP from
     # the router and refuses password and OAuth authentication.
@@ -618,8 +617,9 @@ alertWebhookUrl: ""
 gateway:
   secretName: trino-gateway
   # The routing group every cluster's backend joins -- shared by every install that serves the
-  # same clients, across regions. Empty is the first label of expose.trino.host, or trino.name
-  # when Trino is not exposed.
+  # same clients, across regions. Empty is the first label of expose.trino.host without its
+  # {cluster} -- datafactory for datafactory-{cluster}.west.company.com -- or trino.name when
+  # Trino is not exposed.
   routingGroup: ""
   # Each cluster's backend name, with {cluster} for its letter: datafactory-{cluster}.west. It
   # is the Gateway's key, so it must be unique across every install the Gateway fronts. Empty

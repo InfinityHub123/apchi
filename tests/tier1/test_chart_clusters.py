@@ -281,7 +281,7 @@ def test_regions_share_a_routing_group_with_backends_and_hosts_named_by_template
     documents = _render(
         *REGIONAL,
         "--set",
-        "expose.trino.clusterHost=datafactory-{cluster}.west.company.com",
+        "expose.trino.host=datafactory-{cluster}.west.company.com",
         "--set",
         "gateway.backendName=datafactory-{cluster}.west",
     )
@@ -320,14 +320,26 @@ def test_the_routing_group_can_be_named_outright() -> None:
     assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "analytics"
 
 
-def test_a_template_without_the_cluster_is_refused_for_several_clusters() -> None:
-    for value in (
-        "expose.trino.clusterHost=datafactory.west.company.com",
-        "gateway.backendName=datafactory.west",
-    ):
-        finished = _helm(*REGIONAL, "--set", value)
-        assert finished.returncode != 0
-        assert "needs {cluster}" in finished.stderr, finished.stderr
+def test_a_backend_name_without_the_cluster_is_refused_for_several_clusters() -> None:
+    finished = _helm(*REGIONAL, "--set", "gateway.backendName=datafactory.west")
+
+    assert finished.returncode != 0
+    assert "needs {cluster}" in finished.stderr, finished.stderr
+
+
+def test_one_cluster_takes_a_templated_host_as_cluster_a() -> None:
+    documents = _render(
+        "--set",
+        "expose.trino.host=datafactory-{cluster}.west.company.com",
+        "--set",
+        "expose.trino.termination=passthrough",
+        "--api-versions",
+        "route.openshift.io/v1/Route",
+    )
+
+    assert [c.external_url for c in _clusters(documents)] == [
+        "https://datafactory-a.west.company.com"
+    ]
 
 
 def test_each_roles_strategy_is_the_installers() -> None:

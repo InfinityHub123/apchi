@@ -100,9 +100,9 @@ b, c in the order an Apply rolls them out. One is today's install, under no name
 {{- fail (printf "trino.clusters is %d: between 1 and 26" $count) }}
 {{- end }}
 {{- if gt $count 1 }}
-{{- range $key, $template := dict "expose.trino.clusterHost" .Values.expose.trino.clusterHost "gateway.backendName" .Values.gateway.backendName }}
-{{- if and $template (not (contains "{cluster}" $template)) }}
-{{- fail (printf "%s is %q: with more than one cluster it needs {cluster}, the replica's letter, or every cluster gets the same name" $key $template) }}
+{{- with .Values.gateway.backendName }}
+{{- if not (contains "{cluster}" .) }}
+{{- fail (printf "gateway.backendName is %q: with more than one cluster it needs {cluster}, the replica's letter, or every cluster gets the same name" .) }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -156,14 +156,12 @@ How a cluster is exposed: expose.trino, with the cluster's name added to the hos
 */}}
 {{- define "trino.exposure" -}}
 {{- $e := deepCopy .Values.expose.trino -}}
-{{- $letter := include "trino.clusterLetter" . -}}
-{{- if and $e.host $e.clusterHost }}
-{{- $_ := set $e "host" (replace "{cluster}" $letter $e.clusterHost) -}}
+{{- if contains "{cluster}" ($e.host | default "") }}
+{{- $_ := set $e "host" (replace "{cluster}" (include "trino.clusterLetter" .) $e.host) -}}
 {{- else if and $e.host .cluster .cluster.name }}
 {{- $labels := splitList "." $e.host -}}
 {{- $_ := set $e "host" (join "." (prepend (rest $labels) (printf "%s-%s" (first $labels) .cluster.name))) -}}
 {{- end -}}
-{{- $_ := unset $e "clusterHost" -}}
 {{- toJson $e -}}
 {{- end -}}
 
@@ -721,6 +719,6 @@ greenlantern-a.public.com. Unexposed, the clusters' own name.
 */}}
 {{- define "apchi.gatewayRoutingGroup" -}}
 {{- if .Values.gateway.routingGroup }}{{ .Values.gateway.routingGroup }}
-{{- else if .Values.expose.trino.host }}{{ first (splitList "." .Values.expose.trino.host) }}
+{{- else if .Values.expose.trino.host }}{{ first (splitList "." .Values.expose.trino.host) | replace "-{cluster}" "" | replace "{cluster}-" "" | replace "{cluster}" "" }}
 {{- else }}{{ .Values.trino.name }}{{ end -}}
 {{- end -}}
