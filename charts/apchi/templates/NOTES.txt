@@ -2,9 +2,12 @@ Apchi is installed as {{ include "apchi.fullname" . }} in namespace {{ .Release.
 
 It configures the Trino this release runs, Trino {{ .Values.trino.image.tag }}:
 
-  coordinator  {{ include "trino.coordinatorName" . }}
-  workers      {{ include "trino.workerName" . }} ({{ .Values.trino.worker.replicas }})
-  endpoint     {{ include "trino.discoveryUri" . }}
+{{- range (include "apchi.clusters" . | fromJsonArray) }}
+
+  coordinator  {{ .coordinator_deployment_name }}
+  workers      {{ .worker_deployment_name }} ({{ $.Values.trino.worker.replicas }})
+  endpoint     {{ .url }}
+{{- end }}
 
 One coordinator, by design rather than by omission: Trino cannot drain a coordinator, so a
 configuration change that needs a restart destroys every running query. See ADR-0003.

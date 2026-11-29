@@ -136,7 +136,7 @@ async def test_a_reserved_word_is_a_catalog_name_like_any_other(
     record = await _apply(applying_client)
 
     assert record["stage"] == "succeeded", record.get("failure_reason")
-    trino = applying_client._transport.app.state.trino  # type: ignore[attr-defined]
+    trino = applying_client._transport.app.state.trinos[0]  # type: ignore[attr-defined]
     assert "select" in await trino.catalogs()
 
 

@@ -19,7 +19,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.adapters.kubernetes import KubernetesAdapter
 from app.adapters.trino import Trino
-from app.config import Settings
+from app.config import Settings, TrinoCluster
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 
@@ -210,6 +210,10 @@ class Cluster:
     trino: Trino
     kubernetes: KubernetesAdapter
     settings: Settings
+    #: Which of the Trino clusters `trino` reaches. Every one runs the same configuration,
+    #: so a Section renders the same files for each; what differs is the Deployments a
+    #: restart and a mount touch, and the coordinator a statement goes to.
+    member: TrinoCluster
     #: The Admin values in force, read once at the start of an operation and held for the
     #: whole of it -- an Admin editing them mid-Apply must not change what that Apply is
     #: delivering, for the reason invariant 4 freezes the Candidate.

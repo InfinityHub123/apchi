@@ -450,7 +450,7 @@ with it.
 ## Trusting a private CA
 
 Apchi can make TLS connections to MongoDB, to an OIDC provider and to the alert webhook, and
-to the coordinator when `APCHI_TRINO_URL` is `https://` (the chart's is not). One bundle covers
+to a coordinator whose URL in `APCHI_CLUSTERS` is `https://` (the chart's are not). One bundle covers
 every one of them:
 
 ```sh

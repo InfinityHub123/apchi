@@ -6,6 +6,8 @@ exist, ran on the defaults they were meant to replace, and spent a day on a Mong
 that never named a setting.
 """
 
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -66,3 +68,40 @@ def test_kubernetes_service_links_are_not_mistaken_for_settings(name: str) -> No
     """They share the prefix because the chart's Service is called apchi, not because anyone
     misspelt a setting -- and refusing them would crash every install."""
     refuse_unrecognised({name: "10.96.0.1"})
+
+
+def test_the_clusters_arrive_as_json_in_rollout_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    clusters = [
+        {
+            "name": name,
+            "url": f"http://{name}:8080",
+            "coordinator_deployment_name": f"{name}-coordinator",
+            "worker_deployment_name": f"{name}-worker",
+        }
+        for name in ("trino-b", "trino-a")
+    ]
+    monkeypatch.setenv("APCHI_CLUSTERS", json.dumps(clusters))
+
+    assert [c.name for c in Settings().clusters] == ["trino-b", "trino-a"]
+
+
+@pytest.mark.parametrize(
+    "field", ["name", "url", "coordinator_deployment_name", "worker_deployment_name"]
+)
+def test_two_clusters_cannot_share_what_tells_them_apart(field: str) -> None:
+    first = Settings().clusters[0]
+    second = first.model_copy(
+        update={
+            other: f"{getattr(first, other)}-2"
+            for other in ("name", "url", "coordinator_deployment_name", "worker_deployment_name")
+            if other != field
+        }
+    )
+
+    with pytest.raises(ValidationError, match=f"two clusters share a {field}"):
+        Settings(clusters=[first, second])
+
+
+def test_there_is_always_a_cluster() -> None:
+    with pytest.raises(ValidationError, match="at least one"):
+        Settings(clusters=[])

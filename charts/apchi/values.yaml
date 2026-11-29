@@ -121,9 +121,11 @@ service:
 # else. Each is created only when its host is set, and there is no default host.
 expose:
   # auto creates a Route where the API serves route.openshift.io/v1 and an Ingress
-  # otherwise. Only `helm install` and `helm upgrade` can ask: `helm template`, Argo CD and
-  # other renderers see no cluster, so they would always get an Ingress. Set route or
-  # ingress there.
+  # otherwise, from the API versions Helm is given. `helm install` and `helm upgrade` ask the
+  # cluster, and Argo CD's own Helm rendering passes the destination's. A bare `helm template`
+  # and an Argo CD plugin that runs one -- the Vault plugin's usual command -- are given none,
+  # so they always get an Ingress: set route or ingress there, or pass the plugin's
+  # $KUBE_API_VERSIONS to `helm template --api-versions`.
   kind: auto  # auto | route | ingress
   ingress:
     className: ""
@@ -188,6 +190,18 @@ trino:
   # cannot disagree. Validation reads the coordinator's image, so the ephemeral coordinator
   # is always the version the Cluster runs.
   name: trino
+  # How many clusters, identical replicas running one configuration, so a change or an upgrade
+  # is rolled out one at a time: an Apply delivers the files once, then makes the live changes,
+  # restarts and verifies each cluster in turn, a then b then c. Each has its own Deployments
+  # and Service -- `<name>-a-coordinator`, `<name>-a-worker`, `<name>-a` -- in this namespace,
+  # reading the same Secrets, and is exposed at expose.trino.host with its name added to the
+  # first label: trino.example.com becomes trino-a.example.com, trino-b.example.com. 1 is one
+  # cluster under the names above.
+  clusters: 1
+  # With several, each cluster's pods are kept together and the clusters apart across this
+  # topology, so one zone going down takes one cluster. Preferred, not required: with fewer
+  # zones than clusters they still schedule. A role's own affinity replaces it.
+  clusterTopologyKey: topology.kubernetes.io/zone
 
   image:
     repository: trinodb/trino

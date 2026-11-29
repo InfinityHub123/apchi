@@ -20,6 +20,21 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+Several Trino clusters, one configuration (#317). `trino.clusters` is how many identical
+replicas to run: each gets a coordinator, workers and a Service, in one namespace and from one
+set of Secrets, exposed at a host derived from `expose.trino.host` and spread across zones. An
+Apply validates once and delivers the files once, then makes the live changes, restarts when
+needed and verifies one cluster at a time.
+
+### Breaking
+
+- `APCHI_TRINO_URL`, `APCHI_COORDINATOR_DEPLOYMENT_NAME`, `APCHI_WORKER_DEPLOYMENT_NAME` and
+  `APCHI_TRINO_DISCOVERY_URI` are gone, replaced by `APCHI_CLUSTERS`, a JSON list the chart
+  renders. `discovery.uri` is now `${ENV:TRINO_DISCOVERY_URI}`, set on each Trino pod.
+- With several clusters, a cluster after the first that fails its turn gets it once more, and
+  failing again rolls every cluster back to the latest Snapshot: an Apply reaches all of them
+  or none. Its history names each cluster's stages, and the retry.
+
 ## 0.5.0 — 2026-11-28
 
 Trino serves HTTPS and authenticates its callers by default, by certificate unless an Admin

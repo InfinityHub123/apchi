@@ -959,7 +959,7 @@ async def running_apchi(
     """
     app = create_app(settings)
     app.state.kubernetes = kubernetes
-    app.state.trino = Trino(url=f"http://127.0.0.1:{forward.port}", user=settings.trino_user)
+    app.state.trinos = [Trino(url=f"http://127.0.0.1:{forward.port}", user=settings.trino_user)]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
         app.router.lifespan_context(app),
@@ -982,7 +982,7 @@ async def e2e_client(
     kubernetes = forwarded_kubernetes
     app = create_app(settings)
     app.state.kubernetes = kubernetes
-    app.state.trino = Trino(url=f"http://127.0.0.1:{forward.port}", user=settings.trino_user)
+    app.state.trinos = [Trino(url=f"http://127.0.0.1:{forward.port}", user=settings.trino_user)]
     try:
         async with (
             AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http_client,

@@ -11,6 +11,7 @@ is issued.
 """
 
 import logging
+from dataclasses import dataclass
 
 from app import trust
 from app.adapters.kubernetes import KubernetesAdapter
@@ -20,7 +21,7 @@ from app.pipeline import checksum, preconditions, raw_files, server_configuratio
 from app.pipeline.admin_values import AdminStore
 from app.pipeline.auto_rollback import declare_incident, restore
 from app.pipeline.candidate import CandidateStore
-from app.pipeline.files import deliver
+from app.pipeline.files import mount, write
 from app.pipeline.impact import sections_needing_rollout
 from app.pipeline.maintenance import MaintenanceStore
 from app.pipeline.rollout import Restart, roll_out_all
@@ -28,6 +29,7 @@ from app.pipeline.snapshots import SnapshotStore
 from app.pipeline.validation import validate_candidate
 from app.pipeline.verification import verify
 from app.sections import SectionName
+from app.sections.admin import AdminValues
 from app.sections.base import Cluster, Resources, SectionPlan, ValidationFailure
 from app.sections.registry import REGISTERED
 from app.sections.server_configuration import Role
@@ -44,7 +46,7 @@ class Engine:
         settings: Settings,
         candidates: CandidateStore,
         snapshots: SnapshotStore,
-        trino: Trino,
+        trinos: list[Trino],
         kubernetes: KubernetesAdapter,
         maintenance: MaintenanceStore,
         admin: AdminStore,
@@ -53,31 +55,46 @@ class Engine:
         self._settings = settings
         self._candidates = candidates
         self._snapshots = snapshots
-        self._trino = trino
+        self._trinos = dict(zip((m.name for m in settings.clusters), trinos, strict=True))
         self._kubernetes = kubernetes
         self._maintenance = maintenance
         self._admin = admin
         self._desired: dict[SectionName, Resources] = {}
         self._plans: dict[SectionName, SectionPlan] = {}
-        self._rollout: set[SectionName] = set()
-        self._raw_files_changed = False
-        self._server_configuration_roles: set[Role] = set()
-        self._behind: set[Role] = set()
+        self._turns: dict[str, Turn] = {}
+        self._delivered = False
         self._warnings: list[ValidationFailure] = []
-        self._cluster = Cluster(trino=trino, kubernetes=kubernetes, settings=settings)
+        self._clusters = self._build(AdminValues())
+
+    def _build(self, admin: AdminValues) -> dict[str, Cluster]:
+        return {
+            member.name: Cluster(
+                trino=self._trinos[member.name],
+                kubernetes=self._kubernetes,
+                settings=self._settings,
+                member=member,
+                admin=admin,
+            )
+            for member in self._settings.clusters
+        }
+
+    @property
+    def _cluster(self) -> Cluster:
+        """The first cluster: the one Validation reads and a rollback restores, because no
+        other has been touched before it is verified."""
+        return next(iter(self._clusters.values()))
 
     async def _freeze_admin_values(self) -> None:
         """Read the Admin values once and hold them for the rest of this Apply.
 
-        Loaded here rather than in the constructor because it is I/O, and rebuilt into the
+        Loaded here rather than in the constructor because it is I/O, and rebuilt into each
         Cluster because that is what every Section renders against.
         """
-        self._cluster = Cluster(
-            trino=self._trino,
-            kubernetes=self._kubernetes,
-            settings=self._settings,
-            admin=await self._admin.load(),
-        )
+        self._clusters = self._build(await self._admin.load())
+
+    def members(self) -> list[str]:
+        """The clusters in the order this Apply rolls them out."""
+        return list(self._clusters)
 
     async def validate(self) -> None:
         """Capture the Candidate, plan the change, then prove it against a real Trino.
@@ -106,26 +123,21 @@ class Engine:
             extra={name: plan.summary() for name, plan in self._plans.items()},
         )
 
-        self._rollout = await sections_needing_rollout(self._plans, self._desired, self._cluster)
-        # Raw files are not a Section and have no plan, so their restart decision comes from
-        # the Cluster: what the coordinator is holding against what would be delivered. On an
-        # Admin Apply every Section's plan is empty, which makes this the only thing that can
-        # ask for a Rollout -- and §14 requires it to, because these values are read once at
-        # start and are the class most able to stop Trino booting.
-        self._raw_files_changed = await raw_files.changed(self._cluster)
-        # The same question for Trino's own files, which every Apply renders from the Admin
-        # values and the chart's wiring. Either can have moved without any Section moving.
-        self._server_configuration_roles = await server_configuration.changed_roles(self._cluster)
-        # And whether the pods were started from these files at all. A Secret can be new while
-        # the pods still run the old ones -- an Apply stopped between writing and restarting --
-        # and comparing Secrets alone would call that Cluster up to date.
-        self._behind = await checksum.behind(self._cluster, self._desired)
+        # Every cluster asked now, before anything is delivered: the Secrets are shared, so once
+        # the first cluster's turn has written them, the others' would read as unchanged.
+        self._turns = {
+            name: await _turn(self._plans, self._desired, cluster)
+            for name, cluster in self._clusters.items()
+        }
         self._warnings = await validate_candidate(
             self._desired,
             self._plans,
             self._cluster,
             self._apply_id,
-            admin_changed=self._raw_files_changed or bool(self._server_configuration_roles),
+            admin_changed=any(
+                turn.raw_files_changed or turn.server_configuration_roles
+                for turn in self._turns.values()
+            ),
         )
 
     def warnings(self) -> list[ValidationFailure]:
@@ -161,12 +173,15 @@ class Engine:
         # (#196), which leaves a Cluster nobody applies to hearing nothing until a restart.
         trust.log_rotations()
         trust.log_expiring(self._settings.certificate_expiring_within_days)
-        spec = preconditions.pod_spec(
-            await self._kubernetes.deployment_pod_spec(self._settings.coordinator_deployment_name)
-        )
-        await preconditions.check(self._kubernetes, spec, self._settings)
+        for member in self._settings.clusters:
+            spec = preconditions.pod_spec(
+                await self._kubernetes.deployment_pod_spec(member.coordinator_deployment_name)
+            )
+            await preconditions.check(
+                self._kubernetes, spec, self._settings, member.worker_deployment_name
+            )
 
-    async def apply(self) -> None:
+    async def apply(self, member: str) -> None:
         """Patch the Secret, then issue the DDL.
 
         This order is the whole point. A failed DDL leaves a catalog recorded but not
@@ -177,21 +192,34 @@ class Engine:
 
         There is no propagation race: nothing reads the seed mount until the next pod
         start, so the Secret write needs no wait before the DDL.
+
+        The files once, in the first cluster's turn: every cluster reads the same Secrets.
+        Then, in each cluster's own turn, what is particular to it -- its mounts, which are on
+        its pod template and restart it when they change, and the live changes, issued to its
+        coordinator.
         """
+        if not self._delivered:
+            await self._deliver()
+            self._delivered = True
+        cluster = self._clusters[member]
         for section in REGISTERED:
             desired = self._desired.get(section.name, {})
-            # The file first, then whatever else the Section does. A Section that only owns
-            # a file does nothing here at all.
-            await deliver(section, self._cluster, desired)
-            await section.apply(self._cluster, desired, self._plans[section.name])
-        await server_configuration.deliver(self._cluster)
+            await mount(section, cluster, desired)
+            await section.apply(cluster, desired, self._plans[section.name])
+        await raw_files.mount(cluster)
+
+    async def _deliver(self) -> None:
+        cluster = self._cluster
+        for section in REGISTERED:
+            await write(section, cluster, self._desired.get(section.name, {}))
+        await server_configuration.deliver(cluster)
         # After the Sections, so a raw file an Admin wrote to override something a Section
         # generates lands on top of it -- "Admin wins on conflict" (§14), expressed as
         # ordering rather than as a merge, because Apchi does not parse a raw file and so
         # cannot merge one.
-        await raw_files.deliver(self._cluster)
+        await raw_files.write(cluster)
 
-    def rollout_needed(self) -> bool:
+    def rollout_needed(self, member: str) -> bool:
         """True when a Section Trino adopts only by restarting actually changed.
 
         Both halves matter. A Section that needs no restart never causes one, and a
@@ -199,14 +227,9 @@ class Engine:
         Apply on a Cluster with resource groups configured would terminate every running
         query for nothing.
         """
-        return (
-            bool(self._rollout)
-            or self._raw_files_changed
-            or bool(self._server_configuration_roles)
-            or bool(self._behind)
-        )
+        return self._turns[member].needed
 
-    async def roll_out(self) -> None:
+    async def roll_out(self, member: str) -> None:
         """Restart the roles whose files changed, and only those.
 
         The coordinator for a Section, a raw file -- raw files are mounted on it alone -- or its
@@ -214,36 +237,24 @@ class Engine:
         reaches a worker's files (§7.4), and a worker-only change drains rather than ending
         every query.
         """
-        changed: list[str] = sorted(self._rollout)
-        if self._server_configuration_roles:
-            roles = " and ".join(sorted(self._server_configuration_roles))
-            changed.append(f"the {roles} server configuration")
-        if self._raw_files_changed:
-            changed.append("raw files")
-        if self._behind:
-            changed.append(f"the files the {' and '.join(sorted(self._behind))} started from")
-        coordinator = (
-            bool(self._rollout)
-            or self._raw_files_changed
-            or "coordinator" in self._server_configuration_roles
-            or "coordinator" in self._behind
-        )
+        turn = self._turns[member]
         await roll_out_all(
             self._kubernetes,
             restarts(
-                self._cluster,
+                self._clusters[member],
                 self._desired,
-                coordinator=coordinator,
-                workers="worker" in self._server_configuration_roles or "worker" in self._behind,
+                coordinator=turn.coordinator,
+                workers=turn.workers,
             ),
-            f"apply {self._apply_id} changed {', '.join(changed)}",
+            f"apply {self._apply_id} changed {', '.join(turn.changed)}",
         )
 
-    async def verify(self) -> None:
+    async def verify(self, member: str) -> None:
+        cluster = self._clusters[member]
         await verify(
-            self._cluster,
+            cluster,
             self._desired,
-            self._settings.worker_deployment_name,
+            cluster.member.worker_deployment_name,
             self._settings.verification_catalog,
         )
 
@@ -262,7 +273,18 @@ class Engine:
         await self._freeze_admin_values()
         latest = await self._snapshots.latest()
         sections = await self._snapshots.sections_of(None if latest is None else latest.number)
-        await restore(sections, self._cluster)
+        await self._restore_each(sections)
+
+    async def _restore_each(self, sections: dict[SectionName, Resources]) -> None:
+        """Every cluster, in rollout order, so the ones verified on this Apply go back before
+        the one that failed: if that one cannot come back on the old configuration either, it
+        is the cluster that is broken, and the incident leaves the others on one Snapshot.
+
+        A cluster this Apply never reached costs only a Verification: its pods started from
+        the files being restored, so nothing restarts it.
+        """
+        for cluster in self._clusters.values():
+            await restore(sections, cluster)
 
     async def declare_incident(self, reason: str) -> None:
         await declare_incident(self._apply_id, reason, self._maintenance, self._settings)
@@ -291,11 +313,78 @@ class Engine:
             )
             raise
         logger.info("committed", extra={"snapshot": snapshot.number})
-        await checksum.record_verified(self._cluster, snapshot.number)
+        for cluster in self._clusters.values():
+            await checksum.record_verified(cluster, snapshot.number)
         # Every Apply delivers the Admin values in force too, so after this one they are what
         # the Cluster has -- and what an Admin Apply's rollback must go back to.
         await self._admin.record_applied(self._cluster.admin)
         return snapshot.number
+
+
+@dataclass(frozen=True)
+class Turn:
+    """What one cluster's turn restarts, decided before any cluster is touched."""
+
+    sections: frozenset[SectionName]
+    raw_files_changed: bool
+    server_configuration_roles: frozenset[Role]
+    behind: frozenset[Role]
+
+    @property
+    def coordinator(self) -> bool:
+        return (
+            bool(self.sections)
+            or self.raw_files_changed
+            or "coordinator" in self.server_configuration_roles
+            or "coordinator" in self.behind
+        )
+
+    @property
+    def workers(self) -> bool:
+        return "worker" in self.server_configuration_roles or "worker" in self.behind
+
+    @property
+    def needed(self) -> bool:
+        """A Section that needs no restart never causes one, and a rollout-required Section
+        that did not change does not either -- otherwise every Apply on a Cluster with resource
+        groups configured would terminate every running query for nothing."""
+        return self.coordinator or self.workers
+
+    @property
+    def changed(self) -> list[str]:
+        changed: list[str] = sorted(self.sections)
+        if self.server_configuration_roles:
+            roles = " and ".join(sorted(self.server_configuration_roles))
+            changed.append(f"the {roles} server configuration")
+        if self.raw_files_changed:
+            changed.append("raw files")
+        if self.behind:
+            changed.append(f"the files the {' and '.join(sorted(self.behind))} started from")
+        return changed
+
+
+async def _turn(
+    plans: dict[SectionName, SectionPlan],
+    desired: dict[SectionName, Resources],
+    cluster: Cluster,
+) -> Turn:
+    return Turn(
+        sections=frozenset(await sections_needing_rollout(plans, desired, cluster)),
+        # Raw files are not a Section and have no plan, so their restart decision comes from
+        # the Cluster: what the coordinator is holding against what would be delivered. On an
+        # Admin Apply every Section's plan is empty, which makes this the only thing that can
+        # ask for a Rollout -- and §14 requires it to, because these values are read once at
+        # start and are the class most able to stop Trino booting.
+        raw_files_changed=await raw_files.changed(cluster),
+        # The same question for Trino's own files, which every Apply renders from the Admin
+        # values and the chart's wiring. Either can have moved without any Section moving.
+        server_configuration_roles=frozenset(await server_configuration.changed_roles(cluster)),
+        # And whether the pods were started from these files at all. A Secret can be new while
+        # the pods still run the old ones -- an Apply stopped between writing and restarting,
+        # or a cluster a failed Apply never reached -- and comparing Secrets alone would call
+        # that Cluster up to date.
+        behind=frozenset(await checksum.behind(cluster, desired)),
+    )
 
 
 def restarts(
@@ -312,7 +401,7 @@ def restarts(
     if coordinator:
         chosen.append(
             Restart(
-                settings.coordinator_deployment_name,
+                cluster.member.coordinator_deployment_name,
                 settings.rollout_timeout_seconds,
                 drains=False,
                 checksum=checksum.checksum("coordinator", cluster, sections),
@@ -321,7 +410,7 @@ def restarts(
     if workers:
         chosen.append(
             Restart(
-                settings.worker_deployment_name,
+                cluster.member.worker_deployment_name,
                 settings.worker_rollout_timeout_seconds,
                 drains=True,
                 checksum=checksum.checksum("worker", cluster, sections),
@@ -378,39 +467,41 @@ class AdminEngine(Engine):
         different one.
         """
         restored = await self._admin.restore_previous()
-        self._cluster = Cluster(
-            trino=self._trino,
-            kubernetes=self._kubernetes,
-            settings=self._settings,
-            admin=restored,
-        )
+        self._clusters = self._build(restored)
         latest = await self._snapshots.latest()
         sections = await self._snapshots.sections_of(None if latest is None else latest.number)
-        # The Admin's files first, and their difference asked before they are written, because
-        # afterwards the answer is always no. Before this they were written *after* the
-        # restart and the verification, so a restored file reached the coordinator only if
-        # some Section happened to restart it.
+        # Asked before the files are written, because afterwards the answer is always no.
         roles = await server_configuration.changed_roles(self._cluster)
         raw_changed = await raw_files.changed(self._cluster)
         await server_configuration.deliver(self._cluster)
-        await raw_files.deliver(self._cluster)
-        # And the coordinator restarted onto them *before* the Sections are restored: those
-        # files are what broke it, and restoring a Section talks to Trino -- the catalogs ask
-        # it what it holds. Measured on kind with `query.max-run-time=1ms`: restoring first
-        # asked the broken coordinator, failed, and declared an incident over a rollback that
-        # one restart would have finished.
-        if roles or raw_changed:
-            await roll_out_all(
-                self._kubernetes,
-                restarts(
-                    self._cluster,
-                    sections,
-                    coordinator=raw_changed or "coordinator" in roles,
-                    workers="worker" in roles,
-                ),
-                f"auto rollback of apply {self._apply_id}: the admin's files",
+        await raw_files.write(self._cluster)
+        # Each coordinator restarted onto those files *before* its Sections are restored: they
+        # are what broke it, and restoring a Section talks to Trino -- the catalogs ask it what
+        # it holds. Measured on kind with `query.max-run-time=1ms`: restoring first asked the
+        # broken coordinator, failed, and declared an incident over a rollback that one restart
+        # would have finished.
+        #
+        # The first cluster restarts whenever the files moved, as a single cluster always has:
+        # a pod that restarted for any reason during the Apply started from the new files under
+        # the old checksum. After it, only a cluster whose pods started from other files: the
+        # shared Secrets were rewritten in the first cluster's turn, so comparing them would
+        # restart a cluster this Apply never reached onto the files it already runs.
+        first = True
+        for cluster in self._clusters.values():
+            await raw_files.mount(cluster)
+            behind = await checksum.behind(cluster, sections)
+            coordinator = "coordinator" in behind or (
+                first and (raw_changed or "coordinator" in roles)
             )
-        await restore(sections, self._cluster)
+            workers = "worker" in behind or (first and "worker" in roles)
+            if coordinator or workers:
+                await roll_out_all(
+                    self._kubernetes,
+                    restarts(cluster, sections, coordinator=coordinator, workers=workers),
+                    f"auto rollback of apply {self._apply_id}: the admin's files",
+                )
+            await restore(sections, cluster)
+            first = False
 
     async def commit(self) -> int | None:
         logger.info("admin apply committed no snapshot")
@@ -418,5 +509,6 @@ class AdminEngine(Engine):
         # The latest Snapshot is what this Apply delivered and verified, merged with the
         # Admin values now in force.
         latest = await self._snapshots.latest()
-        await checksum.record_verified(self._cluster, None if latest is None else latest.number)
+        for cluster in self._clusters.values():
+            await checksum.record_verified(cluster, None if latest is None else latest.number)
         return None

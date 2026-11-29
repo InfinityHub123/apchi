@@ -6,11 +6,16 @@
       "service" (include "apchi.fullname" .)
       "labels" (include "apchi.labels" .)
       "https" false) }}
+{{- $clusters := include "trino.clusters" . | fromJsonArray -}}
+{{- range $c := $clusters }}
+{{- with merge (dict "cluster" $c) (omit $ "cluster") }}
 {{- include "apchi.exposure" (dict
       "root" .
       "component" "trino"
-      "exposure" .Values.expose.trino
+      "exposure" (include "trino.exposure" . | fromJson)
       "name" (include "trino.fullname" .)
       "service" (include "trino.fullname" .)
       "labels" (include "trino.labels" .)
       "https" (not (empty (include "trino.https" .)))) }}
+{{- end }}
+{{- end }}

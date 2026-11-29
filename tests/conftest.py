@@ -253,6 +253,12 @@ def healthy_worker_pod_spec() -> dict[str, Any]:
     }
 
 
+def _is_worker(deployment: str) -> bool:
+    """Every cluster's coordinators share one pod template here, and every cluster's workers
+    another: the chart renders them all from the same one."""
+    return deployment.endswith("-worker")
+
+
 class FakeKubernetes:
     """Stands in for the Kubernetes adapter in tier 1.
 
@@ -366,14 +372,14 @@ class FakeKubernetes:
         return self.image
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]:
-        if deployment == _SETTINGS.worker_deployment_name and self.worker_pod_spec is not None:
+        if _is_worker(deployment) and self.worker_pod_spec is not None:
             return self.worker_pod_spec
         return self.pod_spec
 
     async def deployment_pod_spec_if_present(self, deployment: str) -> dict[str, Any] | None:
         """None for a worker a test has taken away, which is how a Cluster with no worker
         Deployment is described -- the case the real adapter answers with a 404."""
-        if deployment == _SETTINGS.worker_deployment_name:
+        if _is_worker(deployment):
             return self.worker_pod_spec
         return self.pod_spec
 
@@ -395,7 +401,7 @@ class FakeKubernetes:
         return self.checksums.get(deployment)
 
     async def annotate_deployment(self, deployment: str, annotations: dict[str, str]) -> bool:
-        if deployment == _SETTINGS.worker_deployment_name and self.worker_pod_spec is None:
+        if _is_worker(deployment) and self.worker_pod_spec is None:
             return False
         self.deployment_annotations.setdefault(deployment, {}).update(annotations)
         return True
@@ -622,7 +628,7 @@ async def client(settings: Settings, fake_kubernetes: FakeKubernetes) -> AsyncIt
     """
     app = create_app(settings)
     app.state.kubernetes = fake_kubernetes
-    app.state.trino = Trino(url="http://127.0.0.1:1")
+    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http_client,
         app.router.lifespan_context(app),
@@ -648,8 +654,8 @@ async def applying_client(
     fake_kubernetes.attach_cluster(trino_cluster)
     app = create_app(settings)
     app.state.kubernetes = fake_kubernetes
-    app.state.trino = Trino(url=container_url(trino_cluster), user=settings.trino_user)
-    baseline = await app.state.trino.catalogs()
+    app.state.trinos = [Trino(url=container_url(trino_cluster), user=settings.trino_user)]
+    baseline = await app.state.trinos[0].catalogs()
     try:
         async with (
             AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http_client,
@@ -659,8 +665,8 @@ async def applying_client(
     finally:
         # The coordinator outlives the test but its MongoDB does not, so a Catalog
         # left behind would collide with the next test's Apply.
-        for name in await app.state.trino.catalogs() - baseline:
-            await app.state.trino.drop_catalog(name)
+        for name in await app.state.trinos[0].catalogs() - baseline:
+            await app.state.trinos[0].drop_catalog(name)
 
 
 # --- a change Trino adopts only by restarting --------------------------------------------------

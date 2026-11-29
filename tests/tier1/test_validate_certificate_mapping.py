@@ -59,7 +59,7 @@ async def _running(
     kubernetes.attach_cluster(cluster)
     app = create_app(settings)
     app.state.kubernetes = kubernetes
-    app.state.trino = Trino(url=container_url(cluster), user=settings.trino_user)
+    app.state.trinos = [Trino(url=container_url(cluster), user=settings.trino_user)]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
         app.router.lifespan_context(app),

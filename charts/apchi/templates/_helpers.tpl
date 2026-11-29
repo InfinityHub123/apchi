@@ -85,7 +85,102 @@ the coordinator's image -- one value for all of them, and Apchi is configured fr
 helpers below, so the two cannot disagree.
 */}}
 {{- define "trino.fullname" -}}
-{{- .Values.trino.name | trunc 63 | trimSuffix "-" -}}
+{{- $name := .Values.trino.name -}}
+{{- with .cluster }}{{ with .name }}{{ $name = printf "%s-%s" $name . }}{{ end }}{{ end -}}
+{{- $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+The clusters this chart runs, as JSON: trino.clusters identical replicas of one Trino, named a,
+b, c in the order an Apply rolls them out. One is today's install, under no name at all.
+*/}}
+{{- define "trino.clusters" -}}
+{{- $count := int .Values.trino.clusters -}}
+{{- if or (lt $count 1) (gt $count 26) }}
+{{- fail (printf "trino.clusters is %d: between 1 and 26" $count) }}
+{{- end }}
+{{- $clusters := list -}}
+{{- if eq $count 1 }}
+{{- $clusters = list (dict) -}}
+{{- else }}
+{{- range $i := until $count }}
+{{- $clusters = append $clusters (dict "name" (substr $i (add1 $i | int) "abcdefghijklmnopqrstuvwxyz")) -}}
+{{- end }}
+{{- end }}
+{{- toJson $clusters -}}
+{{- end -}}
+
+{{/*
+Where a role's pods are scheduled: the role's own affinity when it sets one. Otherwise, with
+several clusters, each cluster's pods together and the clusters apart, across
+trino.clusterTopologyKey -- preferred rather than required, so a cluster with fewer zones than
+Trino clusters still schedules every one. Takes (dict "root" $ "role" "coordinator|worker").
+*/}}
+{{- define "trino.affinity" -}}
+{{- $root := .root -}}
+{{- $own := (index $root.Values.trino .role).affinity -}}
+{{- if $own }}
+affinity: {{- toYaml $own | nindent 2 }}
+{{- else if and $root.cluster $root.cluster.name }}
+{{- $selector := dict "app.kubernetes.io/name" "trino" "app.kubernetes.io/instance" $root.Release.Name }}
+affinity:
+  podAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: {{ $root.Values.trino.clusterTopologyKey }}
+          labelSelector:
+            matchLabels: {{- toYaml (merge (dict "apchi/cluster" $root.cluster.name) $selector) | nindent 14 }}
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: {{ $root.Values.trino.clusterTopologyKey }}
+          labelSelector:
+            matchLabels: {{- toYaml $selector | nindent 14 }}
+            matchExpressions:
+              - {key: apchi/cluster, operator: NotIn, values: [{{ $root.cluster.name }}]}
+{{- end }}
+{{- end -}}
+
+{{/*
+How a cluster is exposed: expose.trino, with the cluster's name added to the host's first label
+-- trino.example.com becomes trino-a.example.com, trino-b.example.com.
+*/}}
+{{- define "trino.exposure" -}}
+{{- $e := deepCopy .Values.expose.trino -}}
+{{- if and $e.host .cluster .cluster.name }}
+{{- $labels := splitList "." $e.host -}}
+{{- $_ := set $e "host" (join "." (prepend (rest $labels) (printf "%s-%s" (first $labels) .cluster.name))) -}}
+{{- end -}}
+{{- toJson $e -}}
+{{- end -}}
+
+{{/*
+What Apchi is told about the clusters: each one's name, coordinator URL and Deployments, by the
+same helpers that name them.
+*/}}
+{{- define "apchi.clusters" -}}
+{{- $out := list -}}
+{{- range (include "trino.clusters" . | fromJsonArray) }}
+{{- $ctx := merge (dict "cluster" .) (omit $ "cluster") -}}
+{{- $cluster := dict
+  "name" (include "trino.fullname" $ctx)
+  "url" (include "trino.discoveryUri" $ctx)
+  "coordinator_deployment_name" (include "trino.coordinatorName" $ctx)
+  "worker_deployment_name" (include "trino.workerName" $ctx) -}}
+{{- with include "trino.externalUrl" $ctx }}{{ $_ := set $cluster "external_url" . }}{{ end -}}
+{{- $out = append $out $cluster -}}
+{{- end }}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/*
+Where clients outside the namespace reach a cluster -- its Route or Ingress, always TLS -- and so
+the address Trino Gateway knows it by. Empty when it is not exposed.
+*/}}
+{{- define "trino.externalUrl" -}}
+{{- with (include "trino.exposure" . | fromJson).host }}https://{{ . }}{{ end -}}
 {{- end -}}
 
 {{- define "trino.labels" -}}
@@ -99,6 +194,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- define "trino.selectorLabels" -}}
 app.kubernetes.io/name: trino
 app.kubernetes.io/instance: {{ .Release.Name }}
+{{- with .cluster }}{{ with .name }}
+apchi/cluster: {{ . }}
+{{- end }}{{ end }}
 {{- end -}}
 
 {{- define "trino.image" -}}

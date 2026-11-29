@@ -57,12 +57,18 @@ def _covers(mount_path: str, directory: str) -> bool:
     return directory == normalised or directory.startswith(f"{normalised}/")
 
 
-async def check(kubernetes: KubernetesAdapter, spec: PodSpec, settings: Settings) -> None:
+async def check(
+    kubernetes: KubernetesAdapter,
+    spec: PodSpec,
+    settings: Settings,
+    worker_deployment: str | None = None,
+) -> None:
     """Raises PreconditionFailed listing everything wrong, not just the first thing.
 
     Takes the adapter because the workers' pod template is read as well as the
-    coordinator's.
+    coordinator's: `worker_deployment`'s, the first cluster's unless named.
     """
+    worker_deployment = worker_deployment or settings.clusters[0].worker_deployment_name
     volumes = {volume.name: volume for volume in spec.volumes}
     # Read from the registry rather than named here, so a Section that starts writing a
     # whole-volume Secret is guarded without anyone remembering to add it. The catalog seed
@@ -150,7 +156,9 @@ async def check(kubernetes: KubernetesAdapter, spec: PodSpec, settings: Settings
     #    like that outright, which makes this one visible as a broken connector rather than
     #    only as an exposure (#182). The only precondition that reads the worker as well,
     #    because it is the only one whose subject is on both Deployments (#184).
-    problems.extend(await _credential_exposure_problems(kubernetes, spec, settings))
+    problems.extend(
+        await _credential_exposure_problems(kubernetes, spec, settings, worker_deployment)
+    )
 
     # 7. Nothing under /etc/trino is mounted from a volume Apchi does not write. Apchi renders
     #    every file there (ADR-0010), and a file of anyone else's would either be replaced by
@@ -161,7 +169,7 @@ async def check(kubernetes: KubernetesAdapter, spec: PodSpec, settings: Settings
     #    change applied, and Trino would go on reading something else.
     problems.extend(_foreign_mounts_in_config_dir(spec, volumes, settings, "coordinator"))
     problems.extend(_unmounted_rendered_files(spec, settings, "coordinator"))
-    worker = await _worker_spec(kubernetes, settings)
+    worker = await _worker_spec(kubernetes, worker_deployment)
     if worker is not None:
         worker_volumes = {volume.name: volume for volume in worker.volumes}
         problems.extend(_foreign_mounts_in_config_dir(worker, worker_volumes, settings, "worker"))
@@ -262,7 +270,7 @@ def _foreign_mounts_in_config_dir(
 
 
 async def _credential_exposure_problems(
-    kubernetes: KubernetesAdapter, spec: PodSpec, settings: Settings
+    kubernetes: KubernetesAdapter, spec: PodSpec, settings: Settings, worker_deployment: str
 ) -> list[str]:
     """Credential-bearing volumes either role would expose on disk.
 
@@ -274,13 +282,13 @@ async def _credential_exposure_problems(
     roles and a key leaks on a worker exactly as it does on a coordinator.
     """
     problems = _exposure_in(spec, "coordinator", settings)
-    worker = await _worker_spec(kubernetes, settings)
+    worker = await _worker_spec(kubernetes, worker_deployment)
     if worker is not None:
         problems.extend(_exposure_in(worker, "worker", settings))
     return problems
 
 
-async def _worker_spec(kubernetes: KubernetesAdapter, settings: Settings) -> PodSpec | None:
+async def _worker_spec(kubernetes: KubernetesAdapter, deployment: str) -> PodSpec | None:
     """The worker's pod template, or None when there is no such Deployment.
 
     Absent is tolerated rather than refused, because whether the Cluster has workers at all is
@@ -289,11 +297,11 @@ async def _worker_spec(kubernetes: KubernetesAdapter, settings: Settings) -> Pod
     requirement a second owner here would mean two different failures for one
     misconfiguration, and this precondition's subject is file modes.
     """
-    raw = await kubernetes.deployment_pod_spec_if_present(settings.worker_deployment_name)
+    raw = await kubernetes.deployment_pod_spec_if_present(deployment)
     if raw is None:
         logger.warning(
             "no worker deployment to check for exposed credentials",
-            extra={"deployment": settings.worker_deployment_name},
+            extra={"deployment": deployment},
         )
         return None
     return pod_spec(raw)

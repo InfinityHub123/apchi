@@ -61,8 +61,8 @@ async def blocking_client(
     fake_kubernetes.attach_cluster(trino_cluster)
     app = create_app(settings.model_copy(update={"catalog_connectivity_blocks_apply": True}))
     app.state.kubernetes = fake_kubernetes
-    app.state.trino = Trino(url=container_url(trino_cluster), user=settings.trino_user)
-    baseline = await app.state.trino.catalogs()
+    app.state.trinos = [Trino(url=container_url(trino_cluster), user=settings.trino_user)]
+    baseline = await app.state.trinos[0].catalogs()
     try:
         async with (
             AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
@@ -72,8 +72,8 @@ async def blocking_client(
     finally:
         # The coordinator outlives the test but its MongoDB does not, so a Catalog left
         # behind would collide with the next test's Apply.
-        for name in await app.state.trino.catalogs() - baseline:
-            await app.state.trino.drop_catalog(name)
+        for name in await app.state.trinos[0].catalogs() - baseline:
+            await app.state.trinos[0].drop_catalog(name)
 
 
 async def _validation(client: AsyncClient, timeout: float = 90.0) -> dict:
