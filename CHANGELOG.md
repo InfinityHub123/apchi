@@ -35,6 +35,27 @@ The Iceberg connector accepts `iceberg.rest-catalog.warehouse`,
 `iceberg.rest-catalog.vended-credentials-enabled` and `iceberg.rest-catalog.oauth2.scope`,
 which a Polaris catalog takes.
 
+## 0.6.0 — 2026-11-29
+
+Several Trino clusters on one configuration, rolled out one at a time (#317), and Trino Gateway
+taking each cluster out of routing while it restarts (#318). Validation checks every cluster
+(#323). The quickstart runs on a local cluster of its own (#327), and Apchi removes the
+temporary files it writes when it exits (#322).
+
+**Upgrading from 0.5:**
+
+- One cluster, the default, keeps every name it had, so nothing has to change in the values.
+- Apchi now takes its Trino as `APCHI_CLUSTERS`, which the chart renders. A deployment that set
+  `APCHI_TRINO_URL`, `APCHI_COORDINATOR_DEPLOYMENT_NAME`, `APCHI_WORKER_DEPLOYMENT_NAME` or
+  `APCHI_TRINO_DISCOVERY_URI` itself, through `extraEnv` or outside the chart, must drop them:
+  an `APCHI_` variable that is not a setting stops Apchi starting.
+- The upgrade restarts Trino, because each pod now carries `TRINO_DISCOVERY_URI`. Then run an
+  Admin Apply (`POST /api/v1/admin/applies`) to deliver the `config.properties` that reads it.
+  Review shows that as `rewired` until then. The old file keeps working in the meantime.
+- Trino Gateway is used only when the `trino-gateway` Secret exists (`gateway.secretName`).
+  Behind a Gateway that forwards headers, which is its default, set
+  `trino.processForwarded=true`.
+
 `scripts/quickstart.sh` never uses the current kubectl context, which may be a real cluster. It
 runs on a local cluster of its own named `apchi`: kind, or minikube where kind is not installed
 (`CLUSTER` chooses). It goes through a kubeconfig of its own, `~/.kube/apchi-quickstart`, and
@@ -53,21 +74,24 @@ Before an Apply or a rollback restarts a cluster's coordinator, every backend po
 cluster is turned off and its queries are let finish. Afterwards Apchi turns back on only the
 backends it turned off, and waits until the Gateway routes to that cluster again before taking
 the next one out. What it turned off is kept in a ConfigMap until every one is back on.
+
 While a cluster drains, the Apply's history says what it is waiting on, when the drain starts
 and then once a minute. For each unfinished query it gives the phase: queued; computing, with a
 rough time left from how fast its progress moves; or computed, with only its client's reading
 left. It also says when the client last read and when Trino abandons the query if the client
 never reads again.
+
 Validation runs every Section's checks against every cluster, not only the first, so a catalog
 name already taken on a later cluster is refused before any cluster is touched. A failure found
 on only some clusters names them.
 
 Naming is the installer's: `expose.trino.host` and `gateway.backendName` take `{cluster}` for
 each cluster's letter, and `gateway.routingGroup` names the group outright, for regions
-sharing one Gateway and one routing group. By default each backend is named by its cluster's host, which is unique across
-installs; `trino-a` is not. `trino.coordinator.strategy` and `trino.worker.strategy` set each
+sharing one Gateway and one routing group. By default each backend is named by its cluster's
+host, which is unique across installs; `trino-a` is not. `trino.coordinator.strategy` and `trino.worker.strategy` set each
 Deployment's strategy. Recreate workers all stop at once, so a worker-only restart then takes
 the cluster out of the Gateway's routing too.
+
 `trino.processForwarded` decides whether Trino believes `X-Forwarded-*`. Set it `true` behind a
 Gateway that forwards them, which is the Gateway's default: Trino refuses those requests
 otherwise, and with it a query's `nextUri` points back at the Gateway.

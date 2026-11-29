@@ -111,7 +111,7 @@ default, from a TLS Secret you provide (cert-manager writes this shape: `tls.crt
 `ca.crt`):
 
 ```sh
-helm install apchi oci://ghcr.io/infinityhub123/charts/apchi --version 0.5.0 \
+helm install apchi oci://ghcr.io/infinityhub123/charts/apchi --version 0.6.0 \
   --namespace trino \
   --set mongodb.uri=mongodb://your-mongo:27017 \
   --set trino.https.existingSecret=trino-tls
