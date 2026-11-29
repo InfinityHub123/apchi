@@ -335,7 +335,7 @@ async def ephemeral_trino(
     well before Trino is serving.
     """
     image = await kubernetes.deployment_image(
-        settings.coordinator_deployment_name, settings.trino_container_name
+        settings.clusters[0].coordinator_deployment_name, settings.trino_container_name
     )
     name = pod_name(validation_id)
     timeout = settings.validation_timeout_seconds

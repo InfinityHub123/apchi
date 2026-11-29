@@ -148,7 +148,8 @@ async def _refuse_if_unmountable(
     """
     try:
         spec = preconditions.pod_spec(
-            await kubernetes.deployment_pod_spec(settings.coordinator_deployment_name)
+            # Every cluster's coordinator is the chart's one template, so the first answers for all.
+            await kubernetes.deployment_pod_spec(settings.clusters[0].coordinator_deployment_name)
         )
     except Exception:
         logger.warning(
@@ -279,7 +280,7 @@ async def deliver(cluster: "Cluster") -> None:
     gone = sorted(mounted - set(desired))
     for path in sorted(desired):
         await cluster.kubernetes.mount_secret_file(
-            settings.coordinator_deployment_name,
+            cluster.member.coordinator_deployment_name,
             settings.trino_container_name,
             settings.raw_files_volume_name,
             settings.raw_files_secret_name,
@@ -288,7 +289,7 @@ async def deliver(cluster: "Cluster") -> None:
         )
     if gone:
         await cluster.kubernetes.unmount_secret_files(
-            settings.coordinator_deployment_name,
+            cluster.member.coordinator_deployment_name,
             settings.trino_container_name,
             settings.raw_files_volume_name,
             gone,
@@ -314,7 +315,7 @@ async def _mounted_paths(cluster: "Cluster") -> set[str]:
     hand is corrected by the next Apply instead of drifting forever.
     """
     spec = preconditions.pod_spec(
-        await cluster.kubernetes.deployment_pod_spec(cluster.settings.coordinator_deployment_name)
+        await cluster.kubernetes.deployment_pod_spec(cluster.member.coordinator_deployment_name)
     )
     return {
         mount.mount_path

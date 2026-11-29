@@ -12,7 +12,7 @@ stringData:
   config.properties: |
     coordinator=true
     http-server.http.port=8080
-    discovery.uri=http://trino:8080
+    discovery.uri=${ENV:TRINO_DISCOVERY_URI}
     catalog.management=dynamic
     catalog.store=file
     http-server.authentication.insecure.user-mapping.file=/etc/trino/user-mapping/user-mapping.json
@@ -42,7 +42,7 @@ stringData:
   config.properties: |
     coordinator=false
     http-server.http.port=8080
-    discovery.uri=http://trino:8080
+    discovery.uri=${ENV:TRINO_DISCOVERY_URI}
     catalog.management=dynamic
     query.max-memory-per-node=${ENV:TRINO_QUERY_MAX_MEMORY_PER_NODE}
     memory.heap-headroom-per-node=${ENV:TRINO_MEMORY_HEAP_HEADROOM_PER_NODE}

@@ -39,18 +39,21 @@ class SlowEngine:
     async def validate(self) -> None:
         await self.release.wait()
 
-    async def apply(self) -> None: ...
-    async def verify(self) -> None: ...
-    async def commit(self) -> int | None:
+    def members(self) -> list[str]:
+        return ["trino"]
+
+    async def apply(self, member: str) -> None: ...
+    async def verify(self, member: str) -> None: ...
+    async def commit(self, verified: list[str]) -> int | None:
         return None
 
-    def rollout_needed(self) -> bool:
+    def rollout_needed(self, member: str) -> bool:
         return False
 
     def warnings(self) -> list[ValidationFailure]:
         return []
 
-    async def roll_out(self) -> None: ...
+    async def roll_out(self, member: str) -> None: ...
     async def roll_back(self) -> None: ...
     async def declare_incident(self, reason: str) -> None: ...
 

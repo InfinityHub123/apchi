@@ -3,10 +3,9 @@
 Two ways a chart drifts from the application, both of which only show up as a pod
 that will not start:
 
-**A name no setting has.** `APCHI_COORDINATOR_DEPLOYMENT` instead of
-`APCHI_COORDINATOR_DEPLOYMENT_NAME` is silently ignored, because Settings ignores
-extra environment -- so Apchi starts, reads the default, and rolls out the wrong
-Deployment.
+**A name no setting has.** `APCHI_CLUSTER` instead of `APCHI_CLUSTERS` is silently
+ignored, because Settings ignores extra environment -- so Apchi starts, reads the default, and
+rolls out the wrong Deployment.
 
 **A value no setting accepts.** Helm parses YAML numbers as float64 and renders a
 large one in scientific notation: 1048576 came out as `1.048576e+06`, which Pydantic
@@ -43,6 +42,18 @@ INSECURE_VALUES = ("--set", "mongodb.deploy=true", "--set", "trino.https.enabled
 #: rendered only on those branches -- the default render would never see a typo in them
 #: (#186). The file paths are built by the template from a mount path and the Secret's key
 #: names, which is exactly the kind of assembly that produces a name no setting reads.
+#: And as several clusters, because the list Apchi is told is assembled in the template.
+TWO_CLUSTERS = VALUES + (
+    "--set",
+    "trino.clusters[0].name=a",
+    "--set",
+    "trino.clusters[0].host=trino-a.example.com",
+    "--set",
+    "trino.clusters[1].name=b",
+    "--set",
+    "expose.trino.termination=passthrough",
+)
+
 TLS_VALUES = VALUES + (
     # An explicit URI, because mongodb.tls against the chart's own bundled MongoDB is
     # refused -- that one serves plaintext, so the files would only produce a handshake
@@ -184,6 +195,7 @@ def main() -> int:
         ("default", VALUES),
         ("plain HTTP", INSECURE_VALUES),
         ("with TLS and a CA bundle", TLS_VALUES),
+        ("with two clusters", TWO_CLUSTERS),
     )
     for shape, values in shapes:
         env = rendered_environment(values)

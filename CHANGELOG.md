@@ -20,6 +20,21 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+Several Trino clusters, one configuration (#317). `trino.clusters` renders a coordinator,
+workers and a Service for each, in one namespace and from one set of Secrets, and each may have
+its own host and scheduling. An Apply validates once, then delivers, restarts when needed and
+verifies one cluster at a time, and stops at the first that fails.
+
+### Breaking
+
+- `APCHI_TRINO_URL`, `APCHI_COORDINATOR_DEPLOYMENT_NAME`, `APCHI_WORKER_DEPLOYMENT_NAME` and
+  `APCHI_TRINO_DISCOVERY_URI` are gone, replaced by `APCHI_CLUSTERS`, a JSON list the chart
+  renders. `discovery.uri` is now `${ENV:TRINO_DISCOVERY_URI}`, set on each Trino pod.
+- An Apply that fails on a cluster after the first is `failed` with nothing rolled back: its
+  Snapshot is committed, because the clusters before it run it, and the new `behind` field
+  lists the clusters left for another Apply to reach. A failure on the first cluster rolls
+  back as before.
+
 ## 0.5.0 — 2026-11-28
 
 Trino serves HTTPS and authenticates its callers by default, by certificate unless an Admin

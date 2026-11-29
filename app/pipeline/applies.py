@@ -50,7 +50,9 @@ class Stage(StrEnum):
     #: Auto Rollback, on its way to one of the two failed terminals.
     ROLLING_BACK = "rolling_back"
     SUCCEEDED = "succeeded"
-    #: The Apply did not go through and the Cluster is back on its latest Snapshot.
+    #: The Apply did not go through and the Cluster is back on its latest Snapshot -- or,
+    #: when it failed on a cluster after the first, the clusters before that one run it and
+    #: committed it, and the rest are `behind` until another Apply reaches them.
     FAILED = "failed"
     #: The Apply did not go through and Auto Rollback could not put the Cluster back.
     #: Apchi has stopped touching it and Maintenance Mode is engaged.
@@ -146,7 +148,20 @@ class ApplyRecord(BaseModel):
     )
     base_snapshot: int | None = None
     snapshot: int | None = Field(
-        default=None, description="The Snapshot this Apply committed, when it succeeded."
+        default=None,
+        description=(
+            "The Snapshot this Apply committed: when it succeeded, or when it failed on a "
+            "cluster after the first, which runs it."
+        ),
+    )
+    behind: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The clusters this Apply did not finish, in rollout order, when it failed on one "
+            "after the first. Nothing was rolled back: the clusters before them run this "
+            "configuration and they share its files, so they wait for another Apply -- one "
+            "with nothing staged will do -- to restart and verify them."
+        ),
     )
     started_at: datetime
     finished_at: datetime | None = None
@@ -257,6 +272,9 @@ class ApplyStore:
             update["$set"]["finished_at"] = event.at.isoformat()
         await self._collection.update_one({"_id": apply_id}, update)
 
+    async def record_behind(self, apply_id: str, clusters: Sequence[str]) -> None:
+        await self._collection.update_one({"_id": apply_id}, {"$set": {"behind": list(clusters)}})
+
     async def record_snapshot(self, apply_id: str, number: int) -> None:
         await self._collection.update_one({"_id": apply_id}, {"$set": {"snapshot": number}})
 
@@ -293,14 +311,21 @@ class ApplyStore:
 class ApplyEngine(Protocol):
     """What the pipeline does at each stage."""
 
-    async def validate(self) -> None: ...
-    async def apply(self) -> None: ...
-    async def verify(self) -> None: ...
-    async def commit(self) -> int | None: ...
+    def members(self) -> list[str]:
+        """The clusters, in the order the Apply rolls them out."""
+        ...
 
-    def rollout_needed(self) -> bool:
-        """Whether the Candidate's changes require Trino restarted. Known once Validation
-        has planned, which is before the stage that asks."""
+    async def validate(self) -> None: ...
+    async def apply(self, member: str) -> None: ...
+    async def verify(self, member: str) -> None: ...
+
+    async def commit(self, verified: list[str]) -> int | None:
+        """Record what the clusters in `verified` now run."""
+        ...
+
+    def rollout_needed(self, member: str) -> bool:
+        """Whether the Candidate's changes require that cluster's Trino restarted. Known once
+        Validation has planned, which is before the stage that asks."""
         ...
 
     def warnings(self) -> list[ValidationFailure]:
@@ -308,8 +333,8 @@ class ApplyEngine(Protocol):
         Validation has run; empty before that, and empty most of the time after."""
         ...
 
-    async def roll_out(self) -> None:
-        """Restart Trino and wait for it to come back."""
+    async def roll_out(self, member: str) -> None:
+        """Restart that cluster's Trino and wait for it to come back."""
         ...
 
     async def roll_back(self) -> None:
@@ -324,19 +349,22 @@ class ApplyEngine(Protocol):
 class NoOpEngine:
     """Does nothing. Used where the stages matter but the work does not."""
 
+    def members(self) -> list[str]:
+        return ["trino"]
+
     async def validate(self) -> None: ...
-    async def apply(self) -> None: ...
-    async def verify(self) -> None: ...
-    async def commit(self) -> int | None:
+    async def apply(self, member: str) -> None: ...
+    async def verify(self, member: str) -> None: ...
+    async def commit(self, verified: list[str]) -> int | None:
         return None
 
-    def rollout_needed(self) -> bool:
+    def rollout_needed(self, member: str) -> bool:
         return False
 
     def warnings(self) -> list[ValidationFailure]:
         return []
 
-    async def roll_out(self) -> None: ...
+    async def roll_out(self, member: str) -> None: ...
     async def roll_back(self) -> None: ...
     async def declare_incident(self, reason: str) -> None: ...
 
@@ -415,34 +443,42 @@ class ApplyRunner:
         # the whole story of a failure.
         token = apply_id_var.set(apply_id)
         engine = self._engine_factory(apply_id)
-        steps: tuple[tuple[Stage, Callable[[], Awaitable[Any]]], ...] = (
-            (Stage.VALIDATING, engine.validate),
+        members = engine.members()
+        # Named only when there is more than one, so a single cluster's history reads as it
+        # always has.
+        named = len(members) > 1
+        turn: tuple[tuple[Stage, Callable[[str], Awaitable[None]]], ...] = (
             (Stage.APPLYING, engine.apply),
             (Stage.ROLLING_OUT, engine.roll_out),
             (Stage.VERIFYING, engine.verify),
-            (Stage.COMMITTING, engine.commit),
         )
         reached = Stage.VALIDATING
+        verified: list[str] = []
         try:
-            snapshot: int | None = None
-            for index, (stage, step) in enumerate(steps):
-                # A Candidate that changed nothing Trino adopts by restarting gets no
-                # Rollout, and no stage for one: half the Sections reach the Cluster
-                # without a restart, and an Apply that did not restart anything should not
-                # look like one that did.
-                if stage is Stage.ROLLING_OUT and not engine.rollout_needed():
-                    continue
-                reached = stage
-                if index:  # the first stage is recorded at creation
-                    await self._store.advance(apply_id, stage)
-                logger.info("apply stage", extra={"stage": stage.value})
-                result = await step()
-                if stage is Stage.VALIDATING:
-                    # Recorded here rather than at the end, so an Apply that fails a later
-                    # stage still carries what Validation found.
-                    await self._store.record_warnings(apply_id, engine.warnings())
-                if stage is Stage.COMMITTING and isinstance(result, int):
-                    snapshot = result
+            logger.info("apply stage", extra={"stage": Stage.VALIDATING.value})
+            await engine.validate()
+            # Recorded here rather than at the end, so an Apply that fails a later stage
+            # still carries what Validation found.
+            await self._store.record_warnings(apply_id, engine.warnings())
+            # One cluster at a time, each verified before the next is touched: a failure then
+            # reaches one cluster, and the others go on serving what they ran before.
+            for member in members:
+                for stage, step in turn:
+                    # A Candidate that changed nothing Trino adopts by restarting gets no
+                    # Rollout, and no stage for one: half the Sections reach the Cluster
+                    # without a restart, and an Apply that did not restart anything should
+                    # not look like one that did.
+                    if stage is Stage.ROLLING_OUT and not engine.rollout_needed(member):
+                        continue
+                    reached = stage
+                    await self._store.advance(apply_id, stage, detail=member if named else None)
+                    logger.info("apply stage", extra={"stage": stage.value, "cluster": member})
+                    await step(member)
+                verified.append(member)
+            reached = Stage.COMMITTING
+            await self._store.advance(apply_id, Stage.COMMITTING)
+            logger.info("apply stage", extra={"stage": Stage.COMMITTING.value})
+            snapshot = await engine.commit(verified)
             if snapshot is not None:
                 await self._store.record_snapshot(apply_id, snapshot)
             await self._store.advance(apply_id, Stage.SUCCEEDED)
@@ -453,6 +489,8 @@ class ApplyRunner:
         except Exception as exc:
             logger.exception("apply failed")
             reason = f"{type(exc).__name__}: {exc}"
+            if named and reached in ROLLED_BACK_FROM:
+                reason = f"on cluster {members[len(verified)]}: {reason}"
             # The stage is the detail worth keeping. §10 sends a partially applied Apply to an
             # incident state rather than improvising compensating statements, and a human
             # arriving there wants to know how far it got before anything else.
@@ -464,7 +502,11 @@ class ApplyRunner:
                 detail=f"failed in {reached.value}: {reason}",
             )
             try:
-                if reached in ROLLED_BACK_FROM:
+                if verified and reached in ROLLED_BACK_FROM:
+                    await self._keep_ahead(
+                        apply_id, engine, verified, members[len(verified) :], reason, who
+                    )
+                elif reached in ROLLED_BACK_FROM:
                     await self._roll_back(apply_id, engine, reason, who)
                 else:
                     await self._store.fail(apply_id, reason)
@@ -506,6 +548,33 @@ class ApplyRunner:
         task = asyncio.create_task(resolve())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def _keep_ahead(
+        self,
+        apply_id: str,
+        engine: ApplyEngine,
+        verified: list[str],
+        behind: list[str],
+        reason: str,
+        who: Identity,
+    ) -> None:
+        """A cluster after the first failed: nothing is rolled back.
+
+        The clusters before it were verified on this configuration, and every cluster reads
+        the same files -- so the one that failed can only restart onto them, and putting the
+        files back would leave the verified clusters running something no Snapshot records.
+        The configuration is committed as what they run; the failed cluster and the ones after
+        it are left for another Apply to restart and verify.
+        """
+        snapshot = await engine.commit(verified)
+        if snapshot is not None:
+            await self._store.record_snapshot(apply_id, snapshot)
+        await self._store.record_behind(apply_id, behind)
+        logger.error(
+            "apply stopped at a cluster after the first; the clusters before it keep it",
+            extra={"verified": verified, "behind": behind, "snapshot": snapshot},
+        )
+        await self._store.fail(apply_id, reason)
 
     async def _roll_back(
         self, apply_id: str, engine: ApplyEngine, reason: str, who: Identity

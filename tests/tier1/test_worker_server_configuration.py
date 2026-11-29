@@ -154,7 +154,7 @@ def test_a_workers_files_are_wiring_then_the_admins_keys() -> None:
     assert files[CONFIG_PROPERTIES] == (
         "coordinator=false\n"
         "http-server.http.port=8080\n"
-        "discovery.uri=http://trino:8080\n"
+        "discovery.uri=${ENV:TRINO_DISCOVERY_URI}\n"
         "catalog.management=dynamic\n"
         "query.max-memory-per-node=${ENV:TRINO_QUERY_MAX_MEMORY_PER_NODE}\n"
         "memory.heap-headroom-per-node=${ENV:TRINO_MEMORY_HEAP_HEADROOM_PER_NODE}\n"
@@ -545,7 +545,7 @@ async def test_both_roles_are_written_on_start_when_missing_and_never_rewritten(
     fake_kubernetes.secrets[SERVER_CONFIG_SECRET] = held
     app = create_app(settings)
     app.state.kubernetes = fake_kubernetes
-    app.state.trino = Trino(url="http://127.0.0.1:1")
+    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi"),
         app.router.lifespan_context(app),

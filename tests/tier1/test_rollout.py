@@ -63,8 +63,8 @@ async def _running(
     kubernetes.attach_cluster(cluster)
     app = create_app(settings)
     app.state.kubernetes = kubernetes
-    app.state.trino = Trino(url=container_url(cluster), user=settings.trino_user)
-    baseline = await app.state.trino.catalogs()
+    app.state.trinos = [Trino(url=container_url(cluster), user=settings.trino_user)]
+    baseline = await app.state.trinos[0].catalogs()
     try:
         async with (
             AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
@@ -72,8 +72,8 @@ async def _running(
         ):
             yield client
     finally:
-        for name in await app.state.trino.catalogs() - baseline:
-            await app.state.trino.drop_catalog(name)
+        for name in await app.state.trinos[0].catalogs() - baseline:
+            await app.state.trinos[0].drop_catalog(name)
 
 
 async def test_applying_a_restart_section_delivers_the_file_and_rolls_out(

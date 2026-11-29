@@ -87,12 +87,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # is ever substituted.
     if not hasattr(app.state, "kubernetes"):
         app.state.kubernetes = RealKubernetes(namespace=settings.kubernetes_namespace)
-    if not hasattr(app.state, "trino"):
-        app.state.trino = Trino(
-            url=settings.trino_url,
-            user=settings.trino_user,
-            ca_file=settings.ca_file,
-        )
+    if not hasattr(app.state, "trinos"):
+        app.state.trinos = [
+            Trino(url=member.url, user=settings.trino_user, ca_file=settings.ca_file)
+            for member in settings.clusters
+        ]
 
     def build(engine: type[Engine], apply_id: str) -> ApplyEngine:
         return engine(
@@ -100,7 +99,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             settings=settings,
             candidates=app.state.candidate_store,
             snapshots=app.state.snapshot_store,
-            trino=app.state.trino,
+            trinos=app.state.trinos,
             kubernetes=app.state.kubernetes,
             maintenance=app.state.maintenance_store,
             admin=app.state.admin_store,

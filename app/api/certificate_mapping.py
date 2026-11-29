@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, status
 
 from app.api.deps import (
     CandidateStoreDep,
-    ClusterDep,
+    ClustersDep,
     OperatorMutationAllowed,
     SnapshotStoreDep,
 )
@@ -117,6 +117,6 @@ async def revert(
     request: RevertRequest,
     store: CandidateStoreDep,
     snapshots: SnapshotStoreDep,
-    cluster: ClusterDep,
+    clusters: ClustersDep,
 ) -> RevertEffect:
-    return await section_revert(store, snapshots, cluster, MAPPING, request.snapshot)
+    return await section_revert(store, snapshots, clusters, MAPPING, request.snapshot)

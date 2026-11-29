@@ -53,7 +53,7 @@ async def _serving(
     app = create_app(settings)
     app.dependency_overrides[caller] = lambda: who
     app.state.kubernetes = fake
-    app.state.trino = Trino(url="http://127.0.0.1:1")
+    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
         app.router.lifespan_context(app),

@@ -1,3 +1,6 @@
+{{- range $c := include "trino.clusters" . | fromJsonArray }}
+{{- with merge (dict "cluster" $c) (omit $ "cluster") }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -81,6 +84,10 @@ spec:
           # On the pod rather than in a file, so a change to them rolls the pod together with
           # the memory limit they have to fit.
           env: {{- include "trino.jvmEnv" (dict "root" . "role" "coordinator") | trim | nindent 12 }}
+            # This cluster's own coordinator, which the shared config.properties names through
+            # the environment: every cluster reads one file.
+            - name: TRINO_DISCOVERY_URI
+              value: {{ include "trino.discoveryUri" . | quote }}
           ports:
             - containerPort: {{ .Values.trino.httpPort }}
               name: http
@@ -188,12 +195,8 @@ spec:
         # No volume for the resource-groups Secret. The absence of the mount is how "none
         # configured" is expressed -- Trino refuses to start if a file it was told to read is
         # missing -- so Apchi adds and removes that volume itself, with the Admin's Raw Files.
-      {{- with .Values.trino.coordinator.nodeSelector }}
-      nodeSelector: {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.trino.coordinator.tolerations }}
-      tolerations: {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.trino.coordinator.affinity }}
-      affinity: {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "trino.scheduling" (dict "root" . "role" "coordinator" "key" "nodeSelector") | nindent 6 }}
+      {{- include "trino.scheduling" (dict "root" . "role" "coordinator" "key" "tolerations") | nindent 6 }}
+      {{- include "trino.scheduling" (dict "root" . "role" "coordinator" "key" "affinity") | nindent 6 }}
+{{- end }}
+{{- end }}

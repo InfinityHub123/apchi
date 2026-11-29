@@ -24,6 +24,29 @@ _SERVICE_LINK = re.compile(
 _PREFIX = "APCHI_"
 
 
+class TrinoCluster(BaseModel):
+    """One Trino cluster: a coordinator, its workers, and the address Apchi reaches it at."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    #: The coordinator's address, scheme included. A URL rather than a host and a port
+    #: because the Trino client infers the scheme from the port at **exactly 443** and
+    #: nowhere else -- so `8443`, the port Trino's own documentation uses for HTTPS, produced
+    #: plaintext requests against a TLS listener and said nothing (#188).
+    #:
+    #: The coordinator's HTTP port, inside the namespace, with or without HTTPS: Apchi sends
+    #: only a user name, which that port takes (#295).
+    url: str
+    coordinator_deployment_name: str
+    #: Compared against the worker count Trino reports, so the expectation adjusts when an
+    #: Admin scales the cluster.
+    worker_deployment_name: str
+    #: Where clients outside the namespace reach this cluster, and so the address Trino
+    #: Gateway knows it by. None when the chart does not expose it.
+    external_url: str | None = None
+
+
 class AuthMode(StrEnum):
     """How a caller proves who they are (§19, #128).
 
@@ -195,15 +218,18 @@ class Settings(BaseSettings):
     #: The namespace Apchi reads and writes: the Cluster's own.
     kubernetes_namespace: str = "default"
 
-    # The one Trino Cluster this Apchi manages.
-    #: The coordinator's address, scheme included. A URL rather than a host and a port
-    #: because the Trino client infers the scheme from the port at **exactly 443** and
-    #: nowhere else -- so `8443`, the port Trino's own documentation uses for HTTPS, produced
-    #: plaintext requests against a TLS listener and said nothing (#188).
-    #:
-    #: The coordinator's HTTP port, inside the namespace, with or without HTTPS: Apchi sends
-    #: only a user name, which that port takes (#295).
-    trino_url: str = "http://trino:8080"
+    #: The Trino clusters this Apchi manages, in the order an Apply rolls them out. They run
+    #: one configuration -- the same Secrets, Snapshot and Admin values -- so a change
+    #: validated once is rolled out to each in turn and verified there before the next.
+    #: Each default is what the chart renders for a default install, which has one.
+    clusters: list[TrinoCluster] = [
+        TrinoCluster(
+            name="trino",
+            url="http://trino:8080",
+            coordinator_deployment_name="trino-coordinator",
+            worker_deployment_name="trino-worker",
+        )
+    ]
     #: The identity Apchi issues DDL as. It is the only identity granted `owner`
     #: on catalogs, which is what restricts catalog DDL to Apchi.
     trino_user: str = "apchi"
@@ -224,8 +250,6 @@ class Settings(BaseSettings):
     #: killed before it has drained ends the tasks it was draining.
     trino_worker_shutdown_grace_period: str = "120s"
     trino_http_port: int = 8080
-    #: Where workers announce themselves: the coordinator's Service, never a pod.
-    trino_discovery_uri: str = "http://trino:8080"
     #: The HTTPS listener, when the coordinator serves one, and so how callers sign in, which
     #: the chart decides and no Admin input can change. Set: HTTPS authenticates -- by
     #: certificate, or whatever methods an Admin sets instead -- the clients the Route or
@@ -297,15 +321,9 @@ class Settings(BaseSettings):
     #: here or above it, or every CREATE CATALOG fails.
     catalog_store_dir: str = "/data/trino/catalogs"
 
-    #: Compared against the worker count Trino reports, so the expectation adjusts
-    #: when an Admin scales the Cluster.
-    worker_deployment_name: str = "trino-worker"
     #: The catalog the Verification smoke query runs against.
     verification_catalog: str = "system"
 
-    #: Validation reads the image from this Deployment's container, so the ephemeral
-    #: coordinator is always the version the Cluster runs.
-    coordinator_deployment_name: str = "trino-coordinator"
     trino_container_name: str = "trino"
     #: The hard timeout on Validation. A coordinator that never starts serving fails
     #: Validation; it must never hang the pipeline.
@@ -376,6 +394,23 @@ class Settings(BaseSettings):
                 f"trino_environment {self.trino_environment!r} is not one Trino accepts: "
                 "lowercase letters, digits and underscores only"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _clusters_apart(self) -> Self:
+        if not self.clusters:
+            raise ValueError("clusters is empty: Apchi manages at least one Trino cluster")
+        for field in (
+            "name",
+            "url",
+            "coordinator_deployment_name",
+            "worker_deployment_name",
+            "external_url",
+        ):
+            values = [getattr(cluster, field) for cluster in self.clusters]
+            values = [value for value in values if value is not None]
+            if len(set(values)) != len(values):
+                raise ValueError(f"two clusters share a {field}: {values}")
         return self
 
     @model_validator(mode="after")

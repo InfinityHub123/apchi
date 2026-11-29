@@ -47,7 +47,7 @@ async def deliver(section: Section, cluster: Cluster, desired: Resources) -> Non
         absent = [spec for spec in group if not contents.get(spec.path)]
         for spec in present:
             await cluster.kubernetes.mount_secret_file(
-                cluster.settings.coordinator_deployment_name,
+                cluster.member.coordinator_deployment_name,
                 cluster.settings.trino_container_name,
                 volume,
                 spec.secret,
@@ -56,7 +56,7 @@ async def deliver(section: Section, cluster: Cluster, desired: Resources) -> Non
             )
         if absent:
             await cluster.kubernetes.unmount_secret_files(
-                cluster.settings.coordinator_deployment_name,
+                cluster.member.coordinator_deployment_name,
                 cluster.settings.trino_container_name,
                 volume,
                 [spec.path for spec in absent],

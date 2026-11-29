@@ -25,7 +25,9 @@ from app.sections.base import Cluster
 
 
 def trino(request: Request) -> Trino:
-    store: Trino = request.app.state.trino
+    """The first cluster's coordinator. Every cluster runs the same image, so it answers what
+    Trino supports -- a connector -- for all of them."""
+    store: Trino = request.app.state.trinos[0]
     return store
 
 
@@ -48,20 +50,34 @@ def admin_store(request: Request) -> AdminStore:
 AdminStoreDep = Annotated[AdminStore, Depends(admin_store)]
 
 
-async def cluster(request: Request) -> Cluster:
-    """The Cluster as a route sees it, with the Admin values loaded per request.
+async def clusters(request: Request) -> list[Cluster]:
+    """Every cluster as a route sees it, with the Admin values loaded per request.
 
     Read every time rather than cached: Review's job is to report what applying *now* would
     cost, and an Admin change between two Reviews is exactly the thing that must show up.
     """
     store = admin_store(request)
-    return Cluster(
-        trino=request.app.state.trino,
-        kubernetes=request.app.state.kubernetes,
-        settings=request.app.state.settings,
-        admin=await store.load(),
-        admin_applied=await store.applied(),
-    )
+    admin, applied = await store.load(), await store.applied()
+    settings: Settings = request.app.state.settings
+    return [
+        Cluster(
+            trino=trino,
+            kubernetes=request.app.state.kubernetes,
+            settings=settings,
+            member=member,
+            admin=admin,
+            admin_applied=applied,
+        )
+        for member, trino in zip(settings.clusters, request.app.state.trinos, strict=True)
+    ]
+
+
+ClustersDep = Annotated[list[Cluster], Depends(clusters)]
+
+
+async def cluster(request: Request) -> Cluster:
+    """The first cluster: for a route that asks about what every cluster shares."""
+    return (await clusters(request))[0]
 
 
 ClusterDep = Annotated[Cluster, Depends(cluster)]

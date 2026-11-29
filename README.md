@@ -1,6 +1,6 @@
 # Apchi
 
-Apchi is a control plane for configuring one Trino cluster. The people running Trino
+Apchi is a control plane for configuring a Trino cluster, or several running one configuration. The people running Trino
 configure catalogs, permissions, resource groups, certificates and Trino's own files through a
 REST API, and never hand-edit a Trino configuration file or restart a coordinator by hand.
 

@@ -75,7 +75,7 @@ async def _running(
     different validation timeout than production would use."""
     app = create_app(settings)
     app.state.kubernetes = kubernetes
-    app.state.trino = Trino(url=container_url(cluster), user=settings.trino_user)
+    app.state.trinos = [Trino(url=container_url(cluster), user=settings.trino_user)]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
         app.router.lifespan_context(app),
@@ -274,7 +274,7 @@ async def test_a_name_already_on_the_cluster_fails_validation(
 ) -> None:
     """The ephemeral pod cannot catch this one: it starts empty, so the collision
     exists only on the Cluster. Caught before Apply writes anything."""
-    trino = applying_client._transport.app.state.trino  # type: ignore[attr-defined]
+    trino = applying_client._transport.app.state.trinos[0]  # type: ignore[attr-defined]
     await trino.query('CREATE CATALOG "outside" USING memory')
     await applying_client.post("/api/v1/catalogs", json={**MEMORY, "name": "outside"})
 

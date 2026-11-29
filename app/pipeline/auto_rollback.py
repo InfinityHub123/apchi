@@ -67,7 +67,7 @@ async def restore(
     ) or "coordinator" in await checksum.behind(cluster, snapshot_sections):
         await roll_out(
             cluster.kubernetes,
-            cluster.settings.coordinator_deployment_name,
+            cluster.member.coordinator_deployment_name,
             "auto rollback to the latest Snapshot",
             cluster.settings.rollout_timeout_seconds,
             checksum.checksum("coordinator", cluster, snapshot_sections),
@@ -76,7 +76,7 @@ async def restore(
     await verify(
         cluster,
         snapshot_sections,
-        cluster.settings.worker_deployment_name,
+        cluster.member.worker_deployment_name,
         cluster.settings.verification_catalog,
     )
     logger.info("auto rollback restored the latest Snapshot")
@@ -113,8 +113,8 @@ async def _alert(apply_id: str, reason: str, settings: Settings) -> None:
                 json={
                     "text": (
                         f"Apchi: Auto Rollback failed after Apply {apply_id} against "
-                        f"{settings.trino_url}. Maintenance Mode is engaged and the cluster "
-                        f"state is unknown. Reason: {reason}"
+                        f"{settings.clusters[0].url}. Maintenance Mode is engaged and the "
+                        f"cluster state is unknown. Reason: {reason}"
                     )
                 },
             )

@@ -1,6 +1,7 @@
 # Apchi
 
-Control plane for configuring one Trino cluster. Design and the reasoning behind every
+Control plane for configuring Trino: one cluster, or several in one namespace running one
+configuration, which an Apply rolls out one at a time. Design and the reasoning behind every
 choice below: `apchi_implementation.md`, §22 (technology) and §23 (conventions).
 Vocabulary: `CONTEXT.md`.
 
@@ -134,6 +135,9 @@ Two tiers. Tier 1 drives the HTTP API against real MongoDB and real Trino with K
 faked; tier 2 runs against a real cluster and is marked `tier2`.
 
 `pytest tests/tier1` runs the whole suite in one process, in a bit over three minutes.
+
+`tests/clusters` has a CI job of its own too: the chart with two Trino clusters, and one Apply
+restarting and verifying each in turn. `tests/clusters/setup.sh` builds it on a kind cluster.
 
 `tests/operator_sections` is a third suite with a CI job of its own: every Operator Section on
 the chart's default shape (HTTPS, sign-in by certificate), checked by connecting as people who
