@@ -139,7 +139,7 @@ class Engine:
         self._warnings = await validate_candidate(
             self._desired,
             self._plans,
-            self._cluster,
+            list(self._clusters.values()),
             self._apply_id,
             admin_changed=any(
                 turn.raw_files_changed or turn.server_configuration_roles
