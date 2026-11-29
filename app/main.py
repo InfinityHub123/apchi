@@ -108,6 +108,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             maintenance=app.state.maintenance_store,
             admin=app.state.admin_store,
             gateway=app.state.gateway,
+            report=lambda detail: app.state.apply_store.note(apply_id, detail),
         )
 
     def build_engine(apply_id: str) -> ApplyEngine:

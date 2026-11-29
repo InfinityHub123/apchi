@@ -12,6 +12,7 @@ import contextlib
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -19,7 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from testcontainers.core.container import DockerContainer
 
 from app.adapters.gateway import Backend
-from app.adapters.trino import Trino
+from app.adapters.trino import QueryProgress, Trino
 from app.config import Settings, TrinoCluster
 from app.main import create_app
 from app.pipeline.drain import register
@@ -232,14 +233,15 @@ async def test_the_coordinator_restarts_once_its_queries_have_finished(
         trino_b = client._transport.app.state.trinos[1]  # type: ignore[attr-defined]
         left = [3, 2, 1, 0]
 
-        async def finishing() -> int:
+        async def finishing() -> list[QueryProgress]:
             count = left.pop(0) if left else 0
             gateway.events.append(("unfinished", str(count)))
-            return count
+            return [_running_query(f"q{i}") for i in range(count)]
 
-        trino_b.unfinished_queries = finishing
+        trino_b.unfinished = finishing
         await stage_a_restart(client)
-        assert (await _apply(client))["stage"] == "succeeded"
+        record = await _apply(client)
+        assert record["stage"] == "succeeded"
 
     b = gateway.events[gateway.events.index(("deactivate", B)) :]
     assert b[: b.index(("restart", f"{B}-coordinator")) + 1] == [
@@ -250,6 +252,10 @@ async def test_the_coordinator_restarts_once_its_queries_have_finished(
         ("unfinished", "0"),
         ("restart", f"{B}-coordinator"),
     ]
+    # Said in the Apply's history, at the start and once it is over.
+    said = [e["detail"] for e in record["history"] if (e["detail"] or "").startswith(f"{B}: ")]
+    assert said[0].startswith(f"{B}: out of gateway routing for 0s, waiting on 3 unfinished")
+    assert said[-1].startswith(f"{B}: every query finished after")
 
 
 async def test_a_query_that_never_finishes_holds_the_restart_only_until_the_timeout(
@@ -269,15 +275,81 @@ async def test_a_query_that_never_finishes_holds_the_restart_only_until_the_time
     ) as client:
         trino_a = client._transport.app.state.trinos[0]  # type: ignore[attr-defined]
 
-        async def forever() -> int:
-            return 1
+        async def forever() -> list[QueryProgress]:
+            return [_running_query("stuck")]
 
-        trino_a.unfinished_queries = forever
+        trino_a.unfinished = forever
         await stage_a_restart(client)
         record = await _apply(client)
 
     assert record["stage"] == "succeeded", record.get("failure_reason")
     assert ("restart", f"{A}-coordinator") in gateway.events
+    said = [e["detail"] or "" for e in record["history"]]
+    assert any(d.startswith(f"{A}: restarting with 1 unfinished query after") for d in said)
+
+
+def _running_query(
+    query_id: str,
+    state: str = "RUNNING",
+    progress: float | None = 50.0,
+    read_ago: float | None = 1.0,
+) -> QueryProgress:
+    return QueryProgress(
+        query_id=query_id,
+        state=state,
+        progress=progress,
+        last_read=None if read_ago is None else datetime.now(UTC) - timedelta(seconds=read_ago),
+    )
+
+
+async def test_the_history_says_what_each_query_is_waiting_on(
+    settings: Settings,
+    fake_kubernetes: FakeKubernetes,
+    trino_cluster: DockerContainer,
+    trino_validation: DockerContainer,
+) -> None:
+    """Computing, with a rough time left from how fast its progress moves; computed, with only
+    its client's reading left; or queued -- and for each, when Trino abandons it if its client
+    never reads again, from the query.client.timeout Apchi rendered."""
+    gateway = FakeGateway()
+    async with _running(
+        settings,
+        fake_kubernetes,
+        gateway,
+        trino_cluster,
+        trino_validation,
+        gateway_drain_report_seconds=0.0,
+    ) as client:
+        trino_a = client._transport.app.state.trinos[0]  # type: ignore[attr-defined]
+        polls = [20.0, 60.0]
+
+        async def three() -> list[QueryProgress]:
+            if not polls:
+                return []
+            progress = polls.pop(0)
+            return [
+                _running_query("computing", progress=progress, read_ago=10),
+                _running_query("reading", progress=100.0, read_ago=200),
+                _running_query("waiting", state="QUEUED", progress=0.0, read_ago=None),
+            ]
+
+        trino_a.unfinished = three
+        await stage_a_restart(client)
+        record = await _apply(client)
+
+    said = [
+        e["detail"] or "" for e in record["history"] if (e["detail"] or "").startswith(f"{A}: ")
+    ]
+    first, second = said[0], said[1]
+    assert "waiting on 3 unfinished queries" in first
+    assert "computing computing, 20% done, client last read 10s ago" in first
+    assert "reading computed; its client is reading the results, client last read 3m 20s ago" in (
+        first
+    )
+    assert "(abandoned by Trino in 1m 40s unless it reads again)" in first
+    assert "waiting queued" in first
+    # 20% to 60% over one poll: the rest at that pace.
+    assert "computing computing, 60% done, roughly" in second
 
 
 async def test_a_rollback_takes_each_cluster_out_while_it_restarts_and_brings_all_back(
@@ -391,12 +463,12 @@ def test_an_empty_secret_key_is_no_credential(settings: Settings) -> None:
     assert parsed.gateway_token is None
 
 
-async def test_unfinished_queries_reads_the_coordinator(trino_cluster: DockerContainer) -> None:
+async def test_unfinished_reads_the_coordinator(trino_cluster: DockerContainer) -> None:
     """Idle, nothing: Apchi's own reads of /v1/query are not queries."""
     trino = Trino(url=container_url(trino_cluster))
     await trino.query("SELECT 1")
 
-    assert await trino.unfinished_queries() == 0
+    assert await trino.unfinished() == []
 
 
 async def test_a_running_query_is_unfinished_until_it_ends(
@@ -408,7 +480,12 @@ async def test_a_running_query_is_unfinished_until_it_ends(
     running = asyncio.create_task(trino.query("SELECT count(*) FROM drain_tpch.sf1000.lineitem"))
     try:
         for _ in range(100):
-            if await trino.unfinished_queries() > 0:
+            if found := await trino.unfinished():
+                (query,) = found
+                assert query.state == "RUNNING", query
+                # When its client last read, which a stopped client stops moving.
+                assert query.last_read is not None
+                assert (datetime.now(UTC) - query.last_read).total_seconds() < 60
                 break
             await asyncio.sleep(0.1)
         else:
@@ -431,7 +508,7 @@ async def test_a_running_query_is_unfinished_until_it_ends(
         await trino.drop_catalog("drain_tpch")
 
     for _ in range(100):
-        if await trino.unfinished_queries() == 0:
+        if not await trino.unfinished():
             return
         await asyncio.sleep(0.1)
     raise AssertionError("a cancelled query was still counted")

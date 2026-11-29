@@ -17,17 +17,87 @@ backends off with nothing to say which.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 
 from app.adapters.gateway import Backend, GatewayAdapter
 from app.adapters.kubernetes import KubernetesAdapter
+from app.adapters.trino import QueryProgress
 from app.config import Settings, TrinoCluster
 from app.sections.base import Cluster
+from app.sections.server_configuration import CONFIG_PROPERTIES, secret_key
 
 logger = logging.getLogger(__name__)
 
 _KEY = "backends.json"
+
+#: Reports name this many queries and count the rest.
+_LISTED = 5
+
+#: Trino's own default for query.client.timeout: how long a query waits for its client to ask
+#: for results before Trino abandons it. Measured on 483: abandoned between 273s and 303s.
+_TRINO_CLIENT_TIMEOUT = 300.0
+
+#: Something the drain says while it waits, for whoever is watching the Apply.
+Report = Callable[[str], Awaitable[None]]
+
+
+def _queries(count: int) -> str:
+    return "query" if count == 1 else "queries"
+
+
+def _duration(seconds: float) -> str:
+    seconds = max(0, round(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m {seconds}s" if seconds else f"{minutes}m"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m" if minutes else f"{hours}h"
+
+
+def _seconds(value: str) -> float:
+    """A Trino duration (`300s`, `5m`, `1.5h`) in seconds."""
+    units = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1.0, "m": 60.0, "h": 3600.0, "d": 86400.0}
+    for unit in sorted(units, key=len, reverse=True):
+        if value.endswith(unit):
+            return float(value[: -len(unit)]) * units[unit]
+    raise ValueError(value)
+
+
+def _describe(
+    query: QueryProgress,
+    first: tuple[float, float] | None,
+    now: float,
+    abandon_after: float,
+) -> str:
+    """What one query is waiting on, as far as Trino can tell.
+
+    Its progress is computation, not reading: it reaches 100 while a slow client still reads,
+    and nothing Trino reports says how much a client has read. So a query at 100 is described
+    by its client alone -- when it last read, and when Trino abandons it if it never reads
+    again.
+    """
+    if query.state in ("QUEUED", "WAITING_FOR_RESOURCES", "DISPATCHING", "PLANNING", "STARTING"):
+        phase = query.state.lower().replace("_", " ")
+    elif query.progress is not None and query.progress < 100:
+        phase = f"computing, {query.progress:.0f}% done"
+        if first is not None and query.progress > first[1] and now > first[0]:
+            rate = (query.progress - first[1]) / (now - first[0])
+            phase += f", roughly {_duration((100 - query.progress) / rate)} left"
+    else:
+        phase = "computed; its client is reading the results"
+    if query.last_read is not None:
+        since = (datetime.now(UTC) - query.last_read).total_seconds()
+        phase += (
+            f", client last read {_duration(since)} ago (abandoned by Trino in "
+            f"{_duration(abandon_after - since)} unless it reads again)"
+        )
+    return f"{query.query_id} {phase}"
 
 
 def _points_at(backend: Backend, member: TrinoCluster) -> bool:
@@ -39,12 +109,22 @@ class Drain:
     """One rollout's record of the backends it took out of routing, by cluster."""
 
     def __init__(
-        self, gateway: GatewayAdapter, kubernetes: KubernetesAdapter, settings: Settings
+        self,
+        gateway: GatewayAdapter,
+        kubernetes: KubernetesAdapter,
+        settings: Settings,
+        report: Report | None = None,
     ) -> None:
         self._gateway = gateway
         self._kubernetes = kubernetes
         self._settings = settings
         self._record: dict[str, list[str]] | None = None
+        self._reporter = report
+
+    async def _report(self, detail: str) -> None:
+        logger.info("%s", detail)
+        if self._reporter is not None:
+            await self._reporter(detail)
 
     async def _stored(self) -> dict[str, list[str]]:
         data = await self._kubernetes.read_config_map(self._settings.gateway_drain_config_map)
@@ -90,18 +170,65 @@ class Drain:
 
     async def _wait_for_queries(self, cluster: Cluster) -> None:
         settings = self._settings
-        deadline = asyncio.get_running_loop().time() + settings.gateway_drain_timeout_seconds
-        while (unfinished := await cluster.trino.unfinished_queries()) > 0:
-            if asyncio.get_running_loop().time() >= deadline:
+        name = cluster.member.name
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        deadline = started + settings.gateway_drain_timeout_seconds
+        abandon_after = await self._client_timeout(cluster)
+        first_seen: dict[str, tuple[float, float]] = {}
+        reported: float | None = None
+        while unfinished := await cluster.trino.unfinished():
+            now = loop.time()
+            for query in unfinished:
+                if query.progress is not None:
+                    first_seen.setdefault(query.query_id, (now, query.progress))
+            if now >= deadline:
                 # Restarted anyway: a query that never ends must not hold a rollout forever.
+                await self._report(
+                    f"{name}: restarting with {len(unfinished)} unfinished "
+                    f"{_queries(len(unfinished))} after {_duration(now - started)}, the drain "
+                    "timeout; they end with the restart"
+                )
                 logger.warning(
                     "%s still has %d unfinished queries after %ss; restarting it anyway",
-                    cluster.member.name,
-                    unfinished,
+                    name,
+                    len(unfinished),
                     settings.gateway_drain_timeout_seconds,
                 )
                 return
+            if reported is None or now - reported >= settings.gateway_drain_report_seconds:
+                reported = now
+                await self._report(
+                    f"{name}: out of gateway routing for {_duration(now - started)}, waiting on "
+                    f"{len(unfinished)} unfinished {_queries(len(unfinished))} (restarts anyway "
+                    f"in {_duration(deadline - now)}): "
+                    + "; ".join(
+                        _describe(q, first_seen.get(q.query_id), now, abandon_after)
+                        for q in unfinished[:_LISTED]
+                    )
+                    + (
+                        f"; and {len(unfinished) - _LISTED} more"
+                        if len(unfinished) > _LISTED
+                        else ""
+                    )
+                )
             await asyncio.sleep(settings.gateway_drain_poll_seconds)
+        if reported is not None:
+            await self._report(
+                f"{name}: every query finished after {_duration(loop.time() - started)}; restarting"
+            )
+
+    async def _client_timeout(self, cluster: Cluster) -> float:
+        """Trino's query.client.timeout, as the configuration Apchi rendered sets it."""
+        rendered = await self._kubernetes.read_secret(
+            self._settings.server_configuration_secret_name
+        )
+        for line in rendered.get(secret_key(CONFIG_PROPERTIES), "").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "query.client.timeout":
+                with contextlib.suppress(ValueError):
+                    return _seconds(value.strip())
+        return _TRINO_CLIENT_TIMEOUT
 
     async def bring_back(self, member: str) -> None:
         """Turn the cluster's recorded backends on again, and wait until the Gateway routes to

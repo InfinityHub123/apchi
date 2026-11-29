@@ -379,6 +379,8 @@ class Settings(BaseSettings):
     #: is restarted anyway.
     gateway_drain_timeout_seconds: float = 3600.0
     gateway_drain_poll_seconds: float = 5.0
+    #: How often a drain that is still waiting says in the Apply's history what it waits on.
+    gateway_drain_report_seconds: float = 60.0
     #: How long a cluster turned back on may take to pass the Gateway's own health check, which
     #: the next cluster waits for: two out of routing at once leaves nothing to route to.
     gateway_healthy_timeout_seconds: float = 300.0

@@ -22,7 +22,7 @@ from app.pipeline import checksum, preconditions, raw_files, server_configuratio
 from app.pipeline.admin_values import AdminStore
 from app.pipeline.auto_rollback import declare_incident, restarts_coordinator, restore
 from app.pipeline.candidate import CandidateStore
-from app.pipeline.drain import Drain
+from app.pipeline.drain import Drain, Report
 from app.pipeline.files import mount, write
 from app.pipeline.impact import sections_needing_rollout
 from app.pipeline.maintenance import MaintenanceStore
@@ -53,6 +53,7 @@ class Engine:
         maintenance: MaintenanceStore,
         admin: AdminStore,
         gateway: GatewayAdapter | None = None,
+        report: Report | None = None,
     ) -> None:
         self._apply_id = apply_id
         self._settings = settings
@@ -69,7 +70,7 @@ class Engine:
         self._warnings: list[ValidationFailure] = []
         self._clusters = self._build(AdminValues())
         #: None without Trino Gateway, where a restart ends what is running.
-        self._drain = None if gateway is None else Drain(gateway, kubernetes, settings)
+        self._drain = None if gateway is None else Drain(gateway, kubernetes, settings, report)
 
     def _build(self, admin: AdminValues) -> dict[str, Cluster]:
         return {

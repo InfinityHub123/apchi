@@ -284,6 +284,11 @@ def test_a_query_through_the_gateway_finishes_before_its_cluster_restarts(
     record = _wait(api, started)
     assert record["stage"] == "succeeded", record.get("failure_reason")
     assert _created(coordinator) > reading
+    # And the Apply said what it was waiting on, by the query's id.
+    said = [e["detail"] or "" for e in record["history"]]
+    waiting = [d for d in said if d.startswith(f"{busy}: out of gateway routing")]
+    assert waiting and held.query_id in waiting[0], said
+    assert any(d.startswith(f"{busy}: every query finished after") for d in said), said
 
     assert all(b["active"] for b in _backends(gateway).values())
     assert not _config_map_exists("apchi-gateway-drain")

@@ -32,6 +32,11 @@ Before an Apply or a rollback restarts a cluster's coordinator, every backend po
 cluster is turned off and its queries are let finish. Afterwards Apchi turns back on only the
 backends it turned off, and waits until the Gateway routes to that cluster again before taking
 the next one out. What it turned off is kept in a ConfigMap until every one is back on.
+While a cluster drains, the Apply's history says what it is waiting on, when the drain starts
+and then once a minute. For each unfinished query it gives the phase: queued; computing, with a
+rough time left from how fast its progress moves; or computed, with only its client's reading
+left. It also says when the client last read and when Trino abandons the query if the client
+never reads again.
 `trino.processForwarded` decides whether Trino believes `X-Forwarded-*`. Set it `true` behind a
 Gateway that forwards them, which is the Gateway's default: Trino refuses those requests
 otherwise, and with it a query's `nextUri` points back at the Gateway.
