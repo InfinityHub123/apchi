@@ -91,7 +91,11 @@ export function ApplyStages({ record }: { record: S["ApplyRecord"] }) {
       <Step
         n={4}
         title="Verification"
-        sub="coordinator, workers, a smoke query, then each Section adopted — stops at the first failure"
+        sub={
+          record.verification_cluster != null
+            ? `on ${record.verification_cluster}, the last cluster verified — stops at the first failure`
+            : "coordinator, workers, a smoke query, then each Section adopted — stops at the first failure"
+        }
         state={state("verifying")}
         took={took("verifying")}
       >

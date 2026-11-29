@@ -101,8 +101,10 @@ async def test_each_cluster_restarts_and_verifies_in_its_turn(
         # Both started from the same files, and both say which Snapshot they were verified on.
         checksums = fake_kubernetes.checksums
         assert checksums[f"{A}-coordinator"] == checksums[f"{B}-coordinator"]
-        # And the record carries how Verification's checks came out.
+        # And the record carries how Verification's checks came out, on the cluster verified
+        # last.
         assert record["verification"], record
+        assert record["verification_cluster"] == B
         for name in (A, B):
             annotations = fake_kubernetes.deployment_annotations[f"{name}-coordinator"]
             assert annotations[VERIFIED_SNAPSHOT] == str(record["snapshot"])
@@ -162,6 +164,7 @@ async def test_the_second_cluster_failing_twice_puts_both_back(
         assert failed["failure_reason"].startswith(f"on cluster {B}:")
         # The checks of the cluster that failed, which is what decided the rollback.
         assert any(c["outcome"] == "failed" for c in failed["verification"]), failed["verification"]
+        assert failed["verification_cluster"] == B
         assert failed["rollback"] == "succeeded" and failed["snapshot"] is None
         # trino-a once, trino-b twice -- its retry -- then both back onto the old files,
         # trino-a first.
@@ -197,3 +200,28 @@ async def test_a_cluster_that_cannot_come_back_at_all_is_an_incident(
         assert failed["stage"] == "incident", failed.get("failure_reason")
         assert failed["rollback"] == "failed"
         assert fake_kubernetes.checksums[f"{A}-coordinator"] == before[f"{A}-coordinator"]
+
+
+async def test_a_cluster_failing_before_its_verification_leaves_the_last_verified_one_on_record(
+    settings: Settings,
+    fake_kubernetes: FakeKubernetes,
+    trino_cluster: DockerContainer,
+    trino_validation: DockerContainer,
+) -> None:
+    """trino-b never got to Verification, so the checks on record are trino-a's, which passed,
+    and are labelled as trino-a's -- not shown under trino-b's failure as though they were."""
+    async with _running(settings, fake_kubernetes, trino_cluster, trino_validation) as client:
+        await stage_a_restart(client)
+        restart = fake_kubernetes.restart_deployment
+
+        async def b_will_not_restart(deployment: str, reason: str, checksum: str) -> None:
+            if deployment == f"{B}-coordinator":
+                raise RuntimeError("no room for trino-b's coordinator")
+            await restart(deployment, reason, checksum)
+
+        fake_kubernetes.restart_deployment = b_will_not_restart  # type: ignore[method-assign]
+        failed = await _apply(client)
+
+    assert failed["stage"] in ("failed", "incident"), failed
+    assert failed["verification_cluster"] == A
+    assert all(c["outcome"] == "passed" for c in failed["verification"]), failed["verification"]

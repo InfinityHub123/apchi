@@ -195,7 +195,15 @@ function IncidentBody({ record }: { record: S["ApplyRecord"] }) {
       {(record.verification?.length ?? 0) > 0 && (
         <section className="card">
           <div className="chd">
-            <span className="ct">Verification checks</span>
+            <span className="ct">
+              Verification checks
+              {record.verification_cluster != null && (
+                <>
+                  {" "}
+                  on <span className="mono">{record.verification_cluster}</span>
+                </>
+              )}
+            </span>
             <span className="sm muted">in the order they run · stops at the first failure</span>
           </div>
           <Checks checks={record.verification ?? []} />
