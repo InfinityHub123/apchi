@@ -357,6 +357,15 @@ OAuth authentication as insecure.
 {{- end -}}
 
 {{/*
+Whether Trino believes X-Forwarded-* headers: trino.processForwarded when set, otherwise behind
+a router that terminates TLS.
+*/}}
+{{- define "trino.processForwarded" -}}
+{{- $set := .Values.trino.processForwarded -}}
+{{- if kindIs "bool" $set -}}{{ if $set }}true{{ end }}{{- else if include "trino.behindTlsProxy" . -}}true{{- end -}}
+{{- end -}}
+
+{{/*
 The CA a `reencrypt` Route verifies its backend with: the value given, or the chart's
 caBundle as it exists in the cluster. `lookup` sees the cluster only on install and upgrade,
 so a rendered manifest carries no CA and the router falls back to the service CA.

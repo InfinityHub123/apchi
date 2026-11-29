@@ -209,9 +209,6 @@ async def test_an_apply_that_restarts_no_coordinator_leaves_the_gateway_alone(
     async with _running(
         settings, fake_kubernetes, gateway, trino_cluster, trino_validation
     ) as client:
-        # The first restarts: a Gateway is what turns on Trino's processing of forwarded headers.
-        assert (await _apply(client))["stage"] == "succeeded"
-        gateway.events.clear()
         created = await client.post(
             "/api/v1/catalogs", json={"name": "drainless", "connector": "memory", "properties": {}}
         )

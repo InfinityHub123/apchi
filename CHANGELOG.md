@@ -31,9 +31,10 @@ backend for each cluster the Gateway lacks, in the routing group the clusters' h
 Before an Apply or a rollback restarts a cluster's coordinator, every backend pointing at that
 cluster is turned off and its queries are let finish. Afterwards Apchi turns back on only the
 backends it turned off, and waits until the Gateway routes to that cluster again before taking
-the next one out. What it turned off is kept in a ConfigMap until every one is back on. With a
-Gateway, Trino is given `http-server.process-forwarded=true`. Without it, Trino refuses every
-request the Gateway proxies, and with it, a query's `nextUri` points back at the Gateway.
+the next one out. What it turned off is kept in a ConfigMap until every one is back on.
+`trino.processForwarded` decides whether Trino believes `X-Forwarded-*`. Set it `true` behind a
+Gateway that forwards them, which is the Gateway's default: Trino refuses those requests
+otherwise, and with it a query's `nextUri` points back at the Gateway.
 
 ### Breaking
 

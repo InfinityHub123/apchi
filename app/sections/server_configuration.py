@@ -136,7 +136,7 @@ WIRING: Final[dict[str, dict[str, str]]] = {
         "http-server.authentication.certificate.user-mapping.file": (
             "the Certificate Mapping Section, under the CERTIFICATE method"
         ),
-        "http-server.process-forwarded": "expose.trino, or Trino Gateway (gateway.secretName)",
+        "http-server.process-forwarded": "trino.processForwarded, or expose.trino",
         "http-server.https.enabled": "trino.https",
         "http-server.https.port": "trino.https.port",
         "http-server.https.keystore.path": "trino.https",
@@ -448,10 +448,7 @@ def config_wiring(settings: Settings, methods: list[str]) -> list[tuple[str, str
         lines.append(
             ("http-server.authentication.certificate.user-mapping.file", USER_MAPPING_PATH)
         )
-    # Trino Gateway sends X-Forwarded-* with every request it proxies, and Trino refuses such a
-    # request outright unless it processes them (measured on 483: 406). Processing them is also
-    # what makes the nextUri Trino answers with the Gateway's address rather than the cluster's.
-    if settings.trino_process_forwarded or settings.gateway_url is not None:
+    if settings.trino_process_forwarded:
         lines.append(("http-server.process-forwarded", "true"))
     if settings.trino_https_port is not None:
         lines += [

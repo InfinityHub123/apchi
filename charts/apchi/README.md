@@ -280,9 +280,9 @@ no cluster -- `helm template | kubectl apply` -- does not, and always gets an In
 `trino.https.enabled` is set, and refused for Apchi outright. Behind `edge` or `reencrypt`
 Trino is given `http-server.process-forwarded=true`: it then sees plain HTTP from the router,
 and without trusting `X-Forwarded-Proto` it refuses password and OAuth authentication.
-It is given the same when a Trino Gateway is configured (`gateway.secretName`). The Gateway
-sends `X-Forwarded-*` with every request it proxies, and Trino refuses those requests otherwise.
-Processing them is also what points the `nextUri` of a query back at the Gateway.
+`trino.processForwarded` overrides that either way. Behind a Trino Gateway that forwards
+headers, which it does by default, set it `true`: Trino refuses those requests otherwise (406),
+and processing them is also what points a query's `nextUri` back at the Gateway.
 
 A `reencrypt` Route takes the CA to verify Trino with from `destinationCACertificate`, or else
 from `caBundle` as it exists in the cluster. That second read happens only during `helm

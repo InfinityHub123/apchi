@@ -33,6 +33,7 @@ helm install apchi "$ROOT/charts/apchi" -n "$NAMESPACE" \
   --set mongodb.deploy=true \
   --set trino.https.enabled=false \
   --set trino.clusters=2 \
+  --set trino.processForwarded=true \
   --set trino.worker.replicas=1 \
   --set trino.worker.gracefulShutdown.gracePeriodSeconds=5 \
   --set trino.worker.terminationGracePeriodSeconds=30 \

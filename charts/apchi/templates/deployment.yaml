@@ -174,7 +174,7 @@ spec:
             - name: APCHI_SHARED_SECRET_NAME
               value: {{ .Values.secrets.sharedSecret | quote }}
             - name: APCHI_TRINO_PROCESS_FORWARDED
-              value: {{ include "trino.behindTlsProxy" . | empty | not | quote }}
+              value: {{ include "trino.processForwarded" . | empty | not | quote }}
             - name: APCHI_TRINO_ENVIRONMENT
               value: {{ .Values.trino.environment | quote }}
             - name: APCHI_TRINO_SECURITY_REFRESH_PERIOD

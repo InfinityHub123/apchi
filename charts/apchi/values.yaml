@@ -184,6 +184,13 @@ trino:
   catalogStoreDir: /data/trino/catalogs
   # The catalog the Verification smoke query runs against.
   verificationCatalog: system
+  # Whether Trino believes X-Forwarded-* headers (http-server.process-forwarded). Unset, it does
+  # exactly when a router terminates TLS in front of it. Trino refuses a request that carries
+  # them unless it does (406), so set true when something else in front sends them -- Trino
+  # Gateway does by default (its routing.forwardedHeadersEnabled), and processing them is also
+  # what makes a query's nextUri the Gateway's address. Set false when the Gateway runs with
+  # forwardedHeadersEnabled: false, where nextUri is each cluster's own address.
+  processForwarded: null
 
   # The cluster this chart runs. Its Deployments are `<name>-coordinator` and `<name>-worker`,
   # its Service `<name>`, and Apchi is configured with exactly those -- one value, so they
