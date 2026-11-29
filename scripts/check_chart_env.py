@@ -45,11 +45,9 @@ INSECURE_VALUES = ("--set", "mongodb.deploy=true", "--set", "trino.https.enabled
 #: And as several clusters, because the list Apchi is told is assembled in the template.
 TWO_CLUSTERS = VALUES + (
     "--set",
-    "trino.clusters[0].name=a",
+    "trino.clusters=2",
     "--set",
-    "trino.clusters[0].host=trino-a.example.com",
-    "--set",
-    "trino.clusters[1].name=b",
+    "expose.trino.host=trino.example.com",
     "--set",
     "expose.trino.termination=passthrough",
 )

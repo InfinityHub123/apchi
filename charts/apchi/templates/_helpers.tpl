@@ -91,46 +91,68 @@ helpers below, so the two cannot disagree.
 {{- end -}}
 
 {{/*
-The clusters this chart runs, as JSON: trino.clusters, or one unnamed cluster when it is empty,
-whose names are today's. Each runs the same configuration from the same Secrets; what is its own
-is its Deployments, its Service and where it is scheduled.
+The clusters this chart runs, as JSON: trino.clusters identical replicas of one Trino, named a,
+b, c in the order an Apply rolls them out. One is today's install, under no name at all.
 */}}
 {{- define "trino.clusters" -}}
-{{- $clusters := .Values.trino.clusters | default (list (dict)) -}}
-{{- $seen := dict -}}
-{{- range $clusters }}
-{{- if gt (len $clusters) 1 }}
-{{- $name := required "trino.clusters: every cluster needs a name when there is more than one" .name -}}
-{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $name) }}
-{{- fail (printf "trino.clusters: %q is not a name Kubernetes accepts in a Service name: lowercase letters, digits and dashes" $name) }}
+{{- $count := int .Values.trino.clusters -}}
+{{- if or (lt $count 1) (gt $count 26) }}
+{{- fail (printf "trino.clusters is %d: between 1 and 26" $count) }}
 {{- end }}
-{{- if hasKey $seen $name }}{{ fail (printf "trino.clusters: %q is listed twice" $name) }}{{ end }}
-{{- $_ := set $seen $name true }}
+{{- $clusters := list -}}
+{{- if eq $count 1 }}
+{{- $clusters = list (dict) -}}
+{{- else }}
+{{- range $i := until $count }}
+{{- $clusters = append $clusters (dict "name" (substr $i (add1 $i | int) "abcdefghijklmnopqrstuvwxyz")) -}}
 {{- end }}
 {{- end }}
 {{- toJson $clusters -}}
 {{- end -}}
 
 {{/*
-A cluster's scheduling for a role: the cluster's own when it sets it, the role's otherwise.
-Takes (dict "root" $ "role" "coordinator|worker" "key" "nodeSelector|tolerations|affinity").
+Where a role's pods are scheduled: the role's own affinity when it sets one. Otherwise, with
+several clusters, each cluster's pods together and the clusters apart, across
+trino.clusterTopologyKey -- preferred rather than required, so a cluster with fewer zones than
+Trino clusters still schedules every one. Takes (dict "root" $ "role" "coordinator|worker").
 */}}
-{{- define "trino.scheduling" -}}
-{{- $own := dict -}}
-{{- with .root.cluster }}{{ $own = . }}{{ end -}}
-{{- $value := index (index .root.Values.trino .role) .key -}}
-{{- if hasKey $own .key }}{{ $value = index $own .key }}{{ end -}}
-{{- with $value }}
-{{ $.key }}: {{- toYaml . | nindent 2 }}
+{{- define "trino.affinity" -}}
+{{- $root := .root -}}
+{{- $own := (index $root.Values.trino .role).affinity -}}
+{{- if $own }}
+affinity: {{- toYaml $own | nindent 2 }}
+{{- else if and $root.cluster $root.cluster.name }}
+{{- $selector := dict "app.kubernetes.io/name" "trino" "app.kubernetes.io/instance" $root.Release.Name }}
+affinity:
+  podAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: {{ $root.Values.trino.clusterTopologyKey }}
+          labelSelector:
+            matchLabels: {{- toYaml (merge (dict "apchi/cluster" $root.cluster.name) $selector) | nindent 14 }}
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: {{ $root.Values.trino.clusterTopologyKey }}
+          labelSelector:
+            matchLabels: {{- toYaml $selector | nindent 14 }}
+            matchExpressions:
+              - {key: apchi/cluster, operator: NotIn, values: [{{ $root.cluster.name }}]}
 {{- end }}
 {{- end -}}
 
 {{/*
-How a cluster is exposed: expose.trino, with the cluster's own host when it has one.
+How a cluster is exposed: expose.trino, with the cluster's name added to the host's first label
+-- trino.example.com becomes trino-a.example.com, trino-b.example.com.
 */}}
 {{- define "trino.exposure" -}}
 {{- $e := deepCopy .Values.expose.trino -}}
-{{- with .cluster }}{{ with .host }}{{ $_ := set $e "host" . }}{{ end }}{{ end -}}
+{{- if and $e.host .cluster .cluster.name }}
+{{- $labels := splitList "." $e.host -}}
+{{- $_ := set $e "host" (join "." (prepend (rest $labels) (printf "%s-%s" (first $labels) .cluster.name))) -}}
+{{- end -}}
 {{- toJson $e -}}
 {{- end -}}
 

@@ -195,8 +195,12 @@ spec:
         # No volume for the resource-groups Secret. The absence of the mount is how "none
         # configured" is expressed -- Trino refuses to start if a file it was told to read is
         # missing -- so Apchi adds and removes that volume itself, with the Admin's Raw Files.
-      {{- include "trino.scheduling" (dict "root" . "role" "coordinator" "key" "nodeSelector") | nindent 6 }}
-      {{- include "trino.scheduling" (dict "root" . "role" "coordinator" "key" "tolerations") | nindent 6 }}
-      {{- include "trino.scheduling" (dict "root" . "role" "coordinator" "key" "affinity") | nindent 6 }}
+      {{- with .Values.trino.coordinator.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.trino.coordinator.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "trino.affinity" (dict "root" . "role" "coordinator") | nindent 6 }}
 {{- end }}
 {{- end }}

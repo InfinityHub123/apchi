@@ -2,7 +2,8 @@
 
 Each cluster gets its own Deployments, Service and disruption budget, selecting only its own
 pods; every cluster mounts the same Secrets; and Apchi is told about each, by the names the
-render gives them. One cluster is today's install, name for name.
+render gives them. They are identical replicas, so the chart names, exposes and spreads them
+itself. One cluster is today's install, name for name.
 """
 
 import json
@@ -16,14 +17,7 @@ from app.config import TrinoCluster
 
 CHART = Path(__file__).resolve().parents[2] / "charts" / "apchi"
 BASE = ("--values", str(CHART / "ci" / "https.yaml"))
-TWO = (
-    "--set",
-    "trino.clusters[0].name=a",
-    "--set",
-    "trino.clusters[0].nodeSelector.zone=z1",
-    "--set",
-    "trino.clusters[1].name=b",
-)
+TWO = ("--set", "trino.clusters=2")
 
 
 def _helm(*values: str) -> subprocess.CompletedProcess[str]:
@@ -106,14 +100,47 @@ def test_two_clusters_render_two_of_everything_from_one_set_of_secrets() -> None
     assert secrets(deployments["trino-a-worker"]) == secrets(deployments["trino-b-worker"])
 
 
-def test_a_cluster_is_scheduled_where_it_says() -> None:
+def test_each_clusters_pods_stay_together_and_the_clusters_apart() -> None:
+    """Preferred, so a cluster with fewer zones than Trino clusters still schedules them."""
     deployments = _named(_render(*TWO), "Deployment")
 
-    for role in ("coordinator", "worker"):
-        assert deployments[f"trino-a-{role}"]["spec"]["template"]["spec"]["nodeSelector"] == {
-            "zone": "z1"
-        }
-        assert "nodeSelector" not in deployments[f"trino-b-{role}"]["spec"]["template"]["spec"]
+    for cluster in ("a", "b"):
+        for role in ("coordinator", "worker"):
+            affinity = deployments[f"trino-{cluster}-{role}"]["spec"]["template"]["spec"][
+                "affinity"
+            ]
+            (together,) = affinity["podAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
+            (apart,) = affinity["podAntiAffinity"][
+                "preferredDuringSchedulingIgnoredDuringExecution"
+            ]
+            for term in (together, apart):
+                assert term["podAffinityTerm"]["topologyKey"] == "topology.kubernetes.io/zone"
+            assert (
+                together["podAffinityTerm"]["labelSelector"]["matchLabels"]["apchi/cluster"]
+                == cluster
+            )
+            assert apart["podAffinityTerm"]["labelSelector"]["matchExpressions"] == [
+                {"key": "apchi/cluster", "operator": "NotIn", "values": [cluster]}
+            ]
+
+
+def test_a_roles_own_affinity_replaces_the_spreading() -> None:
+    own = ("--set", "trino.worker.affinity.nodeAffinity.x=y")
+    deployments = _named(_render(*TWO, *own), "Deployment")
+
+    assert deployments["trino-a-worker"]["spec"]["template"]["spec"]["affinity"] == {
+        "nodeAffinity": {"x": "y"}
+    }
+    assert (
+        "podAntiAffinity"
+        in deployments["trino-a-coordinator"]["spec"]["template"]["spec"]["affinity"]
+    )
+
+
+def test_one_cluster_is_scheduled_as_before() -> None:
+    deployments = _named(_render(), "Deployment")
+
+    assert "affinity" not in deployments["trino-coordinator"]["spec"]["template"]["spec"]
 
 
 def test_each_cluster_has_its_own_disruption_budget() -> None:
@@ -124,47 +151,55 @@ def test_each_cluster_has_its_own_disruption_budget() -> None:
     } == {"trino-a-worker": "a", "trino-b-worker": "b"}
 
 
-def test_several_clusters_need_distinct_names() -> None:
-    unnamed = _helm("--set", "trino.clusters[0].name=a", "--set", "trino.clusters[1].zone=x")
-    assert unnamed.returncode != 0 and "needs a name" in unnamed.stderr
-
-    twice = _helm("--set", "trino.clusters[0].name=a", "--set", "trino.clusters[1].name=a")
-    assert twice.returncode != 0 and "listed twice" in twice.stderr
-
-    bad = _helm("--set", "trino.clusters[0].name=A_1", "--set", "trino.clusters[1].name=b")
-    assert bad.returncode != 0 and "not a name Kubernetes accepts" in bad.stderr
+def test_the_count_is_bounded() -> None:
+    for count in ("0", "27"):
+        finished = _helm("--set", f"trino.clusters={count}")
+        assert finished.returncode != 0 and "between 1 and 26" in finished.stderr
 
 
-def test_each_cluster_is_exposed_at_its_own_host() -> None:
+def test_each_cluster_is_exposed_at_a_host_derived_from_the_one_given() -> None:
     """And Apchi is told that address: it is the one Trino Gateway knows the cluster by."""
     documents = _render(
-        *TWO,
         "--set",
-        "trino.clusters[0].host=trino-a.example.com",
+        "trino.clusters=3",
         "--set",
-        "trino.clusters[1].host=trino-b.example.com",
+        "expose.trino.host=trino.example.com",
         "--set",
         "expose.kind=ingress",
         "--set",
         "expose.trino.termination=passthrough",
+        "--set",
+        "networkPolicy.ingressControllerNamespaceSelector.name=ingress",
     )
     ingresses = _named(documents, "Ingress")
 
-    for name in ("trino-a", "trino-b"):
+    for name in ("trino-a", "trino-b", "trino-c"):
         rule = ingresses[name]["spec"]["rules"][0]
         assert rule["host"] == f"{name}.example.com"
-        backend = rule["http"]["paths"][0]["backend"]["service"]
-        assert backend["name"] == name
+        assert rule["http"]["paths"][0]["backend"]["service"]["name"] == name
     assert [c.external_url for c in _clusters(documents)] == [
         "https://trino-a.example.com",
         "https://trino-b.example.com",
+        "https://trino-c.example.com",
     ]
 
 
-def test_one_host_cannot_serve_several_clusters() -> None:
-    finished = _helm(*TWO, "--set", "expose.trino.host=trino.example.com")
+def test_routes_too_when_the_api_serves_them() -> None:
+    documents = _render(
+        "--set",
+        "trino.clusters=2",
+        "--set",
+        "expose.trino.host=trino.example.com",
+        "--set",
+        "expose.trino.termination=passthrough",
+        "--api-versions",
+        "route.openshift.io/v1/Route",
+    )
 
-    assert finished.returncode != 0 and "trino.clusters[].host" in finished.stderr
+    assert {name: r["spec"]["host"] for name, r in _named(documents, "Route").items()} == {
+        "trino-a": "trino-a.example.com",
+        "trino-b": "trino-b.example.com",
+    }
 
 
 def test_a_single_cluster_is_exposed_as_before() -> None:
@@ -175,6 +210,8 @@ def test_a_single_cluster_is_exposed_as_before() -> None:
         "expose.kind=ingress",
         "--set",
         "expose.trino.termination=passthrough",
+        "--set",
+        "networkPolicy.ingressControllerNamespaceSelector.name=ingress",
     )
 
     assert _named(documents, "Ingress")["trino"]["spec"]["rules"][0]["host"] == (

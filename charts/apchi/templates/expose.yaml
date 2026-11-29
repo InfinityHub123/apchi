@@ -7,9 +7,6 @@
       "labels" (include "apchi.labels" .)
       "https" false) }}
 {{- $clusters := include "trino.clusters" . | fromJsonArray -}}
-{{- if and .Values.expose.trino.host (gt (len $clusters) 1) }}
-{{- fail "expose.trino.host: with several clusters each has its own -- set trino.clusters[].host, which is also the address Trino Gateway reaches that cluster at" }}
-{{- end }}
 {{- range $c := $clusters }}
 {{- with merge (dict "cluster" $c) (omit $ "cluster") }}
 {{- include "apchi.exposure" (dict

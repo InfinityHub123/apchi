@@ -18,7 +18,7 @@ helm install apchi "$ROOT/charts/apchi" -n "$NAMESPACE" \
   --set image.repository="${IMAGE%:*}" --set image.tag="${IMAGE##*:}" \
   --set mongodb.deploy=true \
   --set trino.https.enabled=false \
-  --set 'trino.clusters[0].name=a' --set 'trino.clusters[1].name=b' \
+  --set trino.clusters=2 \
   --set trino.worker.replicas=1 \
   --set trino.worker.gracefulShutdown.gracePeriodSeconds=5 \
   --set trino.worker.terminationGracePeriodSeconds=30 \

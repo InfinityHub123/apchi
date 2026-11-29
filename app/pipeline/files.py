@@ -30,13 +30,25 @@ async def deliver(section: Section, cluster: Cluster, desired: Resources) -> Non
     Nothing is adopted here. A Section whose files only take effect on a restart says so
     with `requires_rollout`, and the pipeline runs the Rollout.
     """
-    declared = section.coordinator_files(cluster.settings)
-    if not declared:
-        return
+    await write(section, cluster, desired)
+    await mount(section, cluster, desired)
 
+
+async def write(section: Section, cluster: Cluster, desired: Resources) -> None:
+    """Write this Section's Secrets. Every cluster reads them, so once is enough."""
+    declared = section.coordinator_files(cluster.settings)
     contents = section.render_files(desired, cluster.settings, cluster.admin)
     for secret, data in by_secret(declared, contents).items():
         await cluster.kubernetes.write_secret(secret, data)
+
+
+async def mount(section: Section, cluster: Cluster, desired: Resources) -> None:
+    """Mount -- or unmount -- this Section's files on one cluster's coordinator. A mount is on
+    that cluster's pod template, and changing it restarts that cluster."""
+    declared = section.coordinator_files(cluster.settings)
+    if not declared:
+        return
+    contents = section.render_files(desired, cluster.settings, cluster.admin)
 
     # Grouped by volume, because a volume and the mounts that name it can only be removed
     # together: the API server rejects a volume removed while a mount still names it, and a

@@ -115,8 +115,12 @@ spec:
         {{- if or (include "apchi.hasCaBundle" .) (include "apchi.hasTruststore" .) }}
         {{- include "apchi.trustVolumes" (dict "root" $ "java" true) | trim | nindent 8 }}
         {{- end }}
-      {{- include "trino.scheduling" (dict "root" . "role" "worker" "key" "nodeSelector") | nindent 6 }}
-      {{- include "trino.scheduling" (dict "root" . "role" "worker" "key" "tolerations") | nindent 6 }}
-      {{- include "trino.scheduling" (dict "root" . "role" "worker" "key" "affinity") | nindent 6 }}
+      {{- with .Values.trino.worker.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.trino.worker.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "trino.affinity" (dict "root" . "role" "worker") | nindent 6 }}
 {{- end }}
 {{- end }}

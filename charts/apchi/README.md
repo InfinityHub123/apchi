@@ -35,8 +35,8 @@ fine for trying Apchi out, and it discards every Snapshot when its pod restarts.
 
 **Nothing about Trino's names.** Its Deployments are `<trino.name>-coordinator` and
 `<trino.name>-worker` and its Service `<trino.name>`, `trino` by default, and Apchi is told
-exactly those. With `trino.clusters` each cluster's are `<trino.name>-<cluster>-…`, all in the
-release's namespace and all reading the same Secrets. The Secret names under `secrets.*` are likewise the ones Apchi writes and this
+exactly those. With `trino.clusters` above 1 each cluster's are `<trino.name>-a-…`, `<trino.name>-b-…`,
+all in the release's namespace and all reading the same Secrets. The Secret names under `secrets.*` are likewise the ones Apchi writes and this
 chart mounts; `scripts/check_trino_chart.py` fails CI if a pod would mount one Apchi does not
 write.
 
@@ -66,7 +66,8 @@ write.
 | `logging.debug` | `false` | Debugging mode: DEBUG unless `logging.level` says otherwise, each line naming the logger and line it came from, and every call to Kubernetes, Trino and MongoDB logged by name and timing. Payloads never, so it is safe to turn on in production. Dependencies' own debug output stays off, because PyMongo's prints Snapshots and the Kubernetes client's prints Secrets |
 | `trino.user` | `apchi` | The identity Apchi issues DDL as, and the only one granted `owner` on catalogs |
 | `trino.name` | `trino` | Names the Service and the `-coordinator` and `-worker` Deployments, and configures Apchi with the same |
-| `trino.clusters` | `[]` | Several clusters running one configuration, rolled out by each Apply in this order. Each entry has a `name`, and may set a `host` -- its Route or Ingress, and the address Trino Gateway knows it by -- and `nodeSelector`, `tolerations` and `affinity` for both its roles. Empty is one cluster under `trino.name` |
+| `trino.clusters` | `1` | How many identical clusters run the one configuration, rolled out by each Apply one at a time: `a`, then `b`, and so on. Each is exposed at `expose.trino.host` with its name added to the first label (`trino-a.example.com`), the address Trino Gateway knows it by |
+| `trino.clusterTopologyKey` | `topology.kubernetes.io/zone` | With several clusters, each cluster's pods are preferred together and the clusters apart across this topology. A role's own `affinity` replaces it |
 | `trino.image.repository`, `trino.image.tag` | `trinodb/trino`, `483` | Apchi is developed and tested against 483. Validation runs the coordinator's image, whatever it is |
 | `trino.worker.replicas` | `2` | The coordinator is always one — Trino cannot drain one, so a restart destroys every running query (ADR-0003) |
 | `trino.coordinator.resources`, `trino.worker.resources`, `trino.coordinator.seedResources` | `{}` | Requests and limits for the two roles and for the catalog-seeding initContainer. Each renders nothing when empty |

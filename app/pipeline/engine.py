@@ -21,7 +21,7 @@ from app.pipeline import checksum, preconditions, raw_files, server_configuratio
 from app.pipeline.admin_values import AdminStore
 from app.pipeline.auto_rollback import declare_incident, restore
 from app.pipeline.candidate import CandidateStore
-from app.pipeline.files import deliver
+from app.pipeline.files import mount, write
 from app.pipeline.impact import sections_needing_rollout
 from app.pipeline.maintenance import MaintenanceStore
 from app.pipeline.rollout import Restart, roll_out_all
@@ -62,6 +62,7 @@ class Engine:
         self._desired: dict[SectionName, Resources] = {}
         self._plans: dict[SectionName, SectionPlan] = {}
         self._turns: dict[str, Turn] = {}
+        self._delivered = False
         self._warnings: list[ValidationFailure] = []
         self._clusters = self._build(AdminValues())
 
@@ -192,23 +193,31 @@ class Engine:
         There is no propagation race: nothing reads the seed mount until the next pod
         start, so the Secret write needs no wait before the DDL.
 
-        Once per cluster, in its turn. The Secrets are shared, so after the first turn writing
-        them changes nothing; but a mount is on one cluster's pod template, and adding it
-        restarts that cluster -- which must wait for its turn.
+        The files once, in the first cluster's turn: every cluster reads the same Secrets.
+        Then, in each cluster's own turn, what is particular to it -- its mounts, which are on
+        its pod template and restart it when they change, and the live changes, issued to its
+        coordinator.
         """
+        if not self._delivered:
+            await self._deliver()
+            self._delivered = True
         cluster = self._clusters[member]
         for section in REGISTERED:
             desired = self._desired.get(section.name, {})
-            # The file first, then whatever else the Section does. A Section that only owns
-            # a file does nothing here at all.
-            await deliver(section, cluster, desired)
+            await mount(section, cluster, desired)
             await section.apply(cluster, desired, self._plans[section.name])
+        await raw_files.mount(cluster)
+
+    async def _deliver(self) -> None:
+        cluster = self._cluster
+        for section in REGISTERED:
+            await write(section, cluster, self._desired.get(section.name, {}))
         await server_configuration.deliver(cluster)
         # After the Sections, so a raw file an Admin wrote to override something a Section
         # generates lands on top of it -- "Admin wins on conflict" (§14), expressed as
         # ordering rather than as a merge, because Apchi does not parse a raw file and so
         # cannot merge one.
-        await raw_files.deliver(cluster)
+        await raw_files.write(cluster)
 
     def rollout_needed(self, member: str) -> bool:
         """True when a Section Trino adopts only by restarting actually changed.

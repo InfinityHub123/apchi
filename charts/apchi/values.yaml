@@ -190,24 +190,18 @@ trino:
   # cannot disagree. Validation reads the coordinator's image, so the ephemeral coordinator
   # is always the version the Cluster runs.
   name: trino
-  # Several clusters running one configuration, so a change or an upgrade is rolled out one
-  # cluster at a time: an Apply validates once, then restarts and verifies each in this order,
-  # and stops at the first that fails. Each gets its own Deployments and Service, named
-  # `<name>-<cluster>-coordinator`, `<name>-<cluster>-worker` and `<name>-<cluster>`, and may set
-  # its own nodeSelector, tolerations and affinity -- one per zone, say -- which replace the
-  # role's for both roles. `host` exposes the cluster there, the way expose.trino.host exposes a
-  # single one and with expose.trino's other settings; it is also the address Trino Gateway
-  # knows the cluster by. Every cluster reads the same Secrets, in one namespace. Empty is one
+  # How many clusters, identical replicas running one configuration, so a change or an upgrade
+  # is rolled out one at a time: an Apply delivers the files once, then makes the live changes,
+  # restarts and verifies each cluster in turn, a then b then c. Each has its own Deployments
+  # and Service -- `<name>-a-coordinator`, `<name>-a-worker`, `<name>-a` -- in this namespace,
+  # reading the same Secrets, and is exposed at expose.trino.host with its name added to the
+  # first label: trino.example.com becomes trino-a.example.com, trino-b.example.com. 1 is one
   # cluster under the names above.
-  #
-  #   clusters:
-  #     - name: a
-  #       host: trino-a.example.com
-  #       nodeSelector: {topology.kubernetes.io/zone: eu-west-1a}
-  #     - name: b
-  #       host: trino-b.example.com
-  #       nodeSelector: {topology.kubernetes.io/zone: eu-west-1b}
-  clusters: []
+  clusters: 1
+  # With several, each cluster's pods are kept together and the clusters apart across this
+  # topology, so one zone going down takes one cluster. Preferred, not required: with fewer
+  # zones than clusters they still schedule. A role's own affinity replaces it.
+  clusterTopologyKey: topology.kubernetes.io/zone
 
   image:
     repository: trinodb/trino

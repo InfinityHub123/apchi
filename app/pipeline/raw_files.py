@@ -269,13 +269,22 @@ async def deliver(cluster: "Cluster") -> None:
     there, since Kubernetes turns a subPath mount of an absent key into a directory Trino
     dies reading.
     """
-    desired = planned(cluster.admin)
-    settings = cluster.settings
+    await write(cluster)
+    await mount(cluster)
+
+
+async def write(cluster: "Cluster") -> None:
+    """The raw files Secret. Every cluster reads it, so once is enough."""
     await cluster.kubernetes.write_secret(
-        settings.raw_files_secret_name,
-        {secret_key(path): content for path, content in desired.items()},
+        cluster.settings.raw_files_secret_name,
+        {secret_key(path): content for path, content in planned(cluster.admin).items()},
     )
 
+
+async def mount(cluster: "Cluster") -> None:
+    """Mount each raw file on one cluster's coordinator, and unmount what is gone."""
+    desired = planned(cluster.admin)
+    settings = cluster.settings
     mounted = await _mounted_paths(cluster)
     gone = sorted(mounted - set(desired))
     for path in sorted(desired):

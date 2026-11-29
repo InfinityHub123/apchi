@@ -20,10 +20,11 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
-Several Trino clusters, one configuration (#317). `trino.clusters` renders a coordinator,
-workers and a Service for each, in one namespace and from one set of Secrets, and each may have
-its own host and scheduling. An Apply validates once, then delivers, restarts when needed and
-verifies one cluster at a time, and stops at the first that fails.
+Several Trino clusters, one configuration (#317). `trino.clusters` is how many identical
+replicas to run: each gets a coordinator, workers and a Service, in one namespace and from one
+set of Secrets, exposed at a host derived from `expose.trino.host` and spread across zones. An
+Apply validates once and delivers the files once, then makes the live changes, restarts when
+needed and verifies one cluster at a time.
 
 ### Breaking
 
