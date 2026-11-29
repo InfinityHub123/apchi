@@ -1,7 +1,9 @@
-"""An Apply across several clusters goes one cluster at a time and stops at the first failure.
+"""An Apply across several clusters goes one cluster at a time, and either reaches every one or
+puts every one back.
 
-The clusters share one configuration, so a failure after the first is not rolled back: the
-clusters before it were verified on what they now run, and the rest wait for another Apply.
+A cluster after the first that fails its turn gets it once more: the configuration already
+works on the clusters before it, so the likeliest cause is that cluster. Failing again, every
+cluster is rolled back, so an Apply never leaves them on different Snapshots.
 """
 
 import asyncio
@@ -21,10 +23,12 @@ MEMBERS = ["trino-a", "trino-b", "trino-c"]
 class ScriptedEngine:
     """Records every call, and fails the stage it is told to on the cluster it is told to."""
 
-    def __init__(self, fail: tuple[str, str] | None = None) -> None:
+    def __init__(self, fail: tuple[str, str] | None = None, times: int = 99) -> None:
         self.fail = fail
+        #: How many times the stage fails before it works.
+        self.times = times
         self.calls: list[tuple[str, str]] = []
-        self.committed: list[list[str]] = []
+        self.committed = 0
         self.rolled_back = False
 
     def members(self) -> list[str]:
@@ -35,7 +39,8 @@ class ScriptedEngine:
 
     async def _step(self, stage: str, member: str) -> None:
         self.calls.append((stage, member))
-        if self.fail == (stage, member):
+        if self.fail == (stage, member) and self.times > 0:
+            self.times -= 1
             raise RuntimeError(f"{stage} failed")
 
     async def apply(self, member: str) -> None:
@@ -50,8 +55,8 @@ class ScriptedEngine:
     async def verify(self, member: str) -> None:
         await self._step("verify", member)
 
-    async def commit(self, verified: list[str]) -> int | None:
-        self.committed.append(list(verified))
+    async def commit(self) -> int | None:
+        self.committed += 1
         return 7
 
     def warnings(self) -> list[ValidationFailure]:
@@ -96,8 +101,8 @@ async def test_each_cluster_is_verified_before_the_next_is_touched(settings: Set
     assert _turns(engine) == [
         (stage, member) for member in MEMBERS for stage in ("apply", "roll_out", "verify")
     ]
-    assert engine.committed == [MEMBERS]
-    assert record["snapshot"] == 7 and record["behind"] == []
+    assert engine.committed == 1
+    assert record["snapshot"] == 7
     # Each cluster's stages name it, so the history says how far the rollout got.
     named = [(e["stage"], e["detail"]) for e in record["history"] if e["detail"] in MEMBERS]
     assert named[:3] == [
@@ -108,7 +113,24 @@ async def test_each_cluster_is_verified_before_the_next_is_touched(settings: Set
 
 
 @pytest.mark.parametrize("stage", ["apply", "roll_out", "verify"])
-async def test_a_failure_after_the_first_cluster_keeps_what_the_first_runs(
+async def test_a_later_cluster_that_fails_once_gets_its_turn_again(
+    settings: Settings, stage: str
+) -> None:
+    engine = ScriptedEngine(fail=(stage, "trino-b"), times=1)
+
+    record = await _run(settings, engine)
+
+    assert record["stage"] == Stage.SUCCEEDED, record.get("failure_reason")
+    assert not engine.rolled_back and engine.committed == 1
+    b = [call for call in _turns(engine) if call[1] == "trino-b"]
+    # The whole turn again, from the start.
+    assert b.count(("apply", "trino-b")) == 2
+    retried = [e["detail"] for e in record["history"] if "retrying" in (e["detail"] or "")]
+    assert retried == [f"trino-b: retrying after RuntimeError: {stage} failed"]
+
+
+@pytest.mark.parametrize("stage", ["apply", "roll_out", "verify"])
+async def test_a_later_cluster_that_fails_twice_rolls_every_cluster_back(
     settings: Settings, stage: str
 ) -> None:
     engine = ScriptedEngine(fail=(stage, "trino-b"))
@@ -116,22 +138,21 @@ async def test_a_failure_after_the_first_cluster_keeps_what_the_first_runs(
     record = await _run(settings, engine)
 
     assert record["stage"] == Stage.FAILED
-    assert not engine.rolled_back and record["rollback"] is None
-    # Committed as what trino-a runs; trino-c never touched.
-    assert engine.committed == [["trino-a"]]
-    assert record["snapshot"] == 7
-    assert record["behind"] == ["trino-b", "trino-c"]
+    assert engine.rolled_back and record["rollback"] == "succeeded"
+    assert engine.committed == 0 and record["snapshot"] is None
+    assert _turns(engine).count((stage, "trino-b")) == 2
     assert not any(member == "trino-c" for _, member in _turns(engine))
     assert record["failure_reason"].startswith("on cluster trino-b: RuntimeError")
 
 
-async def test_a_failure_on_the_first_cluster_rolls_back(settings: Settings) -> None:
+async def test_the_first_cluster_gets_one_try(settings: Settings) -> None:
+    """There a failure may be the configuration itself, which a second try would only repeat."""
     engine = ScriptedEngine(fail=("verify", "trino-a"))
 
     record = await _run(settings, engine)
 
     assert record["stage"] == Stage.FAILED
     assert engine.rolled_back and record["rollback"] == "succeeded"
-    assert engine.committed == []
-    assert record["snapshot"] is None and record["behind"] == []
+    assert engine.committed == 0
+    assert _turns(engine).count(("verify", "trino-a")) == 1
     assert not any(member != "trino-a" for _, member in _turns(engine))

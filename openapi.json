@@ -247,14 +247,6 @@
             ],
             "title": "Base Snapshot"
           },
-          "behind": {
-            "description": "The clusters this Apply did not finish, in rollout order, when it failed on one after the first. Nothing was rolled back: the clusters before them run this configuration and they share its files, so they wait for another Apply -- one with nothing staged will do -- to restart and verify them.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Behind",
-            "type": "array"
-          },
           "failure_reason": {
             "anyOf": [
               {
@@ -343,7 +335,7 @@
                 "type": "null"
               }
             ],
-            "description": "The Snapshot this Apply committed: when it succeeded, or when it failed on a cluster after the first, which runs it.",
+            "description": "The Snapshot this Apply committed, when it succeeded.",
             "title": "Snapshot"
           },
           "stage": {

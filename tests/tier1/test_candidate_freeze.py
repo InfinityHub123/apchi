@@ -44,7 +44,7 @@ class SlowEngine:
 
     async def apply(self, member: str) -> None: ...
     async def verify(self, member: str) -> None: ...
-    async def commit(self, verified: list[str]) -> int | None:
+    async def commit(self) -> int | None:
         return None
 
     def rollout_needed(self, member: str) -> bool:

@@ -273,12 +273,23 @@ class Engine:
         await self._freeze_admin_values()
         latest = await self._snapshots.latest()
         sections = await self._snapshots.sections_of(None if latest is None else latest.number)
-        await restore(sections, self._cluster)
+        await self._restore_each(sections)
+
+    async def _restore_each(self, sections: dict[SectionName, Resources]) -> None:
+        """Every cluster, in rollout order, so the ones verified on this Apply go back before
+        the one that failed: if that one cannot come back on the old configuration either, it
+        is the cluster that is broken, and the incident leaves the others on one Snapshot.
+
+        A cluster this Apply never reached costs only a Verification: its pods started from
+        the files being restored, so nothing restarts it.
+        """
+        for cluster in self._clusters.values():
+            await restore(sections, cluster)
 
     async def declare_incident(self, reason: str) -> None:
         await declare_incident(self._apply_id, reason, self._maintenance, self._settings)
 
-    async def commit(self, verified: list[str]) -> int | None:
+    async def commit(self) -> int | None:
         """Two writes, and the Snapshot goes in first.
 
         If the second fails the Snapshot still exists and still records a configuration
@@ -302,8 +313,8 @@ class Engine:
             )
             raise
         logger.info("committed", extra={"snapshot": snapshot.number})
-        for member in verified:
-            await checksum.record_verified(self._clusters[member], snapshot.number)
+        for cluster in self._clusters.values():
+            await checksum.record_verified(cluster, snapshot.number)
         # Every Apply delivers the Admin values in force too, so after this one they are what
         # the Cluster has -- and what an Admin Apply's rollback must go back to.
         await self._admin.record_applied(self._cluster.admin)
@@ -459,40 +470,45 @@ class AdminEngine(Engine):
         self._clusters = self._build(restored)
         latest = await self._snapshots.latest()
         sections = await self._snapshots.sections_of(None if latest is None else latest.number)
-        # The Admin's files first, and their difference asked before they are written, because
-        # afterwards the answer is always no. Before this they were written *after* the
-        # restart and the verification, so a restored file reached the coordinator only if
-        # some Section happened to restart it.
+        # Asked before the files are written, because afterwards the answer is always no.
         roles = await server_configuration.changed_roles(self._cluster)
         raw_changed = await raw_files.changed(self._cluster)
         await server_configuration.deliver(self._cluster)
-        await raw_files.deliver(self._cluster)
-        # And the coordinator restarted onto them *before* the Sections are restored: those
-        # files are what broke it, and restoring a Section talks to Trino -- the catalogs ask
-        # it what it holds. Measured on kind with `query.max-run-time=1ms`: restoring first
-        # asked the broken coordinator, failed, and declared an incident over a rollback that
-        # one restart would have finished.
-        if roles or raw_changed:
-            await roll_out_all(
-                self._kubernetes,
-                restarts(
-                    self._cluster,
-                    sections,
-                    coordinator=raw_changed or "coordinator" in roles,
-                    workers="worker" in roles,
-                ),
-                f"auto rollback of apply {self._apply_id}: the admin's files",
+        await raw_files.write(self._cluster)
+        # Each coordinator restarted onto those files *before* its Sections are restored: they
+        # are what broke it, and restoring a Section talks to Trino -- the catalogs ask it what
+        # it holds. Measured on kind with `query.max-run-time=1ms`: restoring first asked the
+        # broken coordinator, failed, and declared an incident over a rollback that one restart
+        # would have finished.
+        #
+        # The first cluster restarts whenever the files moved, as a single cluster always has:
+        # a pod that restarted for any reason during the Apply started from the new files under
+        # the old checksum. After it, only a cluster whose pods started from other files: the
+        # shared Secrets were rewritten in the first cluster's turn, so comparing them would
+        # restart a cluster this Apply never reached onto the files it already runs.
+        first = True
+        for cluster in self._clusters.values():
+            await raw_files.mount(cluster)
+            behind = await checksum.behind(cluster, sections)
+            coordinator = "coordinator" in behind or (
+                first and (raw_changed or "coordinator" in roles)
             )
-        await restore(sections, self._cluster)
+            workers = "worker" in behind or (first and "worker" in roles)
+            if coordinator or workers:
+                await roll_out_all(
+                    self._kubernetes,
+                    restarts(cluster, sections, coordinator=coordinator, workers=workers),
+                    f"auto rollback of apply {self._apply_id}: the admin's files",
+                )
+            await restore(sections, cluster)
+            first = False
 
-    async def commit(self, verified: list[str]) -> int | None:
+    async def commit(self) -> int | None:
         logger.info("admin apply committed no snapshot")
         await self._admin.record_applied(self._cluster.admin)
         # The latest Snapshot is what this Apply delivered and verified, merged with the
         # Admin values now in force.
         latest = await self._snapshots.latest()
-        for member in verified:
-            await checksum.record_verified(
-                self._clusters[member], None if latest is None else latest.number
-            )
+        for cluster in self._clusters.values():
+            await checksum.record_verified(cluster, None if latest is None else latest.number)
         return None

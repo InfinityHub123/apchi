@@ -126,7 +126,21 @@ async def test_an_apply_with_nothing_staged_restarts_only_the_cluster_behind(
         assert ("rolling_out", A) not in _turns(record)
 
 
-async def test_the_second_cluster_failing_keeps_the_first_on_the_new_configuration(
+def _breaks_on_new_files(fake: FakeKubernetes, deployment: str, worker: str) -> None:
+    """`deployment` fails Verification while its pods carry a checksum other than the one they
+    had when this was called: broken by the new configuration, healthy on the old."""
+    healthy = fake.checksums[deployment]
+    ready = fake.ready_replicas
+
+    async def replicas(name: str) -> int:
+        if name == worker and fake.checksums.get(deployment) != healthy:
+            return 5  # more workers ready than the coordinator sees
+        return await ready(name)
+
+    fake.ready_replicas = replicas  # type: ignore[method-assign]
+
+
+async def test_the_second_cluster_failing_twice_puts_both_back(
     settings: Settings,
     fake_kubernetes: FakeKubernetes,
     trino_cluster: DockerContainer,
@@ -135,35 +149,47 @@ async def test_the_second_cluster_failing_keeps_the_first_on_the_new_configurati
     async with _running(settings, fake_kubernetes, trino_cluster, trino_validation) as client:
         await stage_a_restart(client)
         assert (await _apply(client))["stage"] == "succeeded"
+        before = dict(fake_kubernetes.checksums)
         restarts_before = len(fake_kubernetes.restarted)
-        # More workers ready than the coordinator sees: trino-b fails Verification.
+        _breaks_on_new_files(fake_kubernetes, f"{B}-coordinator", f"{B}-worker")
+        await change_the_restart(client)
+
+        failed = await _apply(client)
+
+        assert failed["stage"] == "failed", failed.get("failure_reason")
+        assert failed["failure_reason"].startswith(f"on cluster {B}:")
+        assert failed["rollback"] == "succeeded" and failed["snapshot"] is None
+        # trino-a once, trino-b twice -- its retry -- then both back onto the old files,
+        # trino-a first.
+        assert fake_kubernetes.restarted[restarts_before:] == [
+            f"{A}-coordinator",
+            f"{B}-coordinator",
+            f"{B}-coordinator",
+            f"{A}-coordinator",
+            f"{B}-coordinator",
+        ]
+        assert fake_kubernetes.checksums == before
+        review = (await client.get("/api/v1/review")).json()
+        assert review["has_changes"] is True, "the Candidate is still staged, to fix and retry"
+
+
+async def test_a_cluster_that_cannot_come_back_at_all_is_an_incident(
+    settings: Settings,
+    fake_kubernetes: FakeKubernetes,
+    trino_cluster: DockerContainer,
+    trino_validation: DockerContainer,
+) -> None:
+    """Broken on the old configuration too, so the cluster is what is wrong. The clusters
+    before it are back on the latest Snapshot first."""
+    async with _running(settings, fake_kubernetes, trino_cluster, trino_validation) as client:
+        await stage_a_restart(client)
+        assert (await _apply(client))["stage"] == "succeeded"
+        before = dict(fake_kubernetes.checksums)
         fake_kubernetes.replicas[f"{B}-worker"] = 5
         await change_the_restart(client)
 
         failed = await _apply(client)
 
-        assert failed["stage"] == "failed"
-        assert failed["failure_reason"].startswith(f"on cluster {B}:")
-        assert failed["behind"] == [B]
-        assert failed["rollback"] is None
-        # Nothing was put back: trino-a was restarted once and only once, onto the new files,
-        # and the Snapshot it runs was committed.
-        assert fake_kubernetes.restarted[restarts_before:] == [
-            f"{A}-coordinator",
-            f"{B}-coordinator",
-        ]
-        assert failed["snapshot"] is not None
-        verified = fake_kubernetes.deployment_annotations
-        assert verified[f"{A}-coordinator"][VERIFIED_SNAPSHOT] == str(failed["snapshot"])
-        assert verified[f"{B}-coordinator"][VERIFIED_SNAPSHOT] != str(failed["snapshot"])
-        review = (await client.get("/api/v1/review")).json()
-        assert review["has_changes"] is False
-
-        # Fixed, another Apply with nothing staged verifies trino-b; it already started from
-        # these files, so nothing restarts.
-        fake_kubernetes.replicas.pop(f"{B}-worker")
-        retried = await _apply(client)
-
-        assert retried["stage"] == "succeeded", retried.get("failure_reason")
-        assert fake_kubernetes.restarted[restarts_before + 2 :] == []
-        assert verified[f"{B}-coordinator"][VERIFIED_SNAPSHOT] == str(retried["snapshot"])
+        assert failed["stage"] == "incident", failed.get("failure_reason")
+        assert failed["rollback"] == "failed"
+        assert fake_kubernetes.checksums[f"{A}-coordinator"] == before[f"{A}-coordinator"]

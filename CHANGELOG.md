@@ -31,10 +31,9 @@ needed and verifies one cluster at a time.
 - `APCHI_TRINO_URL`, `APCHI_COORDINATOR_DEPLOYMENT_NAME`, `APCHI_WORKER_DEPLOYMENT_NAME` and
   `APCHI_TRINO_DISCOVERY_URI` are gone, replaced by `APCHI_CLUSTERS`, a JSON list the chart
   renders. `discovery.uri` is now `${ENV:TRINO_DISCOVERY_URI}`, set on each Trino pod.
-- An Apply that fails on a cluster after the first is `failed` with nothing rolled back: its
-  Snapshot is committed, because the clusters before it run it, and the new `behind` field
-  lists the clusters left for another Apply to reach. A failure on the first cluster rolls
-  back as before.
+- With several clusters, a cluster after the first that fails its turn gets it once more, and
+  failing again rolls every cluster back to the latest Snapshot: an Apply reaches all of them
+  or none. Its history names each cluster's stages, and the retry.
 
 ## 0.5.0 — 2026-11-28
 
