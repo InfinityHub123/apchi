@@ -218,3 +218,37 @@ def test_a_single_cluster_is_exposed_as_before() -> None:
         "trino.example.com"
     )
     assert _clusters(documents)[0].external_url == "https://trino.example.com"
+
+
+def test_the_gateway_routing_group_is_the_host_without_the_replica_suffix() -> None:
+    """greenlantern-a.public.com and greenlantern-b.public.com route as greenlantern."""
+    documents = _render(
+        *TWO,
+        "--set",
+        "expose.trino.host=greenlantern.public.com",
+        "--set",
+        "expose.trino.termination=passthrough",
+        "--api-versions",
+        "route.openshift.io/v1/Route",
+    )
+    apchi = next(
+        d
+        for d in documents
+        if d["kind"] == "Deployment" and _env(d).get("APCHI_CLUSTERS") is not None
+    )
+
+    assert {r["spec"]["host"] for r in _named(documents, "Route").values()} == {
+        "greenlantern-a.public.com",
+        "greenlantern-b.public.com",
+    }
+    assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "greenlantern"
+
+
+def test_unexposed_clusters_route_under_their_own_name() -> None:
+    apchi = next(
+        d
+        for d in _render(*TWO)
+        if d["kind"] == "Deployment" and _env(d).get("APCHI_CLUSTERS") is not None
+    )
+
+    assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "trino"

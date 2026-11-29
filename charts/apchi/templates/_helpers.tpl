@@ -672,3 +672,12 @@ The ConfigMap naming the Gateway backends a rollout turned off, while any are.
 {{- define "apchi.gatewayDrainConfigMap" -}}
 {{- printf "%s-gateway-drain" (include "apchi.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
+
+{{/*
+The Trino Gateway routing group every cluster's backend joins: the first label of
+expose.trino.host, which is each cluster's host without its replica suffix -- greenlantern for
+greenlantern-a.public.com. Unexposed, the clusters' own name.
+*/}}
+{{- define "apchi.gatewayRoutingGroup" -}}
+{{- with .Values.expose.trino.host }}{{ first (splitList "." .) }}{{ else }}{{ .Values.trino.name }}{{ end -}}
+{{- end -}}

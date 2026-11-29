@@ -591,7 +591,9 @@ alertWebhookUrl: ""
 # token: a JWT the Gateway's `jwt` mode accepts) or `username` and `password` (HTTP Basic:
 # its `form` mode). The user must hold the Gateway's API role. At startup Apchi adds a backend
 # for each cluster the Gateway has none of, named after the cluster, in the routing group
-# trino.name; it never moves or rewrites a backend that exists. While a cluster's coordinator
+# named by the first label of expose.trino.host -- greenlantern for greenlantern.public.com,
+# whose clusters are greenlantern-a.public.com and on -- or trino.name when Trino is not
+# exposed. It never moves or rewrites a backend that exists. While a cluster's coordinator
 # restarts, every backend pointing at it is turned off and its queries are let finish first.
 gateway:
   secretName: apchi-gateway

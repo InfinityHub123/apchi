@@ -115,7 +115,7 @@ write.
 | `certificates.expiringWithinDays` | `30` | When Apchi starts calling a certificate expiring. Both a Client Certificate, where it sets the status an Operator filters on, and the certificates Apchi itself presents, which the Apply path then warns about in the log. Renewal is manual |
 | `certificates.maxBytes` | `1048576` | What a Kubernetes Secret may hold; a larger upload is refused with that reason |
 | `alertWebhookUrl` | `""` | Where a failed Auto Rollback is reported. Empty means log only |
-| `gateway.secretName` | `apchi-gateway` | Trino Gateway's address and credentials (`url`, and `token` or `username` and `password`). Used only when the Secret exists: Apchi registers each cluster with the Gateway and takes it out of routing while its coordinator restarts |
+| `gateway.secretName` | `apchi-gateway` | Trino Gateway's address and credentials (`url`, and `token` or `username` and `password`). Used only when the Secret exists: Apchi registers each cluster with the Gateway, in the routing group named by the first label of `expose.trino.host` (`greenlantern` for `greenlantern.public.com`), or `trino.name` when unexposed, and takes it out of routing while its coordinator restarts |
 | `gateway.drainTimeoutSeconds` | `3600` | How long a cluster out of routing is given to finish its queries before it restarts anyway |
 | `extraEnv` | `[]` | `APCHI_`-prefixed environment, for a setting newer than this chart. A name Apchi does not read stops it starting, naming the variable -- which is the point: a misspelt one would otherwise leave it running on a default |
 | `rbac.create` | `true` | `false` to bind your own Role. Without an equivalent one every Apply fails at the API server |

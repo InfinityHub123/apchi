@@ -238,10 +238,9 @@ spec:
                   optional: true
             {{- end }}
             {{- end }}
-            # The routing group is the clusters' name without the replica suffix, as their
-            # hosts are.
+            # The clusters' host without the replica suffix.
             - name: APCHI_GATEWAY_ROUTING_GROUP
-              value: {{ .Values.trino.name | quote }}
+              value: {{ include "apchi.gatewayRoutingGroup" . | quote }}
             - name: APCHI_GATEWAY_DRAIN_CONFIG_MAP
               value: {{ include "apchi.gatewayDrainConfigMap" . | quote }}
             - name: APCHI_GATEWAY_DRAIN_TIMEOUT_SECONDS
