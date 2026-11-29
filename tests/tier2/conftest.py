@@ -668,6 +668,12 @@ class ForwardedKubernetes:
     async def read_config_map(self, name: str) -> dict[str, str]:
         return await self._real.read_config_map(name)
 
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None:
+        await self._real.write_config_map(name, data)
+
+    async def delete_config_map(self, name: str) -> None:
+        await self._real.delete_config_map(name)
+
     async def read_secret(self, name: str) -> dict[str, str]:
         return await self._real.read_secret(name)
 
@@ -682,6 +688,9 @@ class ForwardedKubernetes:
 
     async def deployment_image(self, deployment: str, container: str) -> str:
         return await self._real.deployment_image(deployment, container)
+
+    async def deployment_strategy(self, deployment: str) -> str:
+        return await self._real.deployment_strategy(deployment)
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]:
         return await self._real.deployment_pod_spec(deployment)

@@ -258,6 +258,16 @@ class ApplyStore:
             update["$set"]["finished_at"] = event.at.isoformat()
         await self._collection.update_one({"_id": apply_id}, update)
 
+    async def note(self, apply_id: str, detail: str) -> None:
+        """Add to the history without moving the stage: what a stage in progress is doing."""
+        document = await self._collection.find_one({"_id": apply_id}, {"stage": 1})
+        if document is None:
+            return
+        event = StageEvent(stage=Stage(document["stage"]), at=datetime.now(UTC), detail=detail)
+        await self._collection.update_one(
+            {"_id": apply_id}, {"$push": {"history": event.model_dump(mode="json")}}
+        )
+
     async def record_snapshot(self, apply_id: str, number: int) -> None:
         await self._collection.update_one({"_id": apply_id}, {"$set": {"snapshot": number}})
 

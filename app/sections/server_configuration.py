@@ -136,7 +136,7 @@ WIRING: Final[dict[str, dict[str, str]]] = {
         "http-server.authentication.certificate.user-mapping.file": (
             "the Certificate Mapping Section, under the CERTIFICATE method"
         ),
-        "http-server.process-forwarded": "expose.trino",
+        "http-server.process-forwarded": "trino.processForwarded, or expose.trino",
         "http-server.https.enabled": "trino.https",
         "http-server.https.port": "trino.https.port",
         "http-server.https.keystore.path": "trino.https",

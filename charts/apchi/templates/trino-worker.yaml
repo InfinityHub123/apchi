@@ -10,6 +10,9 @@ metadata:
     app.kubernetes.io/component: worker
 spec:
   replicas: {{ .Values.trino.worker.replicas }}
+  {{- with .Values.trino.worker.strategy }}
+  strategy: {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "trino.selectorLabels" . | nindent 6 }}

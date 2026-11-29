@@ -174,7 +174,7 @@ spec:
             - name: APCHI_SHARED_SECRET_NAME
               value: {{ .Values.secrets.sharedSecret | quote }}
             - name: APCHI_TRINO_PROCESS_FORWARDED
-              value: {{ include "trino.behindTlsProxy" . | empty | not | quote }}
+              value: {{ include "trino.processForwarded" . | empty | not | quote }}
             - name: APCHI_TRINO_ENVIRONMENT
               value: {{ .Values.trino.environment | quote }}
             - name: APCHI_TRINO_SECURITY_REFRESH_PERIOD
@@ -226,6 +226,25 @@ spec:
             - name: APCHI_ALERT_WEBHOOK_URL
               value: {{ . | quote }}
             {{- end }}
+            # Trino Gateway, used only when this Secret exists: every key optional, so with no
+            # Secret there is no URL and Apchi restarts a cluster without taking it out of routing.
+            {{- with .Values.gateway.secretName }}
+            {{- range $key, $setting := dict "url" "URL" "token" "TOKEN" "username" "USERNAME" "password" "PASSWORD" }}
+            - name: APCHI_GATEWAY_{{ $setting }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.gateway.secretName | quote }}
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+            # The clusters' host without the replica suffix.
+            - name: APCHI_GATEWAY_ROUTING_GROUP
+              value: {{ include "apchi.gatewayRoutingGroup" . | quote }}
+            - name: APCHI_GATEWAY_DRAIN_CONFIG_MAP
+              value: {{ include "apchi.gatewayDrainConfigMap" . | quote }}
+            - name: APCHI_GATEWAY_DRAIN_TIMEOUT_SECONDS
+              value: {{ .Values.gateway.drainTimeoutSeconds | quote }}
             {{- with .Values.logging.level }}
             - name: APCHI_LOG_LEVEL
               value: {{ . | quote }}

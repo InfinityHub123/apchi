@@ -136,8 +136,9 @@ faked; tier 2 runs against a real cluster and is marked `tier2`.
 
 `pytest tests/tier1` runs the whole suite in one process, in a bit over three minutes.
 
-`tests/clusters` has a CI job of its own too: the chart with two Trino clusters, and one Apply
-restarting and verifying each in turn. `tests/clusters/setup.sh` builds it on a kind cluster.
+`tests/clusters` has a CI job of its own too: the chart with two Trino clusters behind a real
+Trino Gateway, one Apply restarting and verifying each in turn, and a query through the Gateway
+finishing before its cluster restarts. `tests/clusters/setup.sh` builds it on a kind cluster.
 
 `tests/operator_sections` is a third suite with a CI job of its own: every Operator Section on
 the chart's default shape (HTTPS, sign-in by certificate), checked by connecting as people who

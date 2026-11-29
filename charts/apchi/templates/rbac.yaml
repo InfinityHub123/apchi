@@ -30,6 +30,15 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get]
+  # And the one Apchi writes while a rollout has Trino Gateway backends turned off, so an
+  # Apchi that dies meanwhile knows which to turn back on. Create cannot be limited by name.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ include "apchi.gatewayDrainConfigMap" . | quote }}]
+    verbs: [update, delete]
   # The ephemeral validation coordinator: created, watched, read and deleted. Its log
   # is the only place a Trino that refuses to start explains itself.
   - apiGroups: [""]

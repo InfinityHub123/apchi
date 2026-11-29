@@ -99,6 +99,13 @@ b, c in the order an Apply rolls them out. One is today's install, under no name
 {{- if or (lt $count 1) (gt $count 26) }}
 {{- fail (printf "trino.clusters is %d: between 1 and 26" $count) }}
 {{- end }}
+{{- if gt $count 1 }}
+{{- with .Values.gateway.backendName }}
+{{- if not (contains "{cluster}" .) }}
+{{- fail (printf "gateway.backendName is %q: with more than one cluster it needs {cluster}, the replica's letter, or every cluster gets the same name" .) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $clusters := list -}}
 {{- if eq $count 1 }}
 {{- $clusters = list (dict) -}}
@@ -149,11 +156,33 @@ How a cluster is exposed: expose.trino, with the cluster's name added to the hos
 */}}
 {{- define "trino.exposure" -}}
 {{- $e := deepCopy .Values.expose.trino -}}
-{{- if and $e.host .cluster .cluster.name }}
+{{- if contains "{cluster}" ($e.host | default "") }}
+{{- $_ := set $e "host" (replace "{cluster}" (include "trino.clusterLetter" .) $e.host) -}}
+{{- else if and $e.host .cluster .cluster.name }}
 {{- $labels := splitList "." $e.host -}}
 {{- $_ := set $e "host" (join "." (prepend (rest $labels) (printf "%s-%s" (first $labels) .cluster.name))) -}}
 {{- end -}}
 {{- toJson $e -}}
+{{- end -}}
+
+{{/*
+The letter a template's {cluster} stands for: the cluster's own, and a when there is only one.
+*/}}
+{{- define "trino.clusterLetter" -}}
+{{- with .cluster }}{{ .name | default "a" }}{{ else }}a{{ end -}}
+{{- end -}}
+
+{{/*
+The name a cluster's backend has in Trino Gateway, which is the Gateway's key and so must be
+unique across everything it fronts: gateway.backendName, else the cluster's host, else its own
+name when it is not exposed.
+*/}}
+{{- define "trino.gatewayBackend" -}}
+{{- if .Values.gateway.backendName -}}
+{{- replace "{cluster}" (include "trino.clusterLetter" .) .Values.gateway.backendName -}}
+{{- else -}}
+{{- (include "trino.exposure" . | fromJson).host | default (include "trino.fullname" .) -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -168,7 +197,8 @@ same helpers that name them.
   "name" (include "trino.fullname" $ctx)
   "url" (include "trino.discoveryUri" $ctx)
   "coordinator_deployment_name" (include "trino.coordinatorName" $ctx)
-  "worker_deployment_name" (include "trino.workerName" $ctx) -}}
+  "worker_deployment_name" (include "trino.workerName" $ctx)
+  "gateway_name" (include "trino.gatewayBackend" $ctx) -}}
 {{- with include "trino.externalUrl" $ctx }}{{ $_ := set $cluster "external_url" . }}{{ end -}}
 {{- $out = append $out $cluster -}}
 {{- end }}
@@ -354,6 +384,15 @@ OAuth authentication as insecure.
 {{- define "trino.behindTlsProxy" -}}
 {{- $e := .Values.expose.trino -}}
 {{- if and $e.host (ne ($e.termination | default "edge") "passthrough") -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Whether Trino believes X-Forwarded-* headers: trino.processForwarded when set, otherwise behind
+a router that terminates TLS.
+*/}}
+{{- define "trino.processForwarded" -}}
+{{- $set := .Values.trino.processForwarded -}}
+{{- if kindIs "bool" $set -}}{{ if $set }}true{{ end }}{{- else if include "trino.behindTlsProxy" . -}}true{{- end -}}
 {{- end -}}
 
 {{/*
@@ -664,4 +703,22 @@ livenessProbe:
   timeoutSeconds: {{ $role.livenessProbe.timeoutSeconds }}
   failureThreshold: {{ $role.livenessProbe.failureThreshold }}
 {{- end }}
+{{- end -}}
+
+{{/*
+The ConfigMap naming the Gateway backends a rollout turned off, while any are.
+*/}}
+{{- define "apchi.gatewayDrainConfigMap" -}}
+{{- printf "%s-gateway-drain" (include "apchi.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+The Trino Gateway routing group every cluster's backend joins: the first label of
+expose.trino.host, which is each cluster's host without its replica suffix -- greenlantern for
+greenlantern-a.public.com. Unexposed, the clusters' own name.
+*/}}
+{{- define "apchi.gatewayRoutingGroup" -}}
+{{- if .Values.gateway.routingGroup }}{{ .Values.gateway.routingGroup }}
+{{- else if .Values.expose.trino.host }}{{ first (splitList "." .Values.expose.trino.host) | replace "-{cluster}" "" | replace "{cluster}-" "" | replace "{cluster}" "" }}
+{{- else }}{{ .Values.trino.name }}{{ end -}}
 {{- end -}}

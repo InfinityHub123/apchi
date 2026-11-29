@@ -14,13 +14,15 @@ import logging
 from dataclasses import dataclass
 
 from app import trust
+from app.adapters.gateway import GatewayAdapter
 from app.adapters.kubernetes import KubernetesAdapter
 from app.adapters.trino import Trino
 from app.config import Settings
 from app.pipeline import checksum, preconditions, raw_files, server_configuration
 from app.pipeline.admin_values import AdminStore
-from app.pipeline.auto_rollback import declare_incident, restore
+from app.pipeline.auto_rollback import declare_incident, restarts_coordinator, restore
 from app.pipeline.candidate import CandidateStore
+from app.pipeline.drain import Drain, Report
 from app.pipeline.files import mount, write
 from app.pipeline.impact import sections_needing_rollout
 from app.pipeline.maintenance import MaintenanceStore
@@ -50,6 +52,8 @@ class Engine:
         kubernetes: KubernetesAdapter,
         maintenance: MaintenanceStore,
         admin: AdminStore,
+        gateway: GatewayAdapter | None = None,
+        report: Report | None = None,
     ) -> None:
         self._apply_id = apply_id
         self._settings = settings
@@ -65,6 +69,8 @@ class Engine:
         self._delivered = False
         self._warnings: list[ValidationFailure] = []
         self._clusters = self._build(AdminValues())
+        #: None without Trino Gateway, where a restart ends what is running.
+        self._drain = None if gateway is None else Drain(gateway, kubernetes, settings, report)
 
     def _build(self, admin: AdminValues) -> dict[str, Cluster]:
         return {
@@ -202,6 +208,14 @@ class Engine:
             await self._deliver()
             self._delivered = True
         cluster = self._clusters[member]
+        # Before the mounts, which are on the pod template and restart the coordinator when
+        # they change.
+        if self._drain is not None and await _ends_queries(
+            cluster,
+            coordinator=self._turns[member].coordinator,
+            workers=self._turns[member].workers,
+        ):
+            await self._drain.take_out(cluster)
         for section in REGISTERED:
             desired = self._desired.get(section.name, {})
             await mount(section, cluster, desired)
@@ -257,6 +271,8 @@ class Engine:
             cluster.member.worker_deployment_name,
             self._settings.verification_catalog,
         )
+        if self._drain is not None:
+            await self._drain.bring_back(member)
 
     async def roll_back(self) -> None:
         """Put the Cluster back on the latest Snapshot.
@@ -284,7 +300,25 @@ class Engine:
         the files being restored, so nothing restarts it.
         """
         for cluster in self._clusters.values():
-            await restore(sections, cluster)
+            await self._restore(sections, cluster)
+        await self._finish_drain()
+
+    async def _restore(self, sections: dict[SectionName, Resources], cluster: Cluster) -> None:
+        drained = self._drain is not None and await restarts_coordinator(sections, cluster)
+        if drained:
+            assert self._drain is not None
+            await self._drain.take_out(cluster)
+        await restore(sections, cluster)
+        if drained:
+            assert self._drain is not None
+            await self._drain.bring_back(cluster.member.name)
+
+    async def _finish_drain(self) -> None:
+        """Every backend this rollout -- or one before it that never finished -- turned off
+        is turned back on. Not reached when a cluster could not be put back: its backends stay
+        out of routing, and the record with them."""
+        if self._drain is not None:
+            await self._drain.finish()
 
     async def declare_incident(self, reason: str) -> None:
         await declare_incident(self._apply_id, reason, self._maintenance, self._settings)
@@ -313,6 +347,7 @@ class Engine:
             )
             raise
         logger.info("committed", extra={"snapshot": snapshot.number})
+        await self._finish_drain()
         for cluster in self._clusters.values():
             await checksum.record_verified(cluster, snapshot.number)
         # Every Apply delivers the Admin values in force too, so after this one they are what
@@ -384,6 +419,22 @@ async def _turn(
         # or a cluster a failed Apply never reached -- and comparing Secrets alone would call
         # that Cluster up to date.
         behind=frozenset(await checksum.behind(cluster, desired)),
+    )
+
+
+async def _ends_queries(cluster: Cluster, *, coordinator: bool, workers: bool) -> bool:
+    """Whether a restart leaves this cluster unable to run queries for a while, which is when
+    Trino Gateway must stop sending it any.
+
+    A coordinator restart always does: Trino has one, and its restart ends every query on it. A
+    rolling worker restart does not -- a new worker starts before an old one drains -- but one
+    the installer made Recreate stops every worker at once.
+    """
+    if coordinator:
+        return True
+    return workers and (
+        await cluster.kubernetes.deployment_strategy(cluster.member.worker_deployment_name)
+        == "Recreate"
     )
 
 
@@ -494,6 +545,14 @@ class AdminEngine(Engine):
                 first and (raw_changed or "coordinator" in roles)
             )
             workers = "worker" in behind or (first and "worker" in roles)
+            drained = self._drain is not None and await _ends_queries(
+                cluster,
+                coordinator=coordinator or await restarts_coordinator(sections, cluster),
+                workers=workers,
+            )
+            if drained:
+                assert self._drain is not None
+                await self._drain.take_out(cluster)
             if coordinator or workers:
                 await roll_out_all(
                     self._kubernetes,
@@ -501,10 +560,15 @@ class AdminEngine(Engine):
                     f"auto rollback of apply {self._apply_id}: the admin's files",
                 )
             await restore(sections, cluster)
+            if drained:
+                assert self._drain is not None
+                await self._drain.bring_back(cluster.member.name)
             first = False
+        await self._finish_drain()
 
     async def commit(self) -> int | None:
         logger.info("admin apply committed no snapshot")
+        await self._finish_drain()
         await self._admin.record_applied(self._cluster.admin)
         # The latest Snapshot is what this Apply delivered and verified, merged with the
         # Admin values now in force.

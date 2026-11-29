@@ -223,7 +223,7 @@ jobs:
     # decides per cluster against one Trino standing in for both; only real clusters show each
     # one's workers joining their own coordinator from a shared file, and an Apply restarting
     # and verifying one cluster before it touches the next.
-    name: Two clusters -- one Apply, one cluster at a time
+    name: Two clusters -- one Apply, one cluster at a time, behind Trino Gateway
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -252,6 +252,7 @@ jobs:
           kubectl -n clusters logs deploy/apchi --tail=200 || true
           kubectl -n clusters logs deploy/trino-a-coordinator -c trino --tail=100 || true
           kubectl -n clusters logs deploy/trino-b-coordinator -c trino --tail=100 || true
+          kubectl -n clusters logs deploy/trino-gateway --tail=200 || true
 
   network-policy:
     # charts/apchi's NetworkPolicy, enforced. Its own job because the tier 2 clusters run kind's
