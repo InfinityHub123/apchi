@@ -272,33 +272,33 @@ class Drain:
 async def register(gateway: GatewayAdapter, settings: Settings) -> list[str]:
     """Add a backend for each cluster the Gateway has none of Apchi's for.
 
-    Named after the cluster, in Apchi's routing group, pointed at the address clients reach it
-    by. An existing backend is never moved or rewritten: a backend is in one routing group
-    only, and one somebody else made is theirs.
+    Named as the chart names the cluster's backend, in Apchi's routing group, pointed at the
+    address clients reach it by. An existing backend is never moved or rewritten: a backend is
+    in one routing group only, and one somebody else made is theirs.
     """
     existing = {b.name: b for b in await gateway.backends()}
     added: list[str] = []
     for member in settings.clusters:
         url = member.external_url or member.url
-        if member.name in existing:
-            if existing[member.name].proxy_to.rstrip("/") != url.rstrip("/"):
+        if member.backend in existing:
+            if existing[member.backend].proxy_to.rstrip("/") != url.rstrip("/"):
                 logger.warning(
                     "gateway backend %s points at %s, not %s; left as it is",
-                    member.name,
-                    existing[member.name].proxy_to,
+                    member.backend,
+                    existing[member.backend].proxy_to,
                     url,
                 )
             continue
         await gateway.add(
             Backend(
-                name=member.name,
+                name=member.backend,
                 proxy_to=url,
                 active=True,
                 routing_group=settings.gateway_routing_group,
                 external_url=url,
             )
         )
-        added.append(member.name)
+        added.append(member.backend)
     if added:
         logger.info("registered clusters with trino gateway", extra={"added": added})
     return added

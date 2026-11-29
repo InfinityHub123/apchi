@@ -209,8 +209,12 @@ class Engine:
             self._delivered = True
         cluster = self._clusters[member]
         # Before the mounts, which are on the pod template and restart the coordinator when
-        # they change. Only for a coordinator restart: a worker drains on its own.
-        if self._drain is not None and self._turns[member].coordinator:
+        # they change.
+        if self._drain is not None and await _ends_queries(
+            cluster,
+            coordinator=self._turns[member].coordinator,
+            workers=self._turns[member].workers,
+        ):
             await self._drain.take_out(cluster)
         for section in REGISTERED:
             desired = self._desired.get(section.name, {})
@@ -418,6 +422,22 @@ async def _turn(
     )
 
 
+async def _ends_queries(cluster: Cluster, *, coordinator: bool, workers: bool) -> bool:
+    """Whether a restart leaves this cluster unable to run queries for a while, which is when
+    Trino Gateway must stop sending it any.
+
+    A coordinator restart always does: Trino has one, and its restart ends every query on it. A
+    rolling worker restart does not -- a new worker starts before an old one drains -- but one
+    the installer made Recreate stops every worker at once.
+    """
+    if coordinator:
+        return True
+    return workers and (
+        await cluster.kubernetes.deployment_strategy(cluster.member.worker_deployment_name)
+        == "Recreate"
+    )
+
+
 def restarts(
     cluster: Cluster,
     sections: dict[SectionName, Resources],
@@ -525,8 +545,10 @@ class AdminEngine(Engine):
                 first and (raw_changed or "coordinator" in roles)
             )
             workers = "worker" in behind or (first and "worker" in roles)
-            drained = self._drain is not None and (
-                coordinator or await restarts_coordinator(sections, cluster)
+            drained = self._drain is not None and await _ends_queries(
+                cluster,
+                coordinator=coordinator or await restarts_coordinator(sections, cluster),
+                workers=workers,
             )
             if drained:
                 assert self._drain is not None

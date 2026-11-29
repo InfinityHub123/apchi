@@ -45,6 +45,14 @@ class TrinoCluster(BaseModel):
     #: Where clients outside the namespace reach this cluster, and so the address Trino
     #: Gateway knows it by. None when the chart does not expose it.
     external_url: str | None = None
+    #: The cluster's backend name in Trino Gateway. It is the Gateway's key, so it is unique
+    #: across every install the Gateway fronts -- which `name`, the same `trino-a` in every
+    #: install, is not. None uses `name`.
+    gateway_name: str | None = None
+
+    @property
+    def backend(self) -> str:
+        return self.gateway_name or self.name
 
 
 class AuthMode(StrEnum):
@@ -434,6 +442,7 @@ class Settings(BaseSettings):
             "coordinator_deployment_name",
             "worker_deployment_name",
             "external_url",
+            "gateway_name",
         ):
             values = [getattr(cluster, field) for cluster in self.clusters]
             values = [value for value in values if value is not None]

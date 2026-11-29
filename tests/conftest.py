@@ -296,6 +296,8 @@ class FakeKubernetes:
         #: described an exposed key on the coordinator by editing one spec would otherwise
         #: be describing it on both.
         self.worker_pod_spec: dict[str, Any] | None = healthy_worker_pod_spec()
+        #: Each Deployment's strategy, where a test sets one other than RollingUpdate.
+        self.strategies: dict[str, str] = {}
         self.pods: dict[str, dict[str, Any]] = {}
         #: Every pod ever created, so a test can prove one was and that it went away.
         self.pod_history: list[str] = []
@@ -378,6 +380,9 @@ class FakeKubernetes:
 
     async def deployment_image(self, deployment: str, container: str) -> str:
         return self.image
+
+    async def deployment_strategy(self, deployment: str) -> str:
+        return self.strategies.get(deployment, "RollingUpdate")
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]:
         if _is_worker(deployment) and self.worker_pod_spec is not None:

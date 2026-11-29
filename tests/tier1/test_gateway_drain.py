@@ -13,6 +13,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -541,3 +542,80 @@ async def test_a_cluster_the_gateway_never_passes_healthy_fails_its_turn(
     assert record["stage"] != "succeeded"
     assert "never passed backend trino-a healthy" in record["failure_reason"]
     assert ("deactivate", B) not in gateway.events
+
+
+async def _worker_only_change(client: AsyncClient) -> dict[str, Any]:
+    """An Admin Apply that changes only the workers' files, so only the workers restart."""
+    changed = await client.put(
+        "/api/v1/admin/server-configuration",
+        json={"worker": {"config.properties": {"task.concurrency": "16"}}},
+    )
+    assert changed.status_code == 200, changed.text
+    started = await client.post("/api/v1/admin/applies", json={})
+    assert started.status_code == 202, started.text
+    for _ in range(2400):
+        record: dict[str, Any] = (
+            await client.get(f"/api/v1/applies/{started.json()['id']}")
+        ).json()
+        if record["stage"] in ("succeeded", "failed", "incident"):
+            return record
+        await asyncio.sleep(0.05)
+    raise AssertionError("the Admin Apply never settled")
+
+
+@pytest.mark.parametrize("strategy", ["RollingUpdate", "Recreate"])
+async def test_a_worker_only_restart_leaves_routing_only_when_every_worker_stops_at_once(
+    settings: Settings,
+    fake_kubernetes: FakeKubernetes,
+    trino_cluster: DockerContainer,
+    trino_validation: DockerContainer,
+    strategy: str,
+) -> None:
+    """A rolling worker restart starts a new worker before an old one drains, so the cluster
+    goes on serving. One the installer made Recreate stops every worker at once."""
+    for name in (A, B):
+        fake_kubernetes.strategies[f"{name}-worker"] = strategy
+    gateway = FakeGateway()
+    async with _running(
+        settings, fake_kubernetes, gateway, trino_cluster, trino_validation
+    ) as client:
+        record = await _worker_only_change(client)
+
+    assert record["stage"] == "succeeded", record.get("failure_reason")
+    assert fake_kubernetes.restarted == [f"{A}-worker", f"{B}-worker"]
+    if strategy == "Recreate":
+        assert [e for e in _off_and_on(gateway) if e[0] in ("deactivate", "restart")] == [
+            ("deactivate", A),
+            ("restart", f"{A}-worker"),
+            ("deactivate", B),
+            ("restart", f"{B}-worker"),
+        ]
+    else:
+        assert not any(e[0] == "deactivate" for e in gateway.events)
+
+
+async def test_registration_names_each_backend_as_the_chart_does(
+    settings: Settings, trino_cluster: DockerContainer
+) -> None:
+    """The Gateway's key, unique across every install it fronts: not trino-a, which every
+    install has."""
+    two = _two(settings, container_url(trino_cluster))
+    two = two.model_copy(
+        update={
+            "clusters": [
+                member.model_copy(update={"gateway_name": f"datafactory-{member.name[-1]}.west"})
+                for member in two.clusters
+            ]
+        }
+    )
+    east = Backend(
+        name="datafactory-a.east",
+        proxy_to="https://datafactory-a.east.company.com",
+        active=True,
+        routing_group="trino",
+    )
+    gateway = FakeGateway([east])
+
+    assert await register(gateway, two) == ["datafactory-a.west", "datafactory-b.west"]
+    assert gateway.rows["datafactory-a.east"] == east
+    assert gateway.rows["datafactory-a.west"].proxy_to == _host(A)

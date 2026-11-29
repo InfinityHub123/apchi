@@ -134,6 +134,8 @@ class KubernetesAdapter(Protocol):
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]: ...
 
+    async def deployment_strategy(self, deployment: str) -> str: ...
+
     async def deployment_pod_spec_if_present(self, deployment: str) -> dict[str, Any] | None: ...
 
     async def create_pod(self, manifest: dict[str, Any]) -> None: ...
@@ -357,6 +359,12 @@ class RealKubernetes:
     async def ready_replicas(self, deployment: str) -> int:
         dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
         return int(dep.status.ready_replicas or 0)
+
+    async def deployment_strategy(self, deployment: str) -> str:
+        """`Recreate` or `RollingUpdate`, the Kubernetes default, as the installer chose."""
+        dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
+        strategy = dep.spec.strategy
+        return str(strategy.type) if strategy is not None and strategy.type else "RollingUpdate"
 
     async def deployment_image(self, deployment: str, container: str) -> str:
         """Read from the live Deployment rather than configured separately, so the

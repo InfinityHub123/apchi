@@ -59,6 +59,7 @@ def test_one_cluster_keeps_todays_names() -> None:
             url="http://trino:8080",
             coordinator_deployment_name="trino-coordinator",
             worker_deployment_name="trino-worker",
+            gateway_name="trino",
         )
     ]
     assert set(_named(documents, "Service")) >= {"trino"}
@@ -252,3 +253,100 @@ def test_unexposed_clusters_route_under_their_own_name() -> None:
     )
 
     assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "trino"
+
+
+REGIONAL = (
+    "--set",
+    "trino.clusters=3",
+    "--set",
+    "expose.trino.host=datafactory.west.company.com",
+    "--set",
+    "expose.trino.termination=passthrough",
+    "--api-versions",
+    "route.openshift.io/v1/Route",
+)
+
+
+def test_by_default_each_backend_is_named_by_its_host() -> None:
+    """Unique across every install one Gateway fronts, where trino-a is in each of them."""
+    assert [c.gateway_name for c in _clusters(_render(*REGIONAL))] == [
+        "datafactory-a.west.company.com",
+        "datafactory-b.west.company.com",
+        "datafactory-c.west.company.com",
+    ]
+
+
+def test_regions_share_a_routing_group_with_backends_and_hosts_named_by_templates() -> None:
+    """datafactory-a.west and datafactory-a.east, both routing as datafactory."""
+    documents = _render(
+        *REGIONAL,
+        "--set",
+        "expose.trino.clusterHost=datafactory-{cluster}.west.company.com",
+        "--set",
+        "gateway.backendName=datafactory-{cluster}.west",
+    )
+    clusters = _clusters(documents)
+    apchi = next(
+        d
+        for d in documents
+        if d["kind"] == "Deployment" and _env(d).get("APCHI_CLUSTERS") is not None
+    )
+
+    assert [c.gateway_name for c in clusters] == [
+        "datafactory-a.west",
+        "datafactory-b.west",
+        "datafactory-c.west",
+    ]
+    assert [c.external_url for c in clusters] == [
+        "https://datafactory-a.west.company.com",
+        "https://datafactory-b.west.company.com",
+        "https://datafactory-c.west.company.com",
+    ]
+    assert {r["spec"]["host"] for r in _named(documents, "Route").values()} == {
+        "datafactory-a.west.company.com",
+        "datafactory-b.west.company.com",
+        "datafactory-c.west.company.com",
+    }
+    assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "datafactory"
+
+
+def test_the_routing_group_can_be_named_outright() -> None:
+    apchi = next(
+        d
+        for d in _render(*REGIONAL, "--set", "gateway.routingGroup=analytics")
+        if d["kind"] == "Deployment" and _env(d).get("APCHI_CLUSTERS") is not None
+    )
+
+    assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "analytics"
+
+
+def test_a_template_without_the_cluster_is_refused_for_several_clusters() -> None:
+    for value in (
+        "expose.trino.clusterHost=datafactory.west.company.com",
+        "gateway.backendName=datafactory.west",
+    ):
+        finished = _helm(*REGIONAL, "--set", value)
+        assert finished.returncode != 0
+        assert "needs {cluster}" in finished.stderr, finished.stderr
+
+
+def test_each_roles_strategy_is_the_installers() -> None:
+    deployments = _named(
+        _render(
+            *TWO,
+            "--set",
+            "trino.coordinator.strategy.type=Recreate",
+            "--set",
+            "trino.worker.strategy.type=Recreate",
+        ),
+        "Deployment",
+    )
+    for name in ("trino-a-coordinator", "trino-a-worker", "trino-b-coordinator", "trino-b-worker"):
+        assert deployments[name]["spec"]["strategy"] == {"type": "Recreate"}, name
+
+
+def test_unset_the_strategy_is_kubernetes_own() -> None:
+    deployments = _named(_render(*TWO), "Deployment")
+
+    assert "strategy" not in deployments["trino-a-coordinator"]["spec"]
+    assert "strategy" not in deployments["trino-a-worker"]["spec"]

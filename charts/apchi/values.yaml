@@ -143,6 +143,10 @@ expose:
     annotations: {}
   trino:
     host: ""
+    # Each cluster's host, with {cluster} for its letter (a, b, c; a when there is one), when
+    # the default does not fit -- a regional domain, say: datafactory-{cluster}.west.company.com.
+    # Empty puts -a, -b after the first label of host. Unused without a host.
+    clusterHost: ""
     # edge | passthrough | reencrypt. passthrough and reencrypt need trino.https. Behind
     # edge or reencrypt Trino is told to trust X-Forwarded-Proto, or it sees plain HTTP from
     # the router and refuses password and OAuth authentication.
@@ -220,6 +224,11 @@ trino:
     # Trino cannot drain a coordinator, so there is exactly one and a Rollout destroys every
     # running query. That is a property of Trino, not a limit of this chart (ADR-0003).
     resources: {}
+    # The Deployment's strategy. Empty is Kubernetes' RollingUpdate, which with one replica
+    # starts the new coordinator before the old one stops: the shortest restart, but for that
+    # moment the cluster's Service reaches both. {type: Recreate} stops the old one first --
+    # for a namespace whose quota has no room for a second coordinator, or to avoid the overlap.
+    strategy: {}
     # Sizing, which is this chart's and not Apchi's, because it has to fit the memory limit
     # in resources: the heap and every JVM flag go into JDK_JAVA_OPTIONS, and query memory
     # into the variables Apchi's config.properties refers to. The render fails when the heap
@@ -267,6 +276,10 @@ trino:
   worker:
     replicas: 2
     resources: {}
+    # The Deployment's strategy, as the coordinator's. With {type: Recreate} every worker
+    # drains and stops at once, so a cluster restarting only its workers has none for a while:
+    # with Trino Gateway, Apchi then takes the cluster out of routing for that restart too.
+    strategy: {}
     # A worker drains before it stops: it finishes its running tasks, so replacing one costs
     # no query. Trino waits this long for the coordinator to notice, before and after the
     # tasks finish, and Apchi renders it as the worker's shutdown.grace-period.
@@ -604,6 +617,14 @@ alertWebhookUrl: ""
 # restarts, every backend pointing at it is turned off and its queries are let finish first.
 gateway:
   secretName: trino-gateway
+  # The routing group every cluster's backend joins -- shared by every install that serves the
+  # same clients, across regions. Empty is the first label of expose.trino.host, or trino.name
+  # when Trino is not exposed.
+  routingGroup: ""
+  # Each cluster's backend name, with {cluster} for its letter: datafactory-{cluster}.west. It
+  # is the Gateway's key, so it must be unique across every install the Gateway fronts. Empty
+  # is the cluster's host, or its Kubernetes name when Trino is not exposed.
+  backendName: ""
   # How long a cluster out of routing is given to finish its queries before it restarts
   # anyway.
   drainTimeoutSeconds: 3600

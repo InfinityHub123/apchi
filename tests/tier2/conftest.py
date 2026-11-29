@@ -689,6 +689,9 @@ class ForwardedKubernetes:
     async def deployment_image(self, deployment: str, container: str) -> str:
         return await self._real.deployment_image(deployment, container)
 
+    async def deployment_strategy(self, deployment: str) -> str:
+        return await self._real.deployment_strategy(deployment)
+
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]:
         return await self._real.deployment_pod_spec(deployment)
 

@@ -99,6 +99,13 @@ b, c in the order an Apply rolls them out. One is today's install, under no name
 {{- if or (lt $count 1) (gt $count 26) }}
 {{- fail (printf "trino.clusters is %d: between 1 and 26" $count) }}
 {{- end }}
+{{- if gt $count 1 }}
+{{- range $key, $template := dict "expose.trino.clusterHost" .Values.expose.trino.clusterHost "gateway.backendName" .Values.gateway.backendName }}
+{{- if and $template (not (contains "{cluster}" $template)) }}
+{{- fail (printf "%s is %q: with more than one cluster it needs {cluster}, the replica's letter, or every cluster gets the same name" $key $template) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $clusters := list -}}
 {{- if eq $count 1 }}
 {{- $clusters = list (dict) -}}
@@ -149,11 +156,35 @@ How a cluster is exposed: expose.trino, with the cluster's name added to the hos
 */}}
 {{- define "trino.exposure" -}}
 {{- $e := deepCopy .Values.expose.trino -}}
-{{- if and $e.host .cluster .cluster.name }}
+{{- $letter := include "trino.clusterLetter" . -}}
+{{- if and $e.host $e.clusterHost }}
+{{- $_ := set $e "host" (replace "{cluster}" $letter $e.clusterHost) -}}
+{{- else if and $e.host .cluster .cluster.name }}
 {{- $labels := splitList "." $e.host -}}
 {{- $_ := set $e "host" (join "." (prepend (rest $labels) (printf "%s-%s" (first $labels) .cluster.name))) -}}
 {{- end -}}
+{{- $_ := unset $e "clusterHost" -}}
 {{- toJson $e -}}
+{{- end -}}
+
+{{/*
+The letter a template's {cluster} stands for: the cluster's own, and a when there is only one.
+*/}}
+{{- define "trino.clusterLetter" -}}
+{{- with .cluster }}{{ .name | default "a" }}{{ else }}a{{ end -}}
+{{- end -}}
+
+{{/*
+The name a cluster's backend has in Trino Gateway, which is the Gateway's key and so must be
+unique across everything it fronts: gateway.backendName, else the cluster's host, else its own
+name when it is not exposed.
+*/}}
+{{- define "trino.gatewayBackend" -}}
+{{- if .Values.gateway.backendName -}}
+{{- replace "{cluster}" (include "trino.clusterLetter" .) .Values.gateway.backendName -}}
+{{- else -}}
+{{- (include "trino.exposure" . | fromJson).host | default (include "trino.fullname" .) -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -168,7 +199,8 @@ same helpers that name them.
   "name" (include "trino.fullname" $ctx)
   "url" (include "trino.discoveryUri" $ctx)
   "coordinator_deployment_name" (include "trino.coordinatorName" $ctx)
-  "worker_deployment_name" (include "trino.workerName" $ctx) -}}
+  "worker_deployment_name" (include "trino.workerName" $ctx)
+  "gateway_name" (include "trino.gatewayBackend" $ctx) -}}
 {{- with include "trino.externalUrl" $ctx }}{{ $_ := set $cluster "external_url" . }}{{ end -}}
 {{- $out = append $out $cluster -}}
 {{- end }}
@@ -688,5 +720,7 @@ expose.trino.host, which is each cluster's host without its replica suffix -- gr
 greenlantern-a.public.com. Unexposed, the clusters' own name.
 */}}
 {{- define "apchi.gatewayRoutingGroup" -}}
-{{- with .Values.expose.trino.host }}{{ first (splitList "." .) }}{{ else }}{{ .Values.trino.name }}{{ end -}}
+{{- if .Values.gateway.routingGroup }}{{ .Values.gateway.routingGroup }}
+{{- else if .Values.expose.trino.host }}{{ first (splitList "." .Values.expose.trino.host) }}
+{{- else }}{{ .Values.trino.name }}{{ end -}}
 {{- end -}}

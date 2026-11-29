@@ -37,6 +37,12 @@ and then once a minute. For each unfinished query it gives the phase: queued; co
 rough time left from how fast its progress moves; or computed, with only its client's reading
 left. It also says when the client last read and when Trino abandons the query if the client
 never reads again.
+Naming is the installer's: `expose.trino.clusterHost`, `gateway.routingGroup` and
+`gateway.backendName` take templates with `{cluster}`, for regions sharing one Gateway and one
+routing group. By default each backend is named by its cluster's host, which is unique across
+installs; `trino-a` is not. `trino.coordinator.strategy` and `trino.worker.strategy` set each
+Deployment's strategy. Recreate workers all stop at once, so a worker-only restart then takes
+the cluster out of the Gateway's routing too.
 `trino.processForwarded` decides whether Trino believes `X-Forwarded-*`. Set it `true` behind a
 Gateway that forwards them, which is the Gateway's default: Trino refuses those requests
 otherwise, and with it a query's `nextUri` points back at the Gateway.
