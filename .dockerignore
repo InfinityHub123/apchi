@@ -1,0 +1,15 @@
+# The image builds from pyproject.toml, uv.lock and app/ -- and, on the frontend branch, web/ and
+# openapi.json. Everything else is local state. Sent as build context it cost every build
+# over half a gigabyte (.venv alone was 384 MB), and minikube writes that context to /tmp. A
+# host's web/node_modules copied in would also land over the one `npm ci` built in the image.
+.git
+.venv
+**/__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+site
+web/node_modules
+web/dist
+web/test-results
+web/playwright-report
