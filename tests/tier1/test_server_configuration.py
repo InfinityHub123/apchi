@@ -358,6 +358,8 @@ def test_the_heap_is_never_in_jvm_config() -> None:
             ["insecure.user-mapping"],
         ),
         ({"trino_process_forwarded": True}, ["http-server.process-forwarded=true"], []),
+        # Trino Gateway forwards every request with X-Forwarded-*, which Trino otherwise refuses.
+        ({"gateway_url": "http://gateway:8080"}, ["http-server.process-forwarded=true"], []),
         (
             {
                 "trino_https_port": 8443,

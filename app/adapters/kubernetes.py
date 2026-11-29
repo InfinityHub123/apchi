@@ -122,6 +122,10 @@ class KubernetesAdapter(Protocol):
 
     async def read_config_map(self, name: str) -> dict[str, str]: ...
 
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None: ...
+
+    async def delete_config_map(self, name: str) -> None: ...
+
     async def write_secret(self, name: str, data: dict[str, str]) -> None: ...
 
     async def ready_replicas(self, deployment: str) -> int: ...
@@ -273,6 +277,28 @@ class RealKubernetes:
         """
         config_map = await self._read(self._core.read_namespaced_config_map, name)
         return {} if config_map is None else dict(config_map.data or {})
+
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None:
+        """The ConfigMap's contents become exactly `data`, created if it does not exist."""
+        from kubernetes.client.exceptions import ApiException
+
+        body = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name}, "data": data}
+        try:
+            await self._call(self._core.replace_namespaced_config_map, name, self._namespace, body)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+            await self._call(self._core.create_namespaced_config_map, self._namespace, body)
+
+    async def delete_config_map(self, name: str) -> None:
+        """Idempotent: one already gone is the outcome the caller wanted."""
+        from kubernetes.client.exceptions import ApiException
+
+        try:
+            await self._call(self._core.delete_namespaced_config_map, name, self._namespace)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
 
     async def _read(self, read: Any, name: str) -> Any:
         """One read, with "there is no such object" distinguished from a real failure.

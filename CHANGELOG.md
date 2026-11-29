@@ -26,6 +26,15 @@ set of Secrets, exposed at a host derived from `expose.trino.host` and spread ac
 Apply validates once and delivers the files once, then makes the live changes, restarts when
 needed and verifies one cluster at a time.
 
+Trino Gateway (#318), used when the `gateway.secretName` Secret exists. At startup Apchi adds a
+backend for each cluster the Gateway lacks, in the routing group the clusters' hosts share.
+Before an Apply or a rollback restarts a cluster's coordinator, every backend pointing at that
+cluster is turned off and its queries are let finish. Afterwards Apchi turns back on only the
+backends it turned off, and waits until the Gateway routes to that cluster again before taking
+the next one out. What it turned off is kept in a ConfigMap until every one is back on. With a
+Gateway, Trino is given `http-server.process-forwarded=true`. Without it, Trino refuses every
+request the Gateway proxies, and with it, a query's `nextUri` points back at the Gateway.
+
 ### Breaking
 
 - `APCHI_TRINO_URL`, `APCHI_COORDINATOR_DEPLOYMENT_NAME`, `APCHI_WORKER_DEPLOYMENT_NAME` and

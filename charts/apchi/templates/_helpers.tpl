@@ -665,3 +665,10 @@ livenessProbe:
   failureThreshold: {{ $role.livenessProbe.failureThreshold }}
 {{- end }}
 {{- end -}}
+
+{{/*
+The ConfigMap naming the Gateway backends a rollout turned off, while any are.
+*/}}
+{{- define "apchi.gatewayDrainConfigMap" -}}
+{{- printf "%s-gateway-drain" (include "apchi.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}

@@ -41,6 +41,18 @@ class RollbackFailed(Exception):
     """The single attempt did not restore the Cluster. Nothing else is tried."""
 
 
+async def restarts_coordinator(
+    snapshot_sections: dict[SectionName, Resources], cluster: Cluster
+) -> bool:
+    """Whether `restore` would restart this cluster's coordinator, asked before it runs."""
+    for section in REGISTERED:
+        if section.requires_rollout and await would_change(
+            section, cluster, snapshot_sections.get(section.name, {})
+        ):
+            return True
+    return "coordinator" in await checksum.behind(cluster, snapshot_sections)
+
+
 async def restore(
     snapshot_sections: dict[SectionName, Resources],
     cluster: Cluster,

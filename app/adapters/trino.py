@@ -185,6 +185,19 @@ class Trino:
         counted = int(rows[0][0]) if rows else 0
         return max(counted - 1, 0)
 
+    async def unfinished_queries(self) -> int:
+        """Queries in any state but FINISHED or FAILED: queued, planning, blocked and running
+        alike. Read from `/v1/query` rather than by a query, which would count itself."""
+        async with httpx.AsyncClient(timeout=10, verify=self._verification) as client:
+            response = await client.get(
+                f"{self._base}/v1/query", headers={"X-Trino-User": self._user}
+            )
+        response.raise_for_status()
+        states = [query.get("state") for query in response.json()]
+        unfinished = sum(state not in ("FINISHED", "FAILED") for state in states)
+        logger.debug("trino: GET /v1/query -> %d of %d unfinished", unfinished, len(states))
+        return unfinished
+
     async def catalogs(self) -> set[str]:
         return {row[0] for row in await self.query("SHOW CATALOGS")}
 

@@ -115,6 +115,8 @@ write.
 | `certificates.expiringWithinDays` | `30` | When Apchi starts calling a certificate expiring. Both a Client Certificate, where it sets the status an Operator filters on, and the certificates Apchi itself presents, which the Apply path then warns about in the log. Renewal is manual |
 | `certificates.maxBytes` | `1048576` | What a Kubernetes Secret may hold; a larger upload is refused with that reason |
 | `alertWebhookUrl` | `""` | Where a failed Auto Rollback is reported. Empty means log only |
+| `gateway.secretName` | `apchi-gateway` | Trino Gateway's address and credentials (`url`, and `token` or `username` and `password`). Used only when the Secret exists: Apchi registers each cluster with the Gateway and takes it out of routing while its coordinator restarts |
+| `gateway.drainTimeoutSeconds` | `3600` | How long a cluster out of routing is given to finish its queries before it restarts anyway |
 | `extraEnv` | `[]` | `APCHI_`-prefixed environment, for a setting newer than this chart. A name Apchi does not read stops it starting, naming the variable -- which is the point: a misspelt one would otherwise leave it running on a default |
 | `rbac.create` | `true` | `false` to bind your own Role. Without an equivalent one every Apply fails at the API server |
 | `serviceAccount.create`, `.name`, `.annotations` | `true`, `""`, `{}` | |
@@ -278,6 +280,9 @@ no cluster -- `helm template | kubectl apply` -- does not, and always gets an In
 `trino.https.enabled` is set, and refused for Apchi outright. Behind `edge` or `reencrypt`
 Trino is given `http-server.process-forwarded=true`: it then sees plain HTTP from the router,
 and without trusting `X-Forwarded-Proto` it refuses password and OAuth authentication.
+It is given the same when a Trino Gateway is configured (`gateway.secretName`). The Gateway
+sends `X-Forwarded-*` with every request it proxies, and Trino refuses those requests otherwise.
+Processing them is also what points the `nextUri` of a query back at the Gateway.
 
 A `reencrypt` Route takes the CA to verify Trino with from `destinationCACertificate`, or else
 from `caBundle` as it exists in the cluster. That second read happens only during `helm

@@ -17,6 +17,7 @@ from testcontainers.community.mongodb import MongoDbContainer
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
+from app.adapters.gateway import Backend
 from app.adapters.kubernetes import CREDENTIAL_FILE_MODE, PodState, RolloutState
 from app.adapters.trino import Trino
 from app.config import Settings
@@ -273,8 +274,9 @@ class FakeKubernetes:
 
     def __init__(self, validation: DockerContainer | None = None) -> None:
         self.secrets: dict[str, dict[str, str]] = bootstrap_secrets()
-        #: The Admin's ConfigMaps, seeded the way deploy/trino-dev seeds them. Apchi writes
-        #: none; it reads this one to check that Trino was told to re-read the rules.
+        #: The Admin's ConfigMaps, seeded the way deploy/trino-dev seeds them, which Apchi
+        #: reads to check that Trino was told to re-read the rules -- and the one it writes
+        #: while a rollout has backends out of Trino Gateway's routing.
         self.config_maps: dict[str, dict[str, str]] = {
             "trino-config": {
                 "access-control.properties": (
@@ -355,6 +357,12 @@ class FakeKubernetes:
 
     async def read_config_map(self, name: str) -> dict[str, str]:
         return dict(self.config_maps.get(name, {}))
+
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None:
+        self.config_maps[name] = dict(data)
+
+    async def delete_config_map(self, name: str) -> None:
+        self.config_maps.pop(name, None)
 
     async def write_secret(self, name: str, data: dict[str, str]) -> None:
         self.secrets[name] = dict(data)
@@ -706,3 +714,49 @@ async def unstage_the_restart(client: Any) -> None:
     assert cleared.status_code == 200, cleared.text
     removed = await client.delete(f"/api/v1/resource-groups/{RESTART_GROUP}")
     assert removed.status_code == 204, removed.text
+
+
+class FakeGateway:
+    """Stands in for Trino Gateway's backend API: one row per backend name, as its table has.
+
+    `events` is shared with whatever else a test wants ordered against it -- a restart, most
+    often -- so "off before the restart, on after the verification" is asserted as a sequence.
+    """
+
+    def __init__(self, backends: list[Backend] | None = None) -> None:
+        self.rows: dict[str, Backend] = {b.name: b for b in backends or []}
+        self.events: list[tuple[str, str]] = []
+        self.pending: set[str] = set()
+
+    async def backends(self) -> list[Backend]:
+        return [b.model_copy() for b in self.rows.values()]
+
+    async def add(self, backend: Backend) -> None:
+        self.events.append(("add", backend.name))
+        self.rows[backend.name] = backend.model_copy()
+
+    async def activate(self, name: str) -> bool:
+        return self._set(name, True)
+
+    async def deactivate(self, name: str) -> bool:
+        return self._set(name, False)
+
+    async def healthy(self, name: str) -> bool:
+        """PENDING for one look after activation, as until the Gateway's next check."""
+        if name in self.pending:
+            self.pending.discard(name)
+            return False
+        self.events.append(("healthy", name))
+        return True
+
+    def _set(self, name: str, active: bool) -> bool:
+        self.events.append(("activate" if active else "deactivate", name))
+        if name not in self.rows:
+            return False
+        self.rows[name] = self.rows[name].model_copy(update={"active": active})
+        if active:
+            self.pending.add(name)
+        return True
+
+    def active(self) -> dict[str, bool]:
+        return {name: b.active for name, b in self.rows.items()}

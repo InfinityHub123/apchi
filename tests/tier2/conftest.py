@@ -668,6 +668,12 @@ class ForwardedKubernetes:
     async def read_config_map(self, name: str) -> dict[str, str]:
         return await self._real.read_config_map(name)
 
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None:
+        await self._real.write_config_map(name, data)
+
+    async def delete_config_map(self, name: str) -> None:
+        await self._real.delete_config_map(name)
+
     async def read_secret(self, name: str) -> dict[str, str]:
         return await self._real.read_secret(name)
 

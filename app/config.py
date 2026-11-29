@@ -357,6 +357,32 @@ class Settings(BaseSettings):
     #: stop Maintenance Mode engaging.
     alert_webhook_url: str | None = None
 
+    #: Trino Gateway, when one routes clients to the clusters. Set, Apchi registers each
+    #: cluster with it at startup and takes a cluster out of its routing while restarting
+    #: that cluster's coordinator, so the queries on it finish instead of being ended. Unset,
+    #: a restart ends whatever is running.
+    gateway_url: str | None = None
+    #: Sent as `Authorization: Bearer`. A Gateway in `jwt` mode accepts a signed token for a
+    #: user that holds its `API` role. It requires no expiry, so the token can live in a Secret.
+    gateway_token: str | None = None
+    #: Sent as HTTP Basic, which a Gateway in `form` mode checks against its preset users
+    #: or LDAP.
+    gateway_username: str | None = None
+    gateway_password: str | None = None
+    #: The routing group Apchi adds its clusters' backends to: the clusters' hosts without
+    #: the replica suffix.
+    gateway_routing_group: str = "trino"
+    #: The ConfigMap naming the backends a rollout took out of routing, from before the first
+    #: one is turned off until every one is back. It outlives an Apchi restart.
+    gateway_drain_config_map: str = "apchi-gateway-drain"
+    #: How long a coordinator taken out of routing is given to finish its queries before it
+    #: is restarted anyway.
+    gateway_drain_timeout_seconds: float = 3600.0
+    gateway_drain_poll_seconds: float = 5.0
+    #: How long a cluster turned back on may take to pass the Gateway's own health check, which
+    #: the next cluster waits for: two out of routing at once leaves nothing to route to.
+    gateway_healthy_timeout_seconds: float = 300.0
+
     # None means INFO and console lines; an explicit value always wins, so the level can be
     # raised during a production incident without a rebuild.
     log_level: str | None = None
@@ -411,6 +437,18 @@ class Settings(BaseSettings):
             values = [value for value in values if value is not None]
             if len(set(values)) != len(values):
                 raise ValueError(f"two clusters share a {field}: {values}")
+        return self
+
+    @model_validator(mode="after")
+    def _one_gateway_credential(self) -> Self:
+        # A Secret key that is present but empty arrives as an empty string, and means unset.
+        for field in ("gateway_url", "gateway_token", "gateway_username", "gateway_password"):
+            if getattr(self, field) == "":
+                object.__setattr__(self, field, None)
+        if (self.gateway_username is None) != (self.gateway_password is None):
+            raise ValueError("gateway_username and gateway_password go together")
+        if self.gateway_token is not None and self.gateway_username is not None:
+            raise ValueError("set gateway_token or gateway_username and gateway_password, not both")
         return self
 
     @model_validator(mode="after")
