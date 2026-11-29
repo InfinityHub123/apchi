@@ -506,10 +506,32 @@ async def _await_serving(
         await asyncio.sleep(_POLL_SECONDS)
 
 
+def _where(found: Sequence[tuple[Cluster, list[ValidationFailure]]]) -> list[ValidationFailure]:
+    """One list of failures from every cluster's, each once, naming the clusters it is on when
+    that is not all of them."""
+    everyone = len(found)
+    on: dict[str, list[str]] = {}
+    first: dict[str, ValidationFailure] = {}
+    for member, failures in found:
+        for failure in failures:
+            key = failure.model_dump_json()
+            on.setdefault(key, []).append(member.member.name)
+            first.setdefault(key, failure)
+    named: list[ValidationFailure] = []
+    for key, failure in first.items():
+        clusters = on[key]
+        if len(clusters) == everyone:
+            named.append(failure)
+        else:
+            where = " and ".join(clusters)
+            named.append(failure.model_copy(update={"reason": f"{failure.reason} (on {where})"}))
+    return named
+
+
 async def validate_candidate(
     sections: dict[SectionName, Resources],
     plans: dict[SectionName, SectionPlan],
-    cluster: Cluster,
+    clusters: Sequence[Cluster],
     validation_id: str,
     *,
     admin_changed: bool = False,
@@ -531,11 +553,20 @@ async def validate_candidate(
     first rule of that kind to span two Sections, and it is checked here rather than
     inside either of them (§6).
     """
+    cluster = clusters[0]
     failures: list[ValidationFailure] = []
     warnings: list[ValidationFailure] = []
+    # Every cluster, because a Section's checks read the live cluster -- a catalog already on
+    # one is a collision there and not on the others -- and an Apply reaches every cluster.
+    # Checked on the first alone, a collision on a later one surfaced only as that cluster's
+    # failed DDL, after the clusters before it had taken the change.
     for section in REGISTERED:
         desired = sections.get(section.name, {})
-        failures.extend(await section.check(cluster, desired, plans[section.name]))
+        found = [
+            (member, await section.check(member, desired, plans[section.name]))
+            for member in clusters
+        ]
+        failures.extend(_where(found))
     # And the rules that belong to no single Section, because they are about two of them.
     failures.extend(missing_certificates(sections))
     if failures:

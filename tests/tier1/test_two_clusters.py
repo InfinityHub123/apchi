@@ -225,3 +225,34 @@ async def test_a_cluster_failing_before_its_verification_leaves_the_last_verifie
     assert failed["stage"] in ("failed", "incident"), failed
     assert failed["verification_cluster"] == A
     assert all(c["outcome"] == "passed" for c in failed["verification"]), failed["verification"]
+
+
+async def test_a_catalog_taken_on_a_later_cluster_is_refused_before_any_is_touched(
+    settings: Settings,
+    fake_kubernetes: FakeKubernetes,
+    trino_cluster: DockerContainer,
+    trino_validation: DockerContainer,
+) -> None:
+    """Validation asks every cluster, so a collision on trino-b alone stops the Apply before
+    trino-a has taken it -- and says which cluster has the catalog."""
+    async with _running(settings, fake_kubernetes, trino_cluster, trino_validation) as client:
+        trino_b = client._transport.app.state.trinos[1]  # type: ignore[attr-defined]
+        catalogs = trino_b.catalogs
+
+        async def with_one_nobody_manages() -> set[str]:
+            return await catalogs() | {"clash"}
+
+        trino_b.catalogs = with_one_nobody_manages
+        created = await client.post(
+            "/api/v1/catalogs", json={"name": "clash", "connector": "memory", "properties": {}}
+        )
+        assert created.status_code == 201, created.text
+
+        failed = await _apply(client)
+
+    assert failed["stage"] == "failed", failed
+    assert "already exists on the Cluster" in failed["failure_reason"]
+    assert f"(on {B})" in failed["failure_reason"], failed["failure_reason"]
+    assert failed["rollback"] is None, "nothing was touched, so nothing was rolled back"
+    assert fake_kubernetes.restarted == []
+    assert not [e for e in failed["history"] if e["detail"] in (A, B)]

@@ -558,3 +558,35 @@ def test_the_expiry_reported_is_the_one_apchi_loaded_not_the_one_on_the_mount(
 
     assert "expires" in caplog.text
     assert str(mounted) in caplog.text
+
+
+def test_the_files_written_are_removed_when_the_process_exits(tmp_path: Path) -> None:
+    """Every Apchi process writes them, and outside a container nothing else removes them:
+    tier 1 alone left hundreds in /tmp, the joined ones each holding a private key."""
+    import subprocess
+    import sys
+
+    chain = tls_chain()
+    ca, certificate, key = tmp_path / "ca.pem", tmp_path / "client.pem", tmp_path / "client.key"
+    ca.write_bytes(chain.ca)
+    certificate.write_bytes(chain.client)
+    key.write_bytes(chain.client_key)
+    script = (
+        "import sys\n"
+        "from app.trust import bundled_ca, combined\n"
+        "paths = [bundled_ca(sys.argv[1]), combined(sys.argv[2], sys.argv[3])]\n"
+        "print('\\n'.join(paths))\n"
+    )
+
+    finished = subprocess.run(
+        [sys.executable, "-c", script, str(ca), str(certificate), str(key)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    written = finished.stdout.split()
+
+    assert len(written) == 2, finished.stdout
+    for path in written:
+        assert Path(path).name.startswith(("apchi-ca-", "apchi-mongo-")), path
+        assert not Path(path).exists(), f"{path} outlived the process"
