@@ -9,6 +9,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAMESPACE="${NAMESPACE:-apchi}"
 A=http://localhost:8000/api/v1
+# The quickstart's own cluster, never the current context: kubectl below reaches it the way the
+# quickstart tells its user to.
+export KUBECONFIG="${QUICKSTART_KUBECONFIG:-$HOME/.kube/apchi-quickstart}"
 
 fail() { printf '\033[31mquickstart check failed: %s\033[0m\n' "$*" >&2; kubectl -n "$NAMESPACE" get pods -o wide >&2 || true; kubectl -n "$NAMESPACE" logs deploy/apchi --tail=100 >&2 || true; exit 1; }
 
