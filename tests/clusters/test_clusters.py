@@ -176,7 +176,7 @@ def gateway() -> Iterator[httpx.Client]:
         _forward("svc/trino-gateway", f"{GATEWAY_PORT}:8080"),
         httpx.Client(
             base_url=f"http://127.0.0.1:{GATEWAY_PORT}",
-            auth=("apchi", _secret("apchi-gateway", "password")),
+            auth=("apchi", _secret("trino-gateway", "password")),
             timeout=30,
         ) as client,
     ):

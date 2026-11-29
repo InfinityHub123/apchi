@@ -603,7 +603,7 @@ alertWebhookUrl: ""
 # exposed. It never moves or rewrites a backend that exists. While a cluster's coordinator
 # restarts, every backend pointing at it is turned off and its queries are let finish first.
 gateway:
-  secretName: apchi-gateway
+  secretName: trino-gateway
   # How long a cluster out of routing is given to finish its queries before it restarts
   # anyway.
   drainTimeoutSeconds: 3600

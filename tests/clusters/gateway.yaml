@@ -88,7 +88,7 @@ spec:
           env:
             - name: APCHI_PASSWORD
               valueFrom:
-                secretKeyRef: {name: apchi-gateway, key: password}
+                secretKeyRef: {name: trino-gateway, key: password}
           ports:
             - containerPort: 8080
           readinessProbe:

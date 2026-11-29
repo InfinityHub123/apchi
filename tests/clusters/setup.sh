@@ -23,7 +23,7 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$KEYS/private
 openssl pkey -in "$KEYS/private.pem" -pubout -out "$KEYS/public.pem"
 kubectl -n "$NAMESPACE" create secret generic trino-gateway-keys \
   --from-file="$KEYS/private.pem" --from-file="$KEYS/public.pem"
-kubectl -n "$NAMESPACE" create secret generic apchi-gateway \
+kubectl -n "$NAMESPACE" create secret generic trino-gateway \
   --from-literal=url=http://trino-gateway:8080 \
   --from-literal=username=apchi \
   --from-literal=password="$(openssl rand -hex 16)"
