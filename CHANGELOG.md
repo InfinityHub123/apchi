@@ -20,6 +20,12 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+`scripts/quickstart.sh` never uses the current kubectl context, which may be a real cluster. It
+runs on a local cluster of its own named `apchi`: kind, or minikube where kind is not installed
+(`CLUSTER` chooses). It goes through a kubeconfig of its own, `~/.kube/apchi-quickstart`, and
+builds the image as `localhost/apchi:dev`, which works with Docker and with Podman. A
+`.dockerignore` takes the image's build context from over half a gigabyte to a few megabytes.
+
 Several Trino clusters, one configuration (#317). `trino.clusters` is how many identical
 replicas to run: each gets a coordinator, workers and a Service, in one namespace and from one
 set of Secrets, exposed at a host derived from `expose.trino.host` and spread across zones. An
