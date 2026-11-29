@@ -1,3 +1,6 @@
+{{- range $c := include "trino.clusters" . | fromJsonArray }}
+{{- with merge (dict "cluster" $c) (omit $ "cluster") }}
+---
 # One Service, selecting the coordinator only. It is both the client endpoint and the
 # discovery URI every node registers with, so a worker that restarts finds the coordinator
 # again without knowing a pod IP.
@@ -22,3 +25,5 @@ spec:
   selector:
     {{- include "trino.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: coordinator
+{{- end }}
+{{- end }}

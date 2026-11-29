@@ -83,7 +83,9 @@ async def test_the_real_deployment_meets_every_precondition(
     against the manifests actually deployed, which is what makes the fixture honest."""
     settings = Settings()
 
-    spec = pod_spec(await real_kubernetes.deployment_pod_spec(settings.coordinator_deployment_name))
+    spec = pod_spec(
+        await real_kubernetes.deployment_pod_spec(settings.clusters[0].coordinator_deployment_name)
+    )
 
     await check(real_kubernetes, spec, settings)
 
@@ -101,5 +103,7 @@ async def test_the_deployed_cluster_is_told_to_reread_the_rules(
     assert "security.refresh-period" in properties["access-control.properties"]
     # And the whole precondition passes against the real deployment, which is what makes
     # the tier 1 spec written by hand honest.
-    spec = pod_spec(await real_kubernetes.deployment_pod_spec(settings.coordinator_deployment_name))
+    spec = pod_spec(
+        await real_kubernetes.deployment_pod_spec(settings.clusters[0].coordinator_deployment_name)
+    )
     await check(real_kubernetes, spec, settings)

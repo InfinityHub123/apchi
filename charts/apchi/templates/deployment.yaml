@@ -142,16 +142,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
-            - name: APCHI_TRINO_URL
-              value: {{ include "trino.discoveryUri" . | quote }}
+            # The Trino clusters this chart runs, in the order an Apply rolls them out, by the
+            # same helpers that name them, so the two cannot disagree.
+            - name: APCHI_CLUSTERS
+              value: {{ include "apchi.clusters" . | quote }}
             - name: APCHI_TRINO_USER
               value: {{ .Values.trino.user | quote }}
-            # The Trino this chart runs, by the same helpers that name it, so the two cannot
-            # disagree.
-            - name: APCHI_COORDINATOR_DEPLOYMENT_NAME
-              value: {{ include "trino.coordinatorName" . | quote }}
-            - name: APCHI_WORKER_DEPLOYMENT_NAME
-              value: {{ include "trino.workerName" . | quote }}
             - name: APCHI_TRINO_CONTAINER_NAME
               value: "trino"
             - name: APCHI_CATALOG_STORE_DIR
@@ -167,8 +163,6 @@ spec:
               value: {{ printf "%ds" (int .Values.trino.worker.gracefulShutdown.gracePeriodSeconds) | quote }}
             - name: APCHI_TRINO_HTTP_PORT
               value: {{ .Values.trino.httpPort | int64 | quote }}
-            - name: APCHI_TRINO_DISCOVERY_URI
-              value: {{ include "trino.discoveryUri" . | quote }}
             {{- if (include "trino.https" .) }}
             - name: APCHI_TRINO_HTTPS_PORT
               value: {{ .Values.trino.https.port | int64 | quote }}
@@ -180,7 +174,7 @@ spec:
             - name: APCHI_SHARED_SECRET_NAME
               value: {{ .Values.secrets.sharedSecret | quote }}
             - name: APCHI_TRINO_PROCESS_FORWARDED
-              value: {{ include "trino.behindTlsProxy" . | empty | not | quote }}
+              value: {{ include "trino.processForwarded" . | empty | not | quote }}
             - name: APCHI_TRINO_ENVIRONMENT
               value: {{ .Values.trino.environment | quote }}
             - name: APCHI_TRINO_SECURITY_REFRESH_PERIOD
@@ -232,6 +226,25 @@ spec:
             - name: APCHI_ALERT_WEBHOOK_URL
               value: {{ . | quote }}
             {{- end }}
+            # Trino Gateway, used only when this Secret exists: every key optional, so with no
+            # Secret there is no URL and Apchi restarts a cluster without taking it out of routing.
+            {{- with .Values.gateway.secretName }}
+            {{- range $key, $setting := dict "url" "URL" "token" "TOKEN" "username" "USERNAME" "password" "PASSWORD" }}
+            - name: APCHI_GATEWAY_{{ $setting }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.gateway.secretName | quote }}
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+            # The clusters' host without the replica suffix.
+            - name: APCHI_GATEWAY_ROUTING_GROUP
+              value: {{ include "apchi.gatewayRoutingGroup" . | quote }}
+            - name: APCHI_GATEWAY_DRAIN_CONFIG_MAP
+              value: {{ include "apchi.gatewayDrainConfigMap" . | quote }}
+            - name: APCHI_GATEWAY_DRAIN_TIMEOUT_SECONDS
+              value: {{ .Values.gateway.drainTimeoutSeconds | quote }}
             {{- with .Values.logging.level }}
             - name: APCHI_LOG_LEVEL
               value: {{ . | quote }}

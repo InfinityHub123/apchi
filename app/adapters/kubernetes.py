@@ -122,6 +122,10 @@ class KubernetesAdapter(Protocol):
 
     async def read_config_map(self, name: str) -> dict[str, str]: ...
 
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None: ...
+
+    async def delete_config_map(self, name: str) -> None: ...
+
     async def write_secret(self, name: str, data: dict[str, str]) -> None: ...
 
     async def ready_replicas(self, deployment: str) -> int: ...
@@ -129,6 +133,8 @@ class KubernetesAdapter(Protocol):
     async def deployment_image(self, deployment: str, container: str) -> str: ...
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]: ...
+
+    async def deployment_strategy(self, deployment: str) -> str: ...
 
     async def deployment_pod_spec_if_present(self, deployment: str) -> dict[str, Any] | None: ...
 
@@ -274,6 +280,28 @@ class RealKubernetes:
         config_map = await self._read(self._core.read_namespaced_config_map, name)
         return {} if config_map is None else dict(config_map.data or {})
 
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None:
+        """The ConfigMap's contents become exactly `data`, created if it does not exist."""
+        from kubernetes.client.exceptions import ApiException
+
+        body = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name}, "data": data}
+        try:
+            await self._call(self._core.replace_namespaced_config_map, name, self._namespace, body)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+            await self._call(self._core.create_namespaced_config_map, self._namespace, body)
+
+    async def delete_config_map(self, name: str) -> None:
+        """Idempotent: one already gone is the outcome the caller wanted."""
+        from kubernetes.client.exceptions import ApiException
+
+        try:
+            await self._call(self._core.delete_namespaced_config_map, name, self._namespace)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+
     async def _read(self, read: Any, name: str) -> Any:
         """One read, with "there is no such object" distinguished from a real failure.
 
@@ -331,6 +359,12 @@ class RealKubernetes:
     async def ready_replicas(self, deployment: str) -> int:
         dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
         return int(dep.status.ready_replicas or 0)
+
+    async def deployment_strategy(self, deployment: str) -> str:
+        """`Recreate` or `RollingUpdate`, the Kubernetes default, as the installer chose."""
+        dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
+        strategy = dep.spec.strategy
+        return str(strategy.type) if strategy is not None and strategy.type else "RollingUpdate"
 
     async def deployment_image(self, deployment: str, container: str) -> str:
         """Read from the live Deployment rather than configured separately, so the

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import (
     CandidateStoreDep,
-    ClusterDep,
+    ClustersDep,
     OperatorMutationAllowed,
     SnapshotStoreDep,
 )
@@ -94,7 +94,7 @@ def _diff(before: dict[str, Any], after: dict[str, Any]) -> list[ResourceChange]
 
 @router.get("/review", response_model=Review, summary="What an Apply would change")
 async def review(
-    store: CandidateStoreDep, snapshots: SnapshotStoreDep, cluster: ClusterDep
+    store: CandidateStoreDep, snapshots: SnapshotStoreDep, clusters: ClustersDep
 ) -> Review:
     candidate = await store.load()
     # Diffed against the Snapshot the Candidate was derived from, so Review answers
@@ -117,7 +117,7 @@ async def review(
         base_snapshot=candidate.base_snapshot,
         has_changes=any(section.changes for section in sections),
         sections=sections,
-        cost=await cost_of(plans, candidate.sections, cluster),
+        cost=await cost_of(plans, candidate.sections, clusters),
         size_bytes=store.size_of(candidate),
         limit_bytes=store.max_bytes,
     )
@@ -194,7 +194,7 @@ async def rollback(
     request: RevertRequest,
     store: CandidateStoreDep,
     snapshots: SnapshotStoreDep,
-    cluster: ClusterDep,
+    clusters: ClustersDep,
 ) -> RevertEffect:
     """Full Rollback: for a serious mistake, and never implicit.
 
@@ -216,7 +216,7 @@ async def rollback(
     Rollback does not restore them. Nor does it reach outside Apchi: a Snapshot naming a
     database that has since moved restores the configuration, not the world it described.
     """
-    return await full_rollback(store, snapshots, cluster, request.snapshot, request.dry_run)
+    return await full_rollback(store, snapshots, clusters, request.snapshot, request.dry_run)
 
 
 @router.get(
@@ -247,7 +247,7 @@ async def import_candidate(
     document: Import,
     store: CandidateStoreDep,
     snapshots: SnapshotStoreDep,
-    cluster: ClusterDep,
+    clusters: ClustersDep,
 ) -> Review:
     """PUT because it replaces the whole resource, which is what an import is.
 
@@ -271,4 +271,4 @@ async def import_candidate(
             "sections": {name: len(candidate.sections[name]) for name in SECTIONS},
         },
     )
-    return await review(store, snapshots, cluster)
+    return await review(store, snapshots, clusters)

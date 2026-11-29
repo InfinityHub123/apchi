@@ -35,7 +35,8 @@ fine for trying Apchi out, and it discards every Snapshot when its pod restarts.
 
 **Nothing about Trino's names.** Its Deployments are `<trino.name>-coordinator` and
 `<trino.name>-worker` and its Service `<trino.name>`, `trino` by default, and Apchi is told
-exactly those. The Secret names under `secrets.*` are likewise the ones Apchi writes and this
+exactly those. With `trino.clusters` above 1 each cluster's are `<trino.name>-a-…`, `<trino.name>-b-…`,
+all in the release's namespace and all reading the same Secrets. The Secret names under `secrets.*` are likewise the ones Apchi writes and this
 chart mounts; `scripts/check_trino_chart.py` fails CI if a pod would mount one Apchi does not
 write.
 
@@ -65,9 +66,12 @@ write.
 | `logging.debug` | `false` | Debugging mode: DEBUG unless `logging.level` says otherwise, each line naming the logger and line it came from, and every call to Kubernetes, Trino and MongoDB logged by name and timing. Payloads never, so it is safe to turn on in production. Dependencies' own debug output stays off, because PyMongo's prints Snapshots and the Kubernetes client's prints Secrets |
 | `trino.user` | `apchi` | The identity Apchi issues DDL as, and the only one granted `owner` on catalogs |
 | `trino.name` | `trino` | Names the Service and the `-coordinator` and `-worker` Deployments, and configures Apchi with the same |
+| `trino.clusters` | `1` | How many identical clusters run the one configuration, rolled out by each Apply one at a time: `a`, then `b`, and so on. Each is exposed at `expose.trino.host` with its name added to the first label (`trino-a.example.com`), the address Trino Gateway knows it by |
+| `trino.clusterTopologyKey` | `topology.kubernetes.io/zone` | With several clusters, each cluster's pods are preferred together and the clusters apart across this topology. A role's own `affinity` replaces it |
 | `trino.image.repository`, `trino.image.tag` | `trinodb/trino`, `483` | Apchi is developed and tested against 483. Validation runs the coordinator's image, whatever it is |
 | `trino.worker.replicas` | `2` | The coordinator is always one — Trino cannot drain one, so a restart destroys every running query (ADR-0003) |
 | `trino.coordinator.resources`, `trino.worker.resources`, `trino.coordinator.seedResources` | `{}` | Requests and limits for the two roles and for the catalog-seeding initContainer. Each renders nothing when empty |
+| `trino.coordinator.strategy`, `trino.worker.strategy` | `{}` | Each Deployment's strategy. Empty is Kubernetes' RollingUpdate: with one coordinator, the new one starts before the old stops. `{type: Recreate}` stops the old first, for a quota with no room for both. Recreate workers all stop at once, so with Trino Gateway such a restart takes the cluster out of routing too |
 | `trino.coordinator.*`, `trino.worker.*` | | Also `nodeSelector`, `tolerations`, `affinity`, `podAnnotations` and `readinessProbe` |
 | `trino.<role>.startupProbe`, `trino.<role>.livenessProbe` | 5s x 60; on, 15s x 8 | Trino's own `health-check`, like readiness. Startup covers the boot, then liveness restarts a Trino that has stopped answering for two minutes -- loose on purpose, because restarting the coordinator ends every query. `livenessProbe.enabled: false` turns it off per role |
 | | | Every container Apchi and the chart run -- Apchi, both Trino roles, their initContainers, and the Validation pod Apchi creates -- meets Kubernetes' `restricted` Pod Security level: no privilege escalation, all capabilities dropped, `runAsNonRoot`, seccomp `RuntimeDefault`. The bundled MongoDB does not; it is for trying Apchi out |
@@ -90,7 +94,7 @@ write.
 | `mongodb.tls.existingSecret` | `""` | A Secret holding the PEM files below, mounted read-only at `mongodb.tls.mountPath`. Required to reach a MongoDB that requires TLS |
 | `mongodb.tls.certificateKeyKey` | `""` | One PEM holding Apchi's certificate **and its key** — PyMongo's `tlsCertificateKeyFile` shape. A client certificate turns TLS on by itself; without one, put `tls=true` in `mongodb.uri` |
 | `mongodb.tls.certificateKey`, `mongodb.tls.keyKey` | `""`, `""` | Or the certificate and its key as two keys of the Secret, as most issuers write them (`tls.crt`, `tls.key`). Apchi joins them into one private file as it starts, whatever newline either ends with. Both or neither, and not alongside `certificateKeyKey` |
-| `caBundle.existingSecret` or `.configMap`, `.key` | `""`, `""`, `ca-bundle.crt` | A PEM bundle mounted into **every** pod -- Apchi, MongoDB, the Trino coordinator and workers, and the Validation pod -- at `/etc/pki/tls/certs/ca-bundle.crt`, which replaces an image's own system bundle there. Apchi adds it to the public store for every connection it makes. A ConfigMap for OpenShift's injected trusted-CA bundle; named rather than looked up, because Helm's `lookup` finds nothing under `helm template` or Argo CD. It turns on TLS to MongoDB only if `mongodb.uri` or a client certificate already asks for it |
+| `caBundle.existingSecret` or `.configMap`, `.key` | `""`, `""`, `ca-bundle.crt` | A PEM bundle mounted into **every** pod -- Apchi, MongoDB, the Trino coordinator and workers, and the Validation pod -- at `/etc/pki/tls/certs/ca-bundle.crt`, which replaces an image's own system bundle there. Apchi adds it to the public store for every connection it makes. A ConfigMap for OpenShift's injected trusted-CA bundle; named rather than looked up, because Helm's `lookup` finds nothing under `helm template` or Argo CD. It turns on TLS to MongoDB only if `mongodb.uri` or a client certificate already asks for it. It is also how a Catalog verifies its database: a PostgreSQL one names it in `connection-url` as `sslmode=verify-full&sslrootcert=/etc/pki/tls/certs/ca-bundle.crt`, and the path is the same on every Trino pod |
 | `javaTruststore.existingSecret` or `.configMap`, `.key` | `""`, `""`, `cacerts` | A Java truststore mounted into every pod that runs Trino, at `/etc/pki/java/truststore/cacerts`, with the JVM pointed at it. It replaces the JDK's own store, so it must hold the public roots too if a catalog reaches anything they sign. What connectors use for outbound TLS; Trino's own HTTPS server is separate |
 | `javaTruststore.password.existingSecret`, `.key` | `""`, `""` | Only for a store that needs its password to load. Read from the Secret into the JVM by Kubernetes, never written into a ConfigMap |
 | `networkPolicy.enabled` | `true` | Who may reach Trino's pods. Every pod in the namespace reaches both roles. From outside it, with `trino.https.enabled`, only the coordinator's HTTPS port is open, to anyone; the HTTP port, which trusts a user name, admits nothing. Without it, the HTTP port also admits the router or ingress controller when `expose.trino` is set, and `networkPolicy.coordinator.from`. Egress is never restricted. Your network plugin must enforce NetworkPolicy -- kind's default does not |
@@ -112,6 +116,10 @@ write.
 | `certificates.expiringWithinDays` | `30` | When Apchi starts calling a certificate expiring. Both a Client Certificate, where it sets the status an Operator filters on, and the certificates Apchi itself presents, which the Apply path then warns about in the log. Renewal is manual |
 | `certificates.maxBytes` | `1048576` | What a Kubernetes Secret may hold; a larger upload is refused with that reason |
 | `alertWebhookUrl` | `""` | Where a failed Auto Rollback is reported. Empty means log only |
+| `gateway.secretName` | `trino-gateway` | Trino Gateway's address and credentials (`url`, and `token` or `username` and `password`). Used only when the Secret exists: Apchi registers each cluster with the Gateway and takes it out of routing while it cannot run queries |
+| `gateway.routingGroup` | `""` | The routing group every cluster joins, shared across regions. Empty is the first label of `expose.trino.host` without its `{cluster}`, or `trino.name` when unexposed |
+| `gateway.backendName` | `""` | Each cluster's backend name, with `{cluster}` for its letter: `datafactory-{cluster}.west`. The Gateway's key, so unique across every install it fronts. Empty is the cluster's host, or its Kubernetes name when unexposed |
+| `gateway.drainTimeoutSeconds` | `3600` | How long a cluster out of routing is given to finish its queries before it restarts anyway |
 | `extraEnv` | `[]` | `APCHI_`-prefixed environment, for a setting newer than this chart. A name Apchi does not read stops it starting, naming the variable -- which is the point: a misspelt one would otherwise leave it running on a default |
 | `rbac.create` | `true` | `false` to bind your own Role. Without an equivalent one every Apply fails at the API server |
 | `serviceAccount.create`, `.name`, `.annotations` | `true`, `""`, `{}` | |
@@ -119,7 +127,7 @@ write.
 | `expose.kind` | `auto` | `route`, `ingress`, or `auto` for a Route where the API serves `route.openshift.io/v1` and an Ingress elsewhere. See below |
 | `expose.ingress.className`, `.controller` | `""`, `""` | `controller` is `nginx` or `haproxy`, for the annotations `passthrough` and `reencrypt` need |
 | `expose.apchi.host`, `.termination`, `.tlsSecret`, `.annotations` | `""`, `edge`, `""`, `{}` | Apchi from outside, created only when `host` is set. `edge` only: Apchi serves plain HTTP |
-| `expose.trino.host`, `.termination`, `.tlsSecret`, `.destinationCACertificate`, `.annotations` | `""`, `edge`, `""`, `""`, `{}` | Trino from outside, created only when `host` is set. `passthrough` and `reencrypt` need `trino.https` |
+| `expose.trino.host`, `.termination`, `.tlsSecret`, `.destinationCACertificate`, `.annotations` | `""`, `edge`, `""`, `""`, `{}` | Trino from outside, created only when `host` is set. `passthrough` and `reencrypt` need `trino.https`. `host` may name each cluster's host with `{cluster}` for its letter: `datafactory-{cluster}.west.company.com`. Without it, several clusters get `-a`, `-b` after its first label |
 | `trino.https.enabled`, `.port`, `.existingSecret`, `.certificateKey`, `.keyKey`, `.clientCaKey` | `true`, `8443`, `""`, `tls.crt`, `tls.key`, `ca.crt` | How callers sign in, decided here and nowhere else. On: the coordinator serves HTTPS from a TLS Secret you provide, such as cert-manager writes, and authenticates every client there -- by certificate unless an Admin sets other methods -- while HTTP, kept to the namespace by the NetworkPolicy, takes a user name. Off: plain HTTP alone, for the quickstart and development. `clientCaKey` is the CA client certificates are checked against |
 | `resources`, `nodeSelector`, `tolerations`, `affinity`, `podAnnotations`, `podLabels` | | The usual |
 
@@ -275,6 +283,9 @@ no cluster -- `helm template | kubectl apply` -- does not, and always gets an In
 `trino.https.enabled` is set, and refused for Apchi outright. Behind `edge` or `reencrypt`
 Trino is given `http-server.process-forwarded=true`: it then sees plain HTTP from the router,
 and without trusting `X-Forwarded-Proto` it refuses password and OAuth authentication.
+`trino.processForwarded` overrides that either way. Behind a Trino Gateway that forwards
+headers, which it does by default, set it `true`: Trino refuses those requests otherwise (406),
+and processing them is also what points a query's `nextUri` back at the Gateway.
 
 A `reencrypt` Route takes the CA to verify Trino with from `destinationCACertificate`, or else
 from `caBundle` as it exists in the cluster. That second read happens only during `helm

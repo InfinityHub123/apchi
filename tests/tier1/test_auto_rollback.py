@@ -65,8 +65,8 @@ async def _unverifiable(
     broken = settings.model_copy(update={"verification_catalog": "no_such_catalog"})
     app = create_app(broken)
     app.state.kubernetes = kubernetes
-    app.state.trino = Trino(url=container_url(cluster), user=broken.trino_user)
-    baseline = await app.state.trino.catalogs()
+    app.state.trinos = [Trino(url=container_url(cluster), user=broken.trino_user)]
+    baseline = await app.state.trinos[0].catalogs()
     try:
         async with (
             AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
@@ -76,8 +76,8 @@ async def _unverifiable(
     finally:
         # An Apply that ends in an incident makes no promise about what it left behind,
         # and the coordinator is shared with every other test.
-        for name in await app.state.trino.catalogs() - baseline:
-            await app.state.trino.drop_catalog(name)
+        for name in await app.state.trinos[0].catalogs() - baseline:
+            await app.state.trinos[0].drop_catalog(name)
 
 
 @pytest.fixture

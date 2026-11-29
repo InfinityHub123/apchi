@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, status
 
 from app.api.deps import (
     CandidateStoreDep,
-    ClusterDep,
+    ClustersDep,
     OperatorMutationAllowed,
     SnapshotStoreDep,
     TrinoDep,
@@ -135,7 +135,7 @@ async def revert(
     request: RevertRequest,
     store: CandidateStoreDep,
     snapshots: SnapshotStoreDep,
-    cluster: ClusterDep,
+    clusters: ClustersDep,
 ) -> RevertEffect:
     """Stages into the Candidate; it does not apply. An ordinary POST /applies follows,
     like any other edit.
@@ -147,7 +147,7 @@ async def revert(
     `POST /candidate/rollback` -- a Full Rollback.
     """
     return await section_revert(
-        store, snapshots, cluster, CATALOGS, request.snapshot, request.dry_run
+        store, snapshots, clusters, CATALOGS, request.snapshot, request.dry_run
     )
 
 

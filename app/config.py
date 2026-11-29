@@ -24,6 +24,37 @@ _SERVICE_LINK = re.compile(
 _PREFIX = "APCHI_"
 
 
+class TrinoCluster(BaseModel):
+    """One Trino cluster: a coordinator, its workers, and the address Apchi reaches it at."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    #: The coordinator's address, scheme included. A URL rather than a host and a port
+    #: because the Trino client infers the scheme from the port at **exactly 443** and
+    #: nowhere else -- so `8443`, the port Trino's own documentation uses for HTTPS, produced
+    #: plaintext requests against a TLS listener and said nothing (#188).
+    #:
+    #: The coordinator's HTTP port, inside the namespace, with or without HTTPS: Apchi sends
+    #: only a user name, which that port takes (#295).
+    url: str
+    coordinator_deployment_name: str
+    #: Compared against the worker count Trino reports, so the expectation adjusts when an
+    #: Admin scales the cluster.
+    worker_deployment_name: str
+    #: Where clients outside the namespace reach this cluster, and so the address Trino
+    #: Gateway knows it by. None when the chart does not expose it.
+    external_url: str | None = None
+    #: The cluster's backend name in Trino Gateway. It is the Gateway's key, so it is unique
+    #: across every install the Gateway fronts -- which `name`, the same `trino-a` in every
+    #: install, is not. None uses `name`.
+    gateway_name: str | None = None
+
+    @property
+    def backend(self) -> str:
+        return self.gateway_name or self.name
+
+
 class AuthMode(StrEnum):
     """How a caller proves who they are (§19, #128).
 
@@ -195,15 +226,18 @@ class Settings(BaseSettings):
     #: The namespace Apchi reads and writes: the Cluster's own.
     kubernetes_namespace: str = "default"
 
-    # The one Trino Cluster this Apchi manages.
-    #: The coordinator's address, scheme included. A URL rather than a host and a port
-    #: because the Trino client infers the scheme from the port at **exactly 443** and
-    #: nowhere else -- so `8443`, the port Trino's own documentation uses for HTTPS, produced
-    #: plaintext requests against a TLS listener and said nothing (#188).
-    #:
-    #: The coordinator's HTTP port, inside the namespace, with or without HTTPS: Apchi sends
-    #: only a user name, which that port takes (#295).
-    trino_url: str = "http://trino:8080"
+    #: The Trino clusters this Apchi manages, in the order an Apply rolls them out. They run
+    #: one configuration -- the same Secrets, Snapshot and Admin values -- so a change
+    #: validated once is rolled out to each in turn and verified there before the next.
+    #: Each default is what the chart renders for a default install, which has one.
+    clusters: list[TrinoCluster] = [
+        TrinoCluster(
+            name="trino",
+            url="http://trino:8080",
+            coordinator_deployment_name="trino-coordinator",
+            worker_deployment_name="trino-worker",
+        )
+    ]
     #: The identity Apchi issues DDL as. It is the only identity granted `owner`
     #: on catalogs, which is what restricts catalog DDL to Apchi.
     trino_user: str = "apchi"
@@ -224,8 +258,6 @@ class Settings(BaseSettings):
     #: killed before it has drained ends the tasks it was draining.
     trino_worker_shutdown_grace_period: str = "120s"
     trino_http_port: int = 8080
-    #: Where workers announce themselves: the coordinator's Service, never a pod.
-    trino_discovery_uri: str = "http://trino:8080"
     #: The HTTPS listener, when the coordinator serves one, and so how callers sign in, which
     #: the chart decides and no Admin input can change. Set: HTTPS authenticates -- by
     #: certificate, or whatever methods an Admin sets instead -- the clients the Route or
@@ -297,15 +329,9 @@ class Settings(BaseSettings):
     #: here or above it, or every CREATE CATALOG fails.
     catalog_store_dir: str = "/data/trino/catalogs"
 
-    #: Compared against the worker count Trino reports, so the expectation adjusts
-    #: when an Admin scales the Cluster.
-    worker_deployment_name: str = "trino-worker"
     #: The catalog the Verification smoke query runs against.
     verification_catalog: str = "system"
 
-    #: Validation reads the image from this Deployment's container, so the ephemeral
-    #: coordinator is always the version the Cluster runs.
-    coordinator_deployment_name: str = "trino-coordinator"
     trino_container_name: str = "trino"
     #: The hard timeout on Validation. A coordinator that never starts serving fails
     #: Validation; it must never hang the pipeline.
@@ -338,6 +364,34 @@ class Settings(BaseSettings):
     #: webhook. Unset means log only: an alert that cannot be delivered must never
     #: stop Maintenance Mode engaging.
     alert_webhook_url: str | None = None
+
+    #: Trino Gateway, when one routes clients to the clusters. Set, Apchi registers each
+    #: cluster with it at startup and takes a cluster out of its routing while restarting
+    #: that cluster's coordinator, so the queries on it finish instead of being ended. Unset,
+    #: a restart ends whatever is running.
+    gateway_url: str | None = None
+    #: Sent as `Authorization: Bearer`. A Gateway in `jwt` mode accepts a signed token for a
+    #: user that holds its `API` role. It requires no expiry, so the token can live in a Secret.
+    gateway_token: str | None = None
+    #: Sent as HTTP Basic, which a Gateway in `form` mode checks against its preset users
+    #: or LDAP.
+    gateway_username: str | None = None
+    gateway_password: str | None = None
+    #: The routing group Apchi adds its clusters' backends to: the clusters' hosts without
+    #: the replica suffix.
+    gateway_routing_group: str = "trino"
+    #: The ConfigMap naming the backends a rollout took out of routing, from before the first
+    #: one is turned off until every one is back. It outlives an Apchi restart.
+    gateway_drain_config_map: str = "apchi-gateway-drain"
+    #: How long a coordinator taken out of routing is given to finish its queries before it
+    #: is restarted anyway.
+    gateway_drain_timeout_seconds: float = 3600.0
+    gateway_drain_poll_seconds: float = 5.0
+    #: How often a drain that is still waiting says in the Apply's history what it waits on.
+    gateway_drain_report_seconds: float = 60.0
+    #: How long a cluster turned back on may take to pass the Gateway's own health check, which
+    #: the next cluster waits for: two out of routing at once leaves nothing to route to.
+    gateway_healthy_timeout_seconds: float = 300.0
 
     # None means INFO and console lines; an explicit value always wins, so the level can be
     # raised during a production incident without a rebuild.
@@ -376,6 +430,36 @@ class Settings(BaseSettings):
                 f"trino_environment {self.trino_environment!r} is not one Trino accepts: "
                 "lowercase letters, digits and underscores only"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _clusters_apart(self) -> Self:
+        if not self.clusters:
+            raise ValueError("clusters is empty: Apchi manages at least one Trino cluster")
+        for field in (
+            "name",
+            "url",
+            "coordinator_deployment_name",
+            "worker_deployment_name",
+            "external_url",
+            "gateway_name",
+        ):
+            values = [getattr(cluster, field) for cluster in self.clusters]
+            values = [value for value in values if value is not None]
+            if len(set(values)) != len(values):
+                raise ValueError(f"two clusters share a {field}: {values}")
+        return self
+
+    @model_validator(mode="after")
+    def _one_gateway_credential(self) -> Self:
+        # A Secret key that is present but empty arrives as an empty string, and means unset.
+        for field in ("gateway_url", "gateway_token", "gateway_username", "gateway_password"):
+            if getattr(self, field) == "":
+                object.__setattr__(self, field, None)
+        if (self.gateway_username is None) != (self.gateway_password is None):
+            raise ValueError("gateway_username and gateway_password go together")
+        if self.gateway_token is not None and self.gateway_username is not None:
+            raise ValueError("set gateway_token or gateway_username and gateway_password, not both")
         return self
 
     @model_validator(mode="after")

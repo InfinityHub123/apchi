@@ -20,6 +20,42 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+Several Trino clusters, one configuration (#317). `trino.clusters` is how many identical
+replicas to run: each gets a coordinator, workers and a Service, in one namespace and from one
+set of Secrets, exposed at a host derived from `expose.trino.host` and spread across zones. An
+Apply validates once and delivers the files once, then makes the live changes, restarts when
+needed and verifies one cluster at a time.
+
+Trino Gateway (#318), used when the `gateway.secretName` Secret exists. At startup Apchi adds a
+backend for each cluster the Gateway lacks, in the routing group the clusters' hosts share.
+Before an Apply or a rollback restarts a cluster's coordinator, every backend pointing at that
+cluster is turned off and its queries are let finish. Afterwards Apchi turns back on only the
+backends it turned off, and waits until the Gateway routes to that cluster again before taking
+the next one out. What it turned off is kept in a ConfigMap until every one is back on.
+While a cluster drains, the Apply's history says what it is waiting on, when the drain starts
+and then once a minute. For each unfinished query it gives the phase: queued; computing, with a
+rough time left from how fast its progress moves; or computed, with only its client's reading
+left. It also says when the client last read and when Trino abandons the query if the client
+never reads again.
+Naming is the installer's: `expose.trino.host` and `gateway.backendName` take `{cluster}` for
+each cluster's letter, and `gateway.routingGroup` names the group outright, for regions
+sharing one Gateway and one routing group. By default each backend is named by its cluster's host, which is unique across
+installs; `trino-a` is not. `trino.coordinator.strategy` and `trino.worker.strategy` set each
+Deployment's strategy. Recreate workers all stop at once, so a worker-only restart then takes
+the cluster out of the Gateway's routing too.
+`trino.processForwarded` decides whether Trino believes `X-Forwarded-*`. Set it `true` behind a
+Gateway that forwards them, which is the Gateway's default: Trino refuses those requests
+otherwise, and with it a query's `nextUri` points back at the Gateway.
+
+### Breaking
+
+- `APCHI_TRINO_URL`, `APCHI_COORDINATOR_DEPLOYMENT_NAME`, `APCHI_WORKER_DEPLOYMENT_NAME` and
+  `APCHI_TRINO_DISCOVERY_URI` are gone, replaced by `APCHI_CLUSTERS`, a JSON list the chart
+  renders. `discovery.uri` is now `${ENV:TRINO_DISCOVERY_URI}`, set on each Trino pod.
+- With several clusters, a cluster after the first that fails its turn gets it once more, and
+  failing again rolls every cluster back to the latest Snapshot: an Apply reaches all of them
+  or none. Its history names each cluster's stages, and the retry.
+
 ## 0.5.0 — 2026-11-28
 
 Trino serves HTTPS and authenticates its callers by default, by certificate unless an Admin

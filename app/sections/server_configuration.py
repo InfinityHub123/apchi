@@ -101,6 +101,9 @@ RENDERED_PATHS: Final = tuple(dict.fromkeys(ROLE_PATHS["coordinator"] + ROLE_PAT
 QUERY_MAX_MEMORY_ENV: Final = "TRINO_QUERY_MAX_MEMORY"
 QUERY_MAX_MEMORY_PER_NODE_ENV: Final = "TRINO_QUERY_MAX_MEMORY_PER_NODE"
 HEAP_HEADROOM_PER_NODE_ENV: Final = "TRINO_MEMORY_HEAP_HEADROOM_PER_NODE"
+#: The cluster's own coordinator Service. From the pod rather than the file, because every
+#: cluster reads one shared file and each worker must announce itself to its own coordinator.
+DISCOVERY_URI_ENV: Final = "TRINO_DISCOVERY_URI"
 #: The secret every node signs internal requests with, from the Secret Apchi creates when it is
 #: missing. Trino refuses to start with an authenticator and no shared secret (measured on 483),
 #: and both roles must hold the same one.
@@ -133,7 +136,7 @@ WIRING: Final[dict[str, dict[str, str]]] = {
         "http-server.authentication.certificate.user-mapping.file": (
             "the Certificate Mapping Section, under the CERTIFICATE method"
         ),
-        "http-server.process-forwarded": "expose.trino",
+        "http-server.process-forwarded": "trino.processForwarded, or expose.trino",
         "http-server.https.enabled": "trino.https",
         "http-server.https.port": "trino.https.port",
         "http-server.https.keystore.path": "trino.https",
@@ -431,7 +434,7 @@ def config_wiring(settings: Settings, methods: list[str]) -> list[tuple[str, str
     lines = [
         ("coordinator", "true"),
         ("http-server.http.port", str(settings.trino_http_port)),
-        ("discovery.uri", settings.trino_discovery_uri),
+        ("discovery.uri", f"${{ENV:{DISCOVERY_URI_ENV}}}"),
         ("catalog.management", "dynamic"),
         ("catalog.store", "file"),
     ]
@@ -489,7 +492,7 @@ def worker_config_wiring(settings: Settings) -> list[tuple[str, str]]:
     return [
         ("coordinator", "false"),
         ("http-server.http.port", str(settings.trino_http_port)),
-        ("discovery.uri", settings.trino_discovery_uri),
+        ("discovery.uri", f"${{ENV:{DISCOVERY_URI_ENV}}}"),
         ("catalog.management", "dynamic"),
         ("query.max-memory-per-node", f"${{ENV:{QUERY_MAX_MEMORY_PER_NODE_ENV}}}"),
         ("memory.heap-headroom-per-node", f"${{ENV:{HEAP_HEADROOM_PER_NODE_ENV}}}"),

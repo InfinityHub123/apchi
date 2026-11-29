@@ -17,6 +17,7 @@ from testcontainers.community.mongodb import MongoDbContainer
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
+from app.adapters.gateway import Backend
 from app.adapters.kubernetes import CREDENTIAL_FILE_MODE, PodState, RolloutState
 from app.adapters.trino import Trino
 from app.config import Settings
@@ -253,6 +254,12 @@ def healthy_worker_pod_spec() -> dict[str, Any]:
     }
 
 
+def _is_worker(deployment: str) -> bool:
+    """Every cluster's coordinators share one pod template here, and every cluster's workers
+    another: the chart renders them all from the same one."""
+    return deployment.endswith("-worker")
+
+
 class FakeKubernetes:
     """Stands in for the Kubernetes adapter in tier 1.
 
@@ -267,8 +274,9 @@ class FakeKubernetes:
 
     def __init__(self, validation: DockerContainer | None = None) -> None:
         self.secrets: dict[str, dict[str, str]] = bootstrap_secrets()
-        #: The Admin's ConfigMaps, seeded the way deploy/trino-dev seeds them. Apchi writes
-        #: none; it reads this one to check that Trino was told to re-read the rules.
+        #: The Admin's ConfigMaps, seeded the way deploy/trino-dev seeds them, which Apchi
+        #: reads to check that Trino was told to re-read the rules -- and the one it writes
+        #: while a rollout has backends out of Trino Gateway's routing.
         self.config_maps: dict[str, dict[str, str]] = {
             "trino-config": {
                 "access-control.properties": (
@@ -288,6 +296,8 @@ class FakeKubernetes:
         #: described an exposed key on the coordinator by editing one spec would otherwise
         #: be describing it on both.
         self.worker_pod_spec: dict[str, Any] | None = healthy_worker_pod_spec()
+        #: Each Deployment's strategy, where a test sets one other than RollingUpdate.
+        self.strategies: dict[str, str] = {}
         self.pods: dict[str, dict[str, Any]] = {}
         #: Every pod ever created, so a test can prove one was and that it went away.
         self.pod_history: list[str] = []
@@ -355,6 +365,12 @@ class FakeKubernetes:
     async def read_config_map(self, name: str) -> dict[str, str]:
         return dict(self.config_maps.get(name, {}))
 
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None:
+        self.config_maps[name] = dict(data)
+
+    async def delete_config_map(self, name: str) -> None:
+        self.config_maps.pop(name, None)
+
     async def write_secret(self, name: str, data: dict[str, str]) -> None:
         self.secrets[name] = dict(data)
 
@@ -370,15 +386,18 @@ class FakeKubernetes:
     async def deployment_image(self, deployment: str, container: str) -> str:
         return self.image
 
+    async def deployment_strategy(self, deployment: str) -> str:
+        return self.strategies.get(deployment, "RollingUpdate")
+
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]:
-        if deployment == _SETTINGS.worker_deployment_name and self.worker_pod_spec is not None:
+        if _is_worker(deployment) and self.worker_pod_spec is not None:
             return self.worker_pod_spec
         return self.pod_spec
 
     async def deployment_pod_spec_if_present(self, deployment: str) -> dict[str, Any] | None:
         """None for a worker a test has taken away, which is how a Cluster with no worker
         Deployment is described -- the case the real adapter answers with a 404."""
-        if deployment == _SETTINGS.worker_deployment_name:
+        if _is_worker(deployment):
             return self.worker_pod_spec
         return self.pod_spec
 
@@ -400,7 +419,7 @@ class FakeKubernetes:
         return self.checksums.get(deployment)
 
     async def annotate_deployment(self, deployment: str, annotations: dict[str, str]) -> bool:
-        if deployment == _SETTINGS.worker_deployment_name and self.worker_pod_spec is None:
+        if _is_worker(deployment) and self.worker_pod_spec is None:
             return False
         self.deployment_annotations.setdefault(deployment, {}).update(annotations)
         return True
@@ -627,7 +646,7 @@ async def client(settings: Settings, fake_kubernetes: FakeKubernetes) -> AsyncIt
     """
     app = create_app(settings)
     app.state.kubernetes = fake_kubernetes
-    app.state.trino = Trino(url="http://127.0.0.1:1")
+    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http_client,
         app.router.lifespan_context(app),
@@ -653,8 +672,8 @@ async def applying_client(
     fake_kubernetes.attach_cluster(trino_cluster)
     app = create_app(settings)
     app.state.kubernetes = fake_kubernetes
-    app.state.trino = Trino(url=container_url(trino_cluster), user=settings.trino_user)
-    baseline = await app.state.trino.catalogs()
+    app.state.trinos = [Trino(url=container_url(trino_cluster), user=settings.trino_user)]
+    baseline = await app.state.trinos[0].catalogs()
     try:
         async with (
             AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http_client,
@@ -664,8 +683,8 @@ async def applying_client(
     finally:
         # The coordinator outlives the test but its MongoDB does not, so a Catalog
         # left behind would collide with the next test's Apply.
-        for name in await app.state.trino.catalogs() - baseline:
-            await app.state.trino.drop_catalog(name)
+        for name in await app.state.trinos[0].catalogs() - baseline:
+            await app.state.trinos[0].drop_catalog(name)
 
 
 # --- a change Trino adopts only by restarting --------------------------------------------------
@@ -705,3 +724,49 @@ async def unstage_the_restart(client: Any) -> None:
     assert cleared.status_code == 200, cleared.text
     removed = await client.delete(f"/api/v1/resource-groups/{RESTART_GROUP}")
     assert removed.status_code == 204, removed.text
+
+
+class FakeGateway:
+    """Stands in for Trino Gateway's backend API: one row per backend name, as its table has.
+
+    `events` is shared with whatever else a test wants ordered against it -- a restart, most
+    often -- so "off before the restart, on after the verification" is asserted as a sequence.
+    """
+
+    def __init__(self, backends: list[Backend] | None = None) -> None:
+        self.rows: dict[str, Backend] = {b.name: b for b in backends or []}
+        self.events: list[tuple[str, str]] = []
+        self.pending: set[str] = set()
+
+    async def backends(self) -> list[Backend]:
+        return [b.model_copy() for b in self.rows.values()]
+
+    async def add(self, backend: Backend) -> None:
+        self.events.append(("add", backend.name))
+        self.rows[backend.name] = backend.model_copy()
+
+    async def activate(self, name: str) -> bool:
+        return self._set(name, True)
+
+    async def deactivate(self, name: str) -> bool:
+        return self._set(name, False)
+
+    async def healthy(self, name: str) -> bool:
+        """PENDING for one look after activation, as until the Gateway's next check."""
+        if name in self.pending:
+            self.pending.discard(name)
+            return False
+        self.events.append(("healthy", name))
+        return True
+
+    def _set(self, name: str, active: bool) -> bool:
+        self.events.append(("activate" if active else "deactivate", name))
+        if name not in self.rows:
+            return False
+        self.rows[name] = self.rows[name].model_copy(update={"active": active})
+        if active:
+            self.pending.add(name)
+        return True
+
+    def active(self) -> dict[str, bool]:
+        return {name: b.active for name, b in self.rows.items()}

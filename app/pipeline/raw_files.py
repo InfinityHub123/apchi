@@ -148,7 +148,8 @@ async def _refuse_if_unmountable(
     """
     try:
         spec = preconditions.pod_spec(
-            await kubernetes.deployment_pod_spec(settings.coordinator_deployment_name)
+            # Every cluster's coordinator is the chart's one template, so the first answers for all.
+            await kubernetes.deployment_pod_spec(settings.clusters[0].coordinator_deployment_name)
         )
     except Exception:
         logger.warning(
@@ -268,18 +269,27 @@ async def deliver(cluster: "Cluster") -> None:
     there, since Kubernetes turns a subPath mount of an absent key into a directory Trino
     dies reading.
     """
-    desired = planned(cluster.admin)
-    settings = cluster.settings
+    await write(cluster)
+    await mount(cluster)
+
+
+async def write(cluster: "Cluster") -> None:
+    """The raw files Secret. Every cluster reads it, so once is enough."""
     await cluster.kubernetes.write_secret(
-        settings.raw_files_secret_name,
-        {secret_key(path): content for path, content in desired.items()},
+        cluster.settings.raw_files_secret_name,
+        {secret_key(path): content for path, content in planned(cluster.admin).items()},
     )
 
+
+async def mount(cluster: "Cluster") -> None:
+    """Mount each raw file on one cluster's coordinator, and unmount what is gone."""
+    desired = planned(cluster.admin)
+    settings = cluster.settings
     mounted = await _mounted_paths(cluster)
     gone = sorted(mounted - set(desired))
     for path in sorted(desired):
         await cluster.kubernetes.mount_secret_file(
-            settings.coordinator_deployment_name,
+            cluster.member.coordinator_deployment_name,
             settings.trino_container_name,
             settings.raw_files_volume_name,
             settings.raw_files_secret_name,
@@ -288,7 +298,7 @@ async def deliver(cluster: "Cluster") -> None:
         )
     if gone:
         await cluster.kubernetes.unmount_secret_files(
-            settings.coordinator_deployment_name,
+            cluster.member.coordinator_deployment_name,
             settings.trino_container_name,
             settings.raw_files_volume_name,
             gone,
@@ -314,7 +324,7 @@ async def _mounted_paths(cluster: "Cluster") -> set[str]:
     hand is corrected by the next Apply instead of drifting forever.
     """
     spec = preconditions.pod_spec(
-        await cluster.kubernetes.deployment_pod_spec(cluster.settings.coordinator_deployment_name)
+        await cluster.kubernetes.deployment_pod_spec(cluster.member.coordinator_deployment_name)
     )
     return {
         mount.mount_path

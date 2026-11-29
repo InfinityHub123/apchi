@@ -14,6 +14,7 @@ return says so in words rather than leaving the UI to imply otherwise.
 """
 
 import logging
+from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -129,7 +130,7 @@ async def _snapshot_sections(
 async def _effect(
     candidate: Candidate,
     snapshots: SnapshotStore,
-    cluster: Cluster,
+    clusters: Sequence[Cluster],
     number: int,
     sections: list[SectionName],
     others_stay_at: int | None,
@@ -163,7 +164,7 @@ async def _effect(
         catalogs_dropped=catalogs.dropped,
         catalogs_created=catalogs.created,
         catalogs_replaced=catalogs.replaced,
-        cost=await cost_of(plans, candidate.sections, cluster),
+        cost=await cost_of(plans, candidate.sections, clusters),
         summary="",
     )
     effect.summary = _summary(effect, summary_for)
@@ -194,7 +195,7 @@ def _summary(effect: RevertEffect, kind: str) -> str:
 async def section_revert(
     candidates: CandidateStore,
     snapshots: SnapshotStore,
-    cluster: Cluster,
+    clusters: Sequence[Cluster],
     section: SectionName,
     number: int,
     dry_run: bool = False,
@@ -225,7 +226,7 @@ async def section_revert(
     effect = await _effect(
         candidate,
         snapshots,
-        cluster,
+        clusters,
         number,
         [section],
         candidate.base_snapshot,
@@ -243,7 +244,7 @@ async def section_revert(
 async def full_rollback(
     candidates: CandidateStore,
     snapshots: SnapshotStore,
-    cluster: Cluster,
+    clusters: Sequence[Cluster],
     number: int,
     dry_run: bool = False,
 ) -> RevertEffect:
@@ -272,7 +273,7 @@ async def full_rollback(
     effect = await _effect(
         candidate,
         snapshots,
-        cluster,
+        clusters,
         number,
         list(SECTIONS),
         None,

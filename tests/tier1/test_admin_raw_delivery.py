@@ -43,7 +43,7 @@ async def as_admin(
     app = create_app(settings)
     app.dependency_overrides[caller] = lambda: ADMIN
     app.state.kubernetes = fake_kubernetes
-    app.state.trino = Trino(url="http://127.0.0.1:1")
+    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
         app.router.lifespan_context(app),
@@ -68,9 +68,10 @@ async def _deliver(http: AsyncClient) -> None:
 
     state = _cluster_of(http)
     cluster = Cluster(
-        trino=state.trino,
+        trino=state.trinos[0],
         kubernetes=state.kubernetes,
         settings=state.settings,
+        member=state.settings.clusters[0],
         admin=await state.admin_store.load(),
     )
     await raw_files.deliver(cluster)
@@ -140,9 +141,10 @@ async def test_a_new_raw_file_needs_a_rollout(as_admin: AsyncClient) -> None:
     await _write(as_admin)
     state = _cluster_of(as_admin)
     cluster = Cluster(
-        trino=state.trino,
+        trino=state.trinos[0],
         kubernetes=state.kubernetes,
         settings=state.settings,
+        member=state.settings.clusters[0],
         admin=await state.admin_store.load(),
     )
 
@@ -159,9 +161,10 @@ async def test_delivering_twice_needs_no_second_rollout(as_admin: AsyncClient) -
     await _deliver(as_admin)
     state = _cluster_of(as_admin)
     cluster = Cluster(
-        trino=state.trino,
+        trino=state.trinos[0],
         kubernetes=state.kubernetes,
         settings=state.settings,
+        member=state.settings.clusters[0],
         admin=await state.admin_store.load(),
     )
 
@@ -179,9 +182,10 @@ async def test_changing_the_content_needs_a_rollout(as_admin: AsyncClient) -> No
 
     state = _cluster_of(as_admin)
     cluster = Cluster(
-        trino=state.trino,
+        trino=state.trinos[0],
         kubernetes=state.kubernetes,
         settings=state.settings,
+        member=state.settings.clusters[0],
         admin=await state.admin_store.load(),
     )
 
@@ -263,7 +267,7 @@ def _engine(state: object, kind: type[Engine]) -> Engine:
         settings=state.settings,  # type: ignore[attr-defined]
         candidates=state.candidate_store,  # type: ignore[attr-defined]
         snapshots=state.snapshot_store,  # type: ignore[attr-defined]
-        trino=state.trino,  # type: ignore[attr-defined]
+        trinos=state.trinos,  # type: ignore[attr-defined]
         kubernetes=state.kubernetes,  # type: ignore[attr-defined]
         maintenance=state.maintenance_store,  # type: ignore[attr-defined]
         admin=state.admin_store,  # type: ignore[attr-defined]
@@ -274,7 +278,7 @@ async def _mounts(fake: FakeKubernetes, state: object) -> list[object]:
     from app.pipeline import preconditions
 
     spec = preconditions.pod_spec(
-        await fake.deployment_pod_spec(state.settings.coordinator_deployment_name)  # type: ignore[attr-defined]
+        await fake.deployment_pod_spec(state.settings.clusters[0].coordinator_deployment_name)  # type: ignore[attr-defined]
     )
     return [
         mount
@@ -313,9 +317,10 @@ async def test_content_nothing_mounts_needs_no_rollout(
 
     def cluster(admin: object) -> Cluster:
         return Cluster(
-            trino=state.trino,
+            trino=state.trinos[0],
             kubernetes=state.kubernetes,
             settings=state.settings,
+            member=state.settings.clusters[0],
             admin=admin,  # type: ignore[arg-type]
         )
 

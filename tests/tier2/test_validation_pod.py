@@ -69,7 +69,7 @@ async def test_the_image_comes_from_the_cluster_not_from_configuration(
     settings = Settings()
 
     image = await real_kubernetes.deployment_image(
-        settings.coordinator_deployment_name, settings.trino_container_name
+        settings.clusters[0].coordinator_deployment_name, settings.trino_container_name
     )
 
     assert image == TRINO_IMAGE

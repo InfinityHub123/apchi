@@ -44,8 +44,9 @@ did this" and "a person did this" stay distinguishable.
 ### Configuration
 
 **Cluster**:
-The one Trino cluster a given Apchi deployment manages. Apchi is deployed one-to-one
-with a Cluster.
+One Trino cluster: a coordinator and its workers. An Apchi deployment manages one or more, in
+one namespace, and every one runs the same configuration -- an Apply reaches them one at a
+time, in a fixed order.
 
 **Snapshot**:
 An immutable, complete record of the Apchi-managed desired configuration that has passed
