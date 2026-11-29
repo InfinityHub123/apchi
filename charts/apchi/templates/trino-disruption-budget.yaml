@@ -1,5 +1,8 @@
 {{- $budget := .Values.trino.worker.podDisruptionBudget -}}
 {{- if $budget.enabled }}
+{{- range $c := include "trino.clusters" . | fromJsonArray }}
+{{- with merge (dict "cluster" $c) (omit $ "cluster") }}
+---
 {{- if and (hasKey $budget "minAvailable") (hasKey $budget "maxUnavailable") }}
 {{- fail "trino.worker.podDisruptionBudget: set minAvailable or maxUnavailable, not both -- Kubernetes refuses a budget with both" }}
 {{- end }}
@@ -28,4 +31,6 @@ spec:
   {{- else }}
   maxUnavailable: {{ $budget.maxUnavailable | default 1 }}
   {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

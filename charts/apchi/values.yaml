@@ -121,9 +121,11 @@ service:
 # else. Each is created only when its host is set, and there is no default host.
 expose:
   # auto creates a Route where the API serves route.openshift.io/v1 and an Ingress
-  # otherwise. Only `helm install` and `helm upgrade` can ask: `helm template`, Argo CD and
-  # other renderers see no cluster, so they would always get an Ingress. Set route or
-  # ingress there.
+  # otherwise, from the API versions Helm is given. `helm install` and `helm upgrade` ask the
+  # cluster, and Argo CD's own Helm rendering passes the destination's. A bare `helm template`
+  # and an Argo CD plugin that runs one -- the Vault plugin's usual command -- are given none,
+  # so they always get an Ingress: set route or ingress there, or pass the plugin's
+  # $KUBE_API_VERSIONS to `helm template --api-versions`.
   kind: auto  # auto | route | ingress
   ingress:
     className: ""
@@ -140,6 +142,9 @@ expose:
     tlsSecret: ""
     annotations: {}
   trino:
+    # Each cluster's host. {cluster} stands for its letter (a, b, c; a when there is one):
+    # datafactory-{cluster}.west.company.com. Without it, several clusters get -a, -b after the
+    # first label (trino.example.com: trino-a.example.com), and one cluster this host as it is.
     host: ""
     # edge | passthrough | reencrypt. passthrough and reencrypt need trino.https. Behind
     # edge or reencrypt Trino is told to trust X-Forwarded-Proto, or it sees plain HTTP from
@@ -182,12 +187,31 @@ trino:
   catalogStoreDir: /data/trino/catalogs
   # The catalog the Verification smoke query runs against.
   verificationCatalog: system
+  # Whether Trino believes X-Forwarded-* headers (http-server.process-forwarded). Unset, it does
+  # exactly when a router terminates TLS in front of it. Trino refuses a request that carries
+  # them unless it does (406), so set true when something else in front sends them -- Trino
+  # Gateway does by default (its routing.forwardedHeadersEnabled), and processing them is also
+  # what makes a query's nextUri the Gateway's address. Set false when the Gateway runs with
+  # forwardedHeadersEnabled: false, where nextUri is each cluster's own address.
+  processForwarded: null
 
   # The cluster this chart runs. Its Deployments are `<name>-coordinator` and `<name>-worker`,
   # its Service `<name>`, and Apchi is configured with exactly those -- one value, so they
   # cannot disagree. Validation reads the coordinator's image, so the ephemeral coordinator
   # is always the version the Cluster runs.
   name: trino
+  # How many clusters, identical replicas running one configuration, so a change or an upgrade
+  # is rolled out one at a time: an Apply delivers the files once, then makes the live changes,
+  # restarts and verifies each cluster in turn, a then b then c. Each has its own Deployments
+  # and Service -- `<name>-a-coordinator`, `<name>-a-worker`, `<name>-a` -- in this namespace,
+  # reading the same Secrets, and is exposed at expose.trino.host with its name added to the
+  # first label: trino.example.com becomes trino-a.example.com, trino-b.example.com. 1 is one
+  # cluster under the names above.
+  clusters: 1
+  # With several, each cluster's pods are kept together and the clusters apart across this
+  # topology, so one zone going down takes one cluster. Preferred, not required: with fewer
+  # zones than clusters they still schedule. A role's own affinity replaces it.
+  clusterTopologyKey: topology.kubernetes.io/zone
 
   image:
     repository: trinodb/trino
@@ -199,6 +223,11 @@ trino:
     # Trino cannot drain a coordinator, so there is exactly one and a Rollout destroys every
     # running query. That is a property of Trino, not a limit of this chart (ADR-0003).
     resources: {}
+    # The Deployment's strategy. Empty is Kubernetes' RollingUpdate, which with one replica
+    # starts the new coordinator before the old one stops: the shortest restart, but for that
+    # moment the cluster's Service reaches both. {type: Recreate} stops the old one first --
+    # for a namespace whose quota has no room for a second coordinator, or to avoid the overlap.
+    strategy: {}
     # Sizing, which is this chart's and not Apchi's, because it has to fit the memory limit
     # in resources: the heap and every JVM flag go into JDK_JAVA_OPTIONS, and query memory
     # into the variables Apchi's config.properties refers to. The render fails when the heap
@@ -246,6 +275,10 @@ trino:
   worker:
     replicas: 2
     resources: {}
+    # The Deployment's strategy, as the coordinator's. With {type: Recreate} every worker
+    # drains and stops at once, so a cluster restarting only its workers has none for a while:
+    # with Trino Gateway, Apchi then takes the cluster out of routing for that restart too.
+    strategy: {}
     # A worker drains before it stops: it finishes its running tasks, so replacing one costs
     # no query. Trino waits this long for the coordinator to notice, before and after the
     # tasks finish, and Apchi renders it as the worker's shutdown.grace-period.
@@ -571,6 +604,30 @@ certificates:
 # Empty means log only: an alert that cannot be delivered must never stop Maintenance
 # Mode engaging.
 alertWebhookUrl: ""
+
+# Trino Gateway in front of the clusters. Apchi uses it only when this Secret exists, with a
+# `url` key and, unless the Gateway has no authentication, either `token` (sent as a bearer
+# token: a JWT the Gateway's `jwt` mode accepts) or `username` and `password` (HTTP Basic:
+# its `form` mode). The user must hold the Gateway's API role. At startup Apchi adds a backend
+# for each cluster the Gateway has none of, named after the cluster, in the routing group
+# named by the first label of expose.trino.host -- greenlantern for greenlantern.public.com,
+# whose clusters are greenlantern-a.public.com and on -- or trino.name when Trino is not
+# exposed. It never moves or rewrites a backend that exists. While a cluster's coordinator
+# restarts, every backend pointing at it is turned off and its queries are let finish first.
+gateway:
+  secretName: trino-gateway
+  # The routing group every cluster's backend joins -- shared by every install that serves the
+  # same clients, across regions. Empty is the first label of expose.trino.host without its
+  # {cluster} -- datafactory for datafactory-{cluster}.west.company.com -- or trino.name when
+  # Trino is not exposed.
+  routingGroup: ""
+  # Each cluster's backend name, with {cluster} for its letter: datafactory-{cluster}.west. It
+  # is the Gateway's key, so it must be unique across every install the Gateway fronts. Empty
+  # is the cluster's host, or its Kubernetes name when Trino is not exposed.
+  backendName: ""
+  # How long a cluster out of routing is given to finish its queries before it restarts
+  # anyway.
+  drainTimeoutSeconds: 3600
 
 # Trino refuses to boot without the access-control rules and the user-mapping file, so a
 # Cluster cannot wait for Apchi to write them. This chart creates all six Secrets Apchi

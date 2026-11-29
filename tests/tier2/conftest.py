@@ -668,6 +668,12 @@ class ForwardedKubernetes:
     async def read_config_map(self, name: str) -> dict[str, str]:
         return await self._real.read_config_map(name)
 
+    async def write_config_map(self, name: str, data: dict[str, str]) -> None:
+        await self._real.write_config_map(name, data)
+
+    async def delete_config_map(self, name: str) -> None:
+        await self._real.delete_config_map(name)
+
     async def read_secret(self, name: str) -> dict[str, str]:
         return await self._real.read_secret(name)
 
@@ -682,6 +688,9 @@ class ForwardedKubernetes:
 
     async def deployment_image(self, deployment: str, container: str) -> str:
         return await self._real.deployment_image(deployment, container)
+
+    async def deployment_strategy(self, deployment: str) -> str:
+        return await self._real.deployment_strategy(deployment)
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]:
         return await self._real.deployment_pod_spec(deployment)
@@ -959,7 +968,7 @@ async def running_apchi(
     """
     app = create_app(settings)
     app.state.kubernetes = kubernetes
-    app.state.trino = Trino(url=f"http://127.0.0.1:{forward.port}", user=settings.trino_user)
+    app.state.trinos = [Trino(url=f"http://127.0.0.1:{forward.port}", user=settings.trino_user)]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
         app.router.lifespan_context(app),
@@ -982,7 +991,7 @@ async def e2e_client(
     kubernetes = forwarded_kubernetes
     app = create_app(settings)
     app.state.kubernetes = kubernetes
-    app.state.trino = Trino(url=f"http://127.0.0.1:{forward.port}", user=settings.trino_user)
+    app.state.trinos = [Trino(url=f"http://127.0.0.1:{forward.port}", user=settings.trino_user)]
     try:
         async with (
             AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http_client,

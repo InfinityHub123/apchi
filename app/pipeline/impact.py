@@ -8,6 +8,7 @@ commits to it rather than pretending to mitigate it. See section 7.3 and ADR-000
 """
 
 import logging
+from collections.abc import Sequence
 
 from pydantic import BaseModel, Field
 
@@ -124,6 +125,28 @@ async def sections_needing_rollout(
 
 
 async def cost_of(
+    plans: dict[SectionName, SectionPlan],
+    desired: dict[SectionName, Resources],
+    clusters: Sequence[Cluster],
+) -> ApplyCost:
+    """What applying costs across every cluster: each one restarts in its turn, so a restart
+    anywhere is a restart, and the queries at risk are every cluster's added together."""
+    costs = [await _cost_on(plans, desired, cluster) for cluster in clusters]
+    if len(costs) == 1:
+        return costs[0]
+    coordinator = any(cost.restarts_coordinator for cost in costs)
+    workers = any(cost.restarts_workers for cost in costs)
+    counts = [cost.queries_at_risk for cost in costs if cost.restarts_coordinator]
+    return ApplyCost(
+        restarts_coordinator=coordinator,
+        restarts_workers=workers,
+        queries_at_risk=None if not counts or None in counts else sum(c for c in counts if c),
+        warning=RESTART_WARNING if coordinator else WORKER_RESTART_WARNING if workers else None,
+        rewired=any(cost.rewired for cost in costs),
+    )
+
+
+async def _cost_on(
     plans: dict[SectionName, SectionPlan],
     desired: dict[SectionName, Resources],
     cluster: Cluster,

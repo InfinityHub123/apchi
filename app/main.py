@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from app.adapters.gateway import Gateway
 from app.adapters.kubernetes import RealKubernetes
 from app.adapters.mongo import Mongo
 from app.adapters.trino import Trino
@@ -43,6 +44,7 @@ from app.pipeline import bootstrap as secrets_bootstrap
 from app.pipeline.admin_values import AdminStore
 from app.pipeline.applies import ApplyEngine, ApplyRunner, ApplyStore, recover_interrupted
 from app.pipeline.candidate import CandidateStore
+from app.pipeline.drain import register
 from app.pipeline.engine import AdminEngine, Engine
 from app.pipeline.maintenance import MaintenanceStore
 from app.pipeline.snapshots import SnapshotStore
@@ -89,12 +91,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # is ever substituted.
     if not hasattr(app.state, "kubernetes"):
         app.state.kubernetes = RealKubernetes(namespace=settings.kubernetes_namespace)
-    if not hasattr(app.state, "trino"):
-        app.state.trino = Trino(
-            url=settings.trino_url,
-            user=settings.trino_user,
-            ca_file=settings.ca_file,
-        )
+    if not hasattr(app.state, "trinos"):
+        app.state.trinos = [
+            Trino(url=member.url, user=settings.trino_user, ca_file=settings.ca_file)
+            for member in settings.clusters
+        ]
+    if not hasattr(app.state, "gateway"):
+        app.state.gateway = None if settings.gateway_url is None else Gateway(settings)
 
     def build(engine: type[Engine], apply_id: str) -> ApplyEngine:
         return engine(
@@ -102,10 +105,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             settings=settings,
             candidates=app.state.candidate_store,
             snapshots=app.state.snapshot_store,
-            trino=app.state.trino,
+            trinos=app.state.trinos,
             kubernetes=app.state.kubernetes,
             maintenance=app.state.maintenance_store,
             admin=app.state.admin_store,
+            gateway=app.state.gateway,
+            report=lambda detail: app.state.apply_store.note(apply_id, detail),
         )
 
     def build_engine(apply_id: str) -> ApplyEngine:
@@ -181,6 +186,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.server_configuration_writer = asyncio.create_task(
         _write_missing_secrets(app, settings)
     )
+    # Retried in the background for the same reason: a Gateway that is not answering yet must
+    # not stop Apchi starting, and a cluster it does not know is one it never routes to.
+    app.state.gateway_registration = (
+        None
+        if app.state.gateway is None
+        else asyncio.create_task(_register_with_gateway(app, settings))
+    )
 
     # A crash mid-validation leaks an ephemeral coordinator, and leaked Trino pods
     # are not cheap. The pods carry activeDeadlineSeconds as a second backstop, for
@@ -198,9 +210,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
 
     yield
-    app.state.server_configuration_writer.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await app.state.server_configuration_writer
+    for task in (app.state.server_configuration_writer, app.state.gateway_registration):
+        if task is None:
+            continue
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
     await app.state.oidc.close()
     await app.state.apply_runner.shutdown()
     await app.state.admin_apply_runner.shutdown()
@@ -227,6 +242,20 @@ async def _write_missing_secrets(app: FastAPI, settings: Settings) -> None:
             logger.warning(
                 "could not check or write the Secrets Apchi owns; retrying",
                 exc_info=True,
+            )
+            await asyncio.sleep(_FIRST_WRITE_RETRY_SECONDS)
+        else:
+            return
+
+
+async def _register_with_gateway(app: FastAPI, settings: Settings) -> None:
+    """Add each cluster Trino Gateway has no backend for, until that works."""
+    while True:
+        try:
+            await register(app.state.gateway, settings)
+        except Exception:
+            logger.warning(
+                "could not register the clusters with trino gateway; retrying", exc_info=True
             )
             await asyncio.sleep(_FIRST_WRITE_RETRY_SECONDS)
         else:

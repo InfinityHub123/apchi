@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import (
     CandidateStoreDep,
-    ClusterDep,
+    ClustersDep,
     OperatorMutationAllowed,
     SettingsDep,
     SnapshotStoreDep,
@@ -246,8 +246,8 @@ async def revert(
     request: RevertRequest,
     store: CandidateStoreDep,
     snapshots: SnapshotStoreDep,
-    cluster: ClusterDep,
+    clusters: ClustersDep,
 ) -> RevertEffect:
     return await section_revert(
-        store, snapshots, cluster, CERTIFICATES, request.snapshot, request.dry_run
+        store, snapshots, clusters, CERTIFICATES, request.snapshot, request.dry_run
     )

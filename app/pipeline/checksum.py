@@ -63,11 +63,11 @@ def checksum(role: Role, cluster: Cluster, sections: dict[SectionName, Resources
 
 
 def deployment(role: Role, cluster: Cluster) -> str:
-    settings = cluster.settings
+    member = cluster.member
     return (
-        settings.coordinator_deployment_name
+        member.coordinator_deployment_name
         if role == "coordinator"
-        else settings.worker_deployment_name
+        else member.worker_deployment_name
     )
 
 

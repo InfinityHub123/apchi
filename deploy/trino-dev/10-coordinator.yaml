@@ -80,6 +80,10 @@ spec:
                 secretKeyRef:
                   name: "trino-internal-shared-secret"
                   key: internal-communication.shared-secret
+            # This cluster's own coordinator, which the shared config.properties names through
+            # the environment: every cluster reads one file.
+            - name: TRINO_DISCOVERY_URI
+              value: "http://trino:8080"
           ports:
             - containerPort: 8080
               name: http

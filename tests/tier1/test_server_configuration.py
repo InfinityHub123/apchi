@@ -92,7 +92,7 @@ async def _serving(
     app = create_app(settings.model_copy(update={"auth_mode": AuthMode.PASSWORD}))
     app.dependency_overrides[caller] = lambda: who
     app.state.kubernetes = fake
-    app.state.trino = Trino(url="http://127.0.0.1:1")
+    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
         app.router.lifespan_context(app),
@@ -293,7 +293,7 @@ async def test_the_rendered_files_are_wiring_then_the_admins_keys(as_admin: Asyn
     assert files[CONFIG_PROPERTIES] == (
         "coordinator=true\n"
         "http-server.http.port=8080\n"
-        "discovery.uri=http://trino:8080\n"
+        "discovery.uri=${ENV:TRINO_DISCOVERY_URI}\n"
         "catalog.management=dynamic\n"
         "catalog.store=file\n"
         f"http-server.authentication.insecure.user-mapping.file={USER_MAPPING_PATH}\n"
@@ -358,6 +358,8 @@ def test_the_heap_is_never_in_jvm_config() -> None:
             ["insecure.user-mapping"],
         ),
         ({"trino_process_forwarded": True}, ["http-server.process-forwarded=true"], []),
+        # A Gateway alone decides nothing: whether it forwards headers is its installer's choice.
+        ({"gateway_url": "http://gateway:8080"}, [], ["process-forwarded"]),
         (
             {
                 "trino_https_port": 8443,
@@ -367,8 +369,8 @@ def test_the_heap_is_never_in_jvm_config() -> None:
             [],
         ),
         (
-            {"trino_http_port": 9090, "trino_discovery_uri": "http://trino-a:9090"},
-            ["http-server.http.port=9090", "discovery.uri=http://trino-a:9090"],
+            {"trino_http_port": 9090},
+            ["http-server.http.port=9090", "discovery.uri=${ENV:TRINO_DISCOVERY_URI}"],
             ["8080"],
         ),
         (

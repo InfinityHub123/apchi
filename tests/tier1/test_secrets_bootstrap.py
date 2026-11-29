@@ -27,7 +27,7 @@ SHARED = "trino-internal-shared-secret"
 async def _started(settings: Settings, fake: FakeKubernetes) -> AsyncIterator[AsyncClient]:
     app = create_app(settings)
     app.state.kubernetes = fake
-    app.state.trino = Trino(url="http://127.0.0.1:1")
+    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
         app.router.lifespan_context(app),

@@ -48,7 +48,7 @@ async def tight(settings: Settings, fake_kubernetes: FakeKubernetes) -> AsyncIte
     """An Apchi whose Candidate ceiling is low enough to reach in a test."""
     app = create_app(settings.model_copy(update={"candidate_max_bytes": CEILING}))
     app.state.kubernetes = fake_kubernetes
-    app.state.trino = Trino(url="http://127.0.0.1:1")
+    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
         app.router.lifespan_context(app),

@@ -1,3 +1,6 @@
+{{- range $c := include "trino.clusters" . | fromJsonArray }}
+{{- with merge (dict "cluster" $c) (omit $ "cluster") }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,6 +10,9 @@ metadata:
     app.kubernetes.io/component: worker
 spec:
   replicas: {{ .Values.trino.worker.replicas }}
+  {{- with .Values.trino.worker.strategy }}
+  strategy: {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "trino.selectorLabels" . | nindent 6 }}
@@ -39,6 +45,10 @@ spec:
           imagePullPolicy: {{ .Values.trino.image.pullPolicy }}
           # Sizing, on the pod beside the memory limit it has to fit. See the coordinator.
           env: {{- include "trino.jvmEnv" (dict "root" . "role" "worker") | trim | nindent 12 }}
+            # This cluster's own coordinator, which the shared config.properties names through
+            # the environment: every cluster reads one file.
+            - name: TRINO_DISCOVERY_URI
+              value: {{ include "trino.discoveryUri" . | quote }}
           ports:
             - containerPort: {{ .Values.trino.httpPort }}
               name: http
@@ -114,6 +124,6 @@ spec:
       {{- with .Values.trino.worker.tolerations }}
       tolerations: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.trino.worker.affinity }}
-      affinity: {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "trino.affinity" (dict "root" . "role" "worker") | nindent 6 }}
+{{- end }}
+{{- end }}

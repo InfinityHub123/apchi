@@ -9,6 +9,7 @@ Cluster membership comes from the system.runtime.nodes system table rather than
 import logging
 import re
 import time
+from datetime import datetime
 from typing import Any, NamedTuple
 
 import httpx
@@ -61,6 +62,26 @@ _REACHABILITY_PATIENCE = _Patience(request_timeout=10.0, max_attempts=1)
 #: would leave the check off until someone noticed. And caching the failure at all is what
 #: keeps a coordinator that is down from costing every single catalog request its timeout.
 _CONNECTORS_TTL_SECONDS = 600.0
+
+
+_DONE = frozenset({"FINISHED", "FAILED"})
+
+
+class QueryProgress(NamedTuple):
+    """An unfinished query, as Trino reports it."""
+
+    query_id: str
+    state: str
+    #: How much of the query's work is done: computation, not how much its client has read.
+    #: It reaches 100 while a slow client is still reading. None when Trino gives none.
+    progress: float | None
+    #: When the client last asked for results. Trino abandons the query once that is older
+    #: than query.client.timeout.
+    last_read: datetime | None
+
+
+def _instant(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 class Query(NamedTuple):
@@ -184,6 +205,41 @@ class Trino:
         )
         counted = int(rows[0][0]) if rows else 0
         return max(counted - 1, 0)
+
+    async def unfinished(self) -> list["QueryProgress"]:
+        """Every query in a state but FINISHED or FAILED -- queued, planning, blocked and
+        running alike -- with how far it got and when its client last read. Read from
+        `/v1/query` rather than by a query, which would count itself."""
+        async with httpx.AsyncClient(timeout=10, verify=self._verification) as client:
+            headers = {"X-Trino-User": self._user}
+            listed = await client.get(f"{self._base}/v1/query", headers=headers)
+            listed.raise_for_status()
+            found: list[QueryProgress] = []
+            for query in listed.json():
+                if query.get("state") in _DONE:
+                    continue
+                stats = query.get("queryStats") or {}
+                # Only the query's own document says when its client last asked for results.
+                one = await client.get(
+                    f"{self._base}/v1/query/{query['queryId']}",
+                    params={"pruned": "true"},
+                    headers=headers,
+                )
+                heartbeat = (
+                    (one.json().get("queryStats") or {}).get("lastHeartbeat")
+                    if one.status_code == 200
+                    else None
+                )
+                found.append(
+                    QueryProgress(
+                        query_id=str(query["queryId"]),
+                        state=str(query.get("state")),
+                        progress=stats.get("progressPercentage"),
+                        last_read=None if heartbeat is None else _instant(heartbeat),
+                    )
+                )
+        logger.debug("trino: GET /v1/query -> %d unfinished", len(found))
+        return found
 
     async def catalogs(self) -> set[str]:
         return {row[0] for row in await self.query("SHOW CATALOGS")}
