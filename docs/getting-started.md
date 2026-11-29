@@ -29,10 +29,20 @@ If you just want it running:
 ./scripts/quickstart.sh
 ```
 
-That builds the image into your cluster, installs the Helm chart — Apchi, its Trino and a
-MongoDB — and prints what to do next. It works against a kind cluster of any name or a
-minikube profile of any name, whichever `kubectl` points at. Run it again after changing Apchi
-and it rebuilds the image and restarts Apchi on it; Trino and your Snapshots stay as they are. `--delete` removes all of it.
+That builds the image into a local cluster, installs the Helm chart — Apchi, its Trino and a
+MongoDB — and prints what to do next.
+
+It never uses the cluster `kubectl` currently points at, which may be a real one. It runs on a
+local cluster of its own, named `apchi`: kind if you have it, minikube otherwise
+(`CLUSTER=minikube` to choose). It creates that cluster the first time and reuses it after.
+Its kubeconfig is a file of its own, `~/.kube/apchi-quickstart`, so your current context and
+`~/.kube/config` don't change. Point `kubectl` at it with
+`export KUBECONFIG=~/.kube/apchi-quickstart`.
+
+Run it again after changing Apchi and it rebuilds the image and restarts Apchi on it; Trino and
+your Snapshots stay as they are. `--delete` removes all of it, and `kind delete cluster --name
+apchi` (or `minikube delete -p apchi`) removes the cluster too. Podman works too, installed as
+`docker` or not: the image is built as `localhost/apchi:dev`, the name Podman gives it anyway.
 The rest of this page is the same thing done a step at a time, which is worth reading once
 because each step explains what Apchi is doing.
 
