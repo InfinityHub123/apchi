@@ -223,6 +223,12 @@ CURATED_SCHEMAS: dict[str, ConnectorSchema] = {
                 "iceberg.jdbc-catalog.connection-password",
                 "iceberg.rest-catalog.security",
                 "iceberg.rest-catalog.session",
+                # What a Polaris catalog takes, the quickstart's among them: which of its
+                # warehouses, whether it hands out storage credentials, and the OAuth scope a
+                # client credential asks for. Measured accepted by Trino 483.
+                "iceberg.rest-catalog.warehouse",
+                "iceberg.rest-catalog.vended-credentials-enabled",
+                "iceberg.rest-catalog.oauth2.scope",
                 "iceberg.rest-catalog.oauth2.token",
                 "iceberg.rest-catalog.oauth2.credential",
                 "iceberg.nessie-catalog.authentication.token",

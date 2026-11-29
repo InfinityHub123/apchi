@@ -1,0 +1,799 @@
+# Disposable, in-cluster sources for the local quickstart. All data uses emptyDir and is
+# removed with the namespace. These images and credentials are for local development only.
+#
+# They sign in the ways a Catalog has to handle: PostgreSQL (and the Iceberg JDBC catalog in it)
+# by client certificate only; MongoDB and Redis by password; Polaris by an OAuth client
+# credential; Hive and Kafka not at all.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: quickstart-postgres
+  labels:
+    quickstart.apchi.io/source: postgres
+type: Opaque
+stringData:
+  POSTGRES_USER: apchi
+  POSTGRES_PASSWORD: quickstart
+  POSTGRES_DB: apchi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quickstart-postgres-hba
+  labels:
+    quickstart.apchi.io/source: postgres
+data:
+  pg_hba.conf: |
+    local all all trust
+    hostssl all apchi 0.0.0.0/0 cert
+    hostssl all apchi ::/0 cert
+    host all all 0.0.0.0/0 reject
+    host all all ::/0 reject
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quickstart-postgres-init
+  labels:
+    quickstart.apchi.io/source: postgres
+data:
+  01-demo.sql: |
+    CREATE SCHEMA demo;
+    CREATE TABLE demo.customers (
+      customer_id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      region TEXT NOT NULL
+    );
+    INSERT INTO demo.customers VALUES
+      (1, 'Ada Lovelace', 'EMEA'),
+      (2, 'Grace Hopper', 'AMER'),
+      (3, 'Edsger Dijkstra', 'EMEA');
+    CREATE TABLE demo.orders (
+      order_id INTEGER PRIMARY KEY,
+      customer_id INTEGER NOT NULL REFERENCES demo.customers(customer_id),
+      amount DECIMAL(10, 2) NOT NULL,
+      ordered_at DATE NOT NULL
+    );
+    INSERT INTO demo.orders VALUES
+      (1001, 1, 125.50, DATE '2026-01-15'),
+      (1002, 2, 80.00, DATE '2026-02-03'),
+      (1003, 3, 240.25, DATE '2026-02-18');
+
+    CREATE TABLE iceberg_tables (
+      catalog_name VARCHAR(255) NOT NULL,
+      table_namespace VARCHAR(255) NOT NULL,
+      table_name VARCHAR(255) NOT NULL,
+      metadata_location VARCHAR(1000),
+      previous_metadata_location VARCHAR(1000),
+      PRIMARY KEY (catalog_name, table_namespace, table_name)
+    );
+
+    CREATE TABLE iceberg_namespace_properties (
+      catalog_name VARCHAR(255) NOT NULL,
+      namespace VARCHAR(255) NOT NULL,
+      property_key VARCHAR(255),
+      property_value VARCHAR(1000),
+      PRIMARY KEY (catalog_name, namespace, property_key)
+    );
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quickstart-postgres
+  labels:
+    quickstart.apchi.io/source: postgres
+spec:
+  selector:
+    app: quickstart-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-postgres
+  labels:
+    quickstart.apchi.io/source: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quickstart-postgres
+  template:
+    metadata:
+      labels:
+        app: quickstart-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - {name: postgres, containerPort: 5432}
+          envFrom:
+            - secretRef: {name: quickstart-postgres}
+          args:
+            - postgres
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgresql/tls/server.crt
+            - -c
+            - ssl_key_file=/etc/postgresql/tls/server.key
+            - -c
+            - ssl_ca_file=/etc/postgresql/tls/ca.crt
+            - -c
+            - hba_file=/etc/postgresql/pg_hba.conf
+          readinessProbe:
+            exec: {command: ["sh", "-c", "pg_isready -U apchi -d apchi"]}
+            periodSeconds: 3
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+            - {name: tls, mountPath: /etc/postgresql/tls, readOnly: true}
+            - {name: hba, mountPath: /etc/postgresql/pg_hba.conf, subPath: pg_hba.conf, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - name: init
+          configMap: {name: quickstart-postgres-init}
+        - name: tls
+          secret:
+            secretName: quickstart-postgres-server-tls
+            defaultMode: 0440
+        - name: hba
+          configMap: {name: quickstart-postgres-hba}
+      securityContext:
+        fsGroup: 70
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quickstart-mongo
+  labels:
+    quickstart.apchi.io/source: mongo
+spec:
+  selector:
+    app: quickstart-mongo
+  ports:
+    - {name: mongodb, port: 27017, targetPort: 27017}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quickstart-mongo-init
+  labels:
+    quickstart.apchi.io/source: mongo
+data:
+  01-demo.js: |
+    db = db.getSiblingDB('demo');
+    db.customers.insertMany([
+      { _id: 1, name: 'Ada Lovelace', region: 'EMEA' },
+      { _id: 2, name: 'Grace Hopper', region: 'AMER' },
+      { _id: 3, name: 'Edsger Dijkstra', region: 'EMEA' }
+    ]);
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-mongo
+  labels:
+    quickstart.apchi.io/source: mongo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quickstart-mongo
+  template:
+    metadata:
+      labels:
+        app: quickstart-mongo
+    spec:
+      containers:
+        - name: mongo
+          image: mongo:8.0
+          ports:
+            - {name: mongodb, containerPort: 27017}
+          env:
+            - {name: MONGO_INITDB_ROOT_USERNAME, value: apchi}
+            - {name: MONGO_INITDB_ROOT_PASSWORD, value: quickstart}
+          readinessProbe:
+            exec: {command: ["sh", "-c", "mongosh --quiet --eval 'db.adminCommand({ping: 1})'"]}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /data/db}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - name: init
+          configMap: {name: quickstart-mongo-init}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quickstart-rustfs
+  labels:
+    quickstart.apchi.io/source: storage
+spec:
+  selector:
+    app: quickstart-rustfs
+  ports:
+    - {name: s3, port: 9000, targetPort: 9000}
+    - {name: console, port: 9001, targetPort: 9001}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-rustfs
+  labels:
+    quickstart.apchi.io/source: storage
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quickstart-rustfs
+  template:
+    metadata:
+      labels:
+        app: quickstart-rustfs
+    spec:
+      containers:
+        - name: rustfs
+          image: rustfs/rustfs:1.0.0-beta.8
+          ports:
+            - {name: s3, containerPort: 9000}
+            - {name: console, containerPort: 9001}
+          env:
+            - {name: RUSTFS_ACCESS_KEY, value: rustfsadmin}
+            - {name: RUSTFS_SECRET_KEY, value: rustfsadmin}
+            - {name: RUSTFS_VOLUMES, value: /data}
+            - {name: RUSTFS_ADDRESS, value: ":9000"}
+            - {name: RUSTFS_CONSOLE_ENABLE, value: "true"}
+            - {name: RUSTFS_CONSOLE_ADDRESS, value: ":9001"}
+          readinessProbe:
+            httpGet: {path: /health, port: 9000}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - {name: data, emptyDir: {}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: quickstart-rustfs-bucket
+  labels:
+    quickstart.apchi.io/source: storage
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-bucket
+          image: amazon/aws-cli:2.39.6
+          env:
+            - {name: AWS_ACCESS_KEY_ID, value: rustfsadmin}
+            - {name: AWS_SECRET_ACCESS_KEY, value: rustfsadmin}
+            - {name: AWS_DEFAULT_REGION, value: us-west-2}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              until aws --endpoint-url http://quickstart-rustfs:9000 s3api list-buckets >/dev/null 2>&1; do sleep 2; done
+              if ! aws --endpoint-url http://quickstart-rustfs:9000 s3api head-bucket --bucket warehouse >/dev/null 2>&1; then
+                aws --endpoint-url http://quickstart-rustfs:9000 s3 mb s3://warehouse
+              fi
+              printf '1,Ada Lovelace,EMEA\n2,Grace Hopper,AMER\n3,Edsger Dijkstra,EMEA\n' > /tmp/customers.csv
+              aws --endpoint-url http://quickstart-rustfs:9000 s3 cp /tmp/customers.csv s3://warehouse/hive_demo/customers/part-00000.csv
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quickstart-polaris-bootstrap
+  labels:
+    quickstart.apchi.io/source: polaris
+data:
+  bootstrap.py: |
+    import base64
+    import json
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    BASE = "http://quickstart-polaris:8181"
+    REALM = "POLARIS"
+
+    def call(path, method="GET", payload=None, token=None, basic=None, form=None):
+        data = None
+        headers = {"Polaris-Realm": REALM}
+        if form is not None:
+            data = urllib.parse.urlencode(form).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if payload is not None:
+            data = json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if basic:
+            encoded = base64.b64encode(basic.encode()).decode()
+            headers["Authorization"] = f"Basic {encoded}"
+        req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=10) as response:
+            body = response.read()
+            return json.loads(body) if body else {}
+
+    for attempt in range(120):
+        try:
+            token_response = call(
+                "/api/catalog/v1/oauth/tokens",
+                method="POST",
+                basic="root:s3cr3t",
+                form={"grant_type": "client_credentials", "scope": "PRINCIPAL_ROLE:ALL"},
+            )
+            token = token_response["access_token"]
+            break
+        except Exception:
+            if attempt == 119:
+                raise
+            time.sleep(2)
+
+    catalog = {
+        "catalog": {
+            "name": "quickstart_catalog",
+            "type": "INTERNAL",
+            "readOnly": False,
+            "properties": {"default-base-location": "s3://warehouse/polaris"},
+            "storageConfigInfo": {
+                "storageType": "S3",
+                "endpoint": "http://quickstart-rustfs:9000",
+                "endpointInternal": "http://quickstart-rustfs:9000",
+                "pathStyleAccess": True,
+                "region": "us-west-2",
+            },
+        }
+    }
+    try:
+        call("/api/management/v1/catalogs", method="POST", payload=catalog, token=token)
+    except urllib.error.HTTPError as error:
+        if error.code != 409:
+            raise
+
+    grant = {"type": "catalog", "privilege": "CATALOG_MANAGE_CONTENT"}
+    try:
+        call(
+            "/api/management/v1/catalogs/quickstart_catalog/catalog-roles/catalog_admin/grants",
+            method="PUT",
+            payload=grant,
+            token=token,
+        )
+    except urllib.error.HTTPError as error:
+        if error.code != 409:
+            raise
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quickstart-polaris
+  labels:
+    quickstart.apchi.io/source: polaris
+spec:
+  selector:
+    app: quickstart-polaris
+  ports:
+    - {name: api, port: 8181, targetPort: 8181}
+    - {name: management, port: 8182, targetPort: 8182}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-polaris
+  labels:
+    quickstart.apchi.io/source: polaris
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quickstart-polaris
+  template:
+    metadata:
+      labels:
+        app: quickstart-polaris
+    spec:
+      containers:
+        - name: polaris
+          image: apache/polaris:1.9.0
+          ports:
+            - {name: api, containerPort: 8181}
+            - {name: management, containerPort: 8182}
+          env:
+            - {name: POLARIS_BOOTSTRAP_CREDENTIALS, value: "POLARIS,root,s3cr3t"}
+            - {name: polaris.realm-context.realms, value: POLARIS}
+            - {name: quarkus.otel.sdk.disabled, value: "true"}
+            - {name: AWS_REGION, value: us-west-2}
+            - {name: AWS_ACCESS_KEY_ID, value: rustfsadmin}
+            - {name: AWS_SECRET_ACCESS_KEY, value: rustfsadmin}
+            - {name: JAVA_TOOL_OPTIONS, value: "-Xms256m -Xmx512m"}
+          readinessProbe:
+            httpGet: {path: /q/health, port: 8182}
+            periodSeconds: 5
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: quickstart-polaris-bootstrap
+  labels:
+    quickstart.apchi.io/source: polaris
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: python:3.13-alpine
+          command: ["python", "/bootstrap/bootstrap.py"]
+          volumeMounts:
+            - {name: script, mountPath: /bootstrap, readOnly: true}
+      volumes:
+        - name: script
+          configMap: {name: quickstart-polaris-bootstrap}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quickstart-hive-server
+  labels:
+    quickstart.apchi.io/source: hive
+spec:
+  selector:
+    app: quickstart-hive-server
+  ports:
+    - {name: jdbc, port: 10000, targetPort: 10000}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-hive-server
+  labels:
+    quickstart.apchi.io/source: hive
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quickstart-hive-server
+  template:
+    metadata:
+      labels:
+        app: quickstart-hive-server
+    spec:
+      containers:
+      - name: hiveserver2
+        image: apache/hive:4.0.1
+        ports:
+        - name: jdbc
+          containerPort: 10000
+        env:
+        - name: SERVICE_NAME
+          value: hiveserver2
+        - name: IS_RESUME
+          value: 'true'
+        - name: SERVICE_OPTS
+          value: -Dhive.metastore.uris=thrift://quickstart-hive:9083
+        - name: HADOOP_CLASSPATH
+          value: /opt/hadoop/share/hadoop/tools/lib/*
+        readinessProbe:
+          tcpSocket:
+            port: 10000
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 250m
+            memory: 1Gi
+          limits:
+            memory: 2Gi
+        volumeMounts:
+        - name: core-site
+          mountPath: /opt/hadoop/etc/hadoop/core-site.xml
+          subPath: core-site.xml
+          readOnly: true
+      volumes:
+      - name: core-site
+        configMap:
+          name: quickstart-hive-core-site
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quickstart-hive
+  labels:
+    quickstart.apchi.io/source: hive
+spec:
+  selector:
+    app: quickstart-hive
+  ports:
+    - {name: thrift, port: 9083, targetPort: 9083}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: quickstart-hive-core-site
+  labels:
+    quickstart.apchi.io/source: hive
+data:
+  # Hadoop's own configuration: JVM -D options never reach it. s3:// is mapped to S3A so the
+  # table's location reads the same to Hive as to Trino's S3 file system.
+  core-site.xml: |
+    <?xml version="1.0"?>
+    <configuration>
+      <property><name>fs.s3.impl</name><value>org.apache.hadoop.fs.s3a.S3AFileSystem</value></property>
+      <property><name>fs.AbstractFileSystem.s3.impl</name><value>org.apache.hadoop.fs.s3a.S3A</value></property>
+      <property><name>fs.s3a.endpoint</name><value>http://quickstart-rustfs:9000</value></property>
+      <property><name>fs.s3a.endpoint.region</name><value>us-west-2</value></property>
+      <property><name>fs.s3a.access.key</name><value>rustfsadmin</value></property>
+      <property><name>fs.s3a.secret.key</name><value>rustfsadmin</value></property>
+      <property><name>fs.s3a.path.style.access</name><value>true</value></property>
+      <property><name>fs.s3a.connection.ssl.enabled</name><value>false</value></property>
+    </configuration>
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-hive
+  labels:
+    quickstart.apchi.io/source: hive
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quickstart-hive
+  template:
+    metadata:
+      labels:
+        app: quickstart-hive
+    spec:
+      containers:
+      - name: metastore
+        image: apache/hive:4.0.1
+        ports:
+        - name: thrift
+          containerPort: 9083
+        env:
+        - name: SERVICE_NAME
+          value: metastore
+        - name: HIVE_METASTORE_PORT
+          value: '9083'
+        - name: HADOOP_CLASSPATH
+          value: /opt/hadoop/share/hadoop/tools/lib/*
+        readinessProbe:
+          tcpSocket:
+            port: 9083
+          periodSeconds: 5
+        volumeMounts:
+        - name: data
+          mountPath: /opt/hive/data
+        - name: core-site
+          mountPath: /opt/hadoop/etc/hadoop/core-site.xml
+          subPath: core-site.xml
+          readOnly: true
+      volumes:
+      - name: data
+        emptyDir: {}
+      - name: core-site
+        configMap:
+          name: quickstart-hive-core-site
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: quickstart-hive-seed
+  labels:
+    quickstart.apchi.io/source: hive
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+      - name: seed
+        image: apache/hive:4.0.1
+        command:
+        - /bin/bash
+        - -ec
+        args:
+        - 'BEELINE=/opt/hive/bin/beeline
+
+          URL=''jdbc:hive2://quickstart-hive-server:10000/default''
+
+          until "$BEELINE" -u "$URL" -e ''SELECT 1'' >/dev/null 2>&1; do sleep 2; done
+
+          "$BEELINE" -u "$URL" -e "CREATE DATABASE IF NOT EXISTS demo"
+
+          "$BEELINE" -u "$URL" -e "CREATE EXTERNAL TABLE IF NOT EXISTS demo.customers (customer_id INT,
+          name STRING, region STRING) ROW FORMAT DELIMITED FIELDS TERMINATED BY '','' STORED AS TEXTFILE
+          LOCATION ''s3://warehouse/hive_demo/customers''"
+
+          '
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: quickstart-polaris-seed
+  labels:
+    quickstart.apchi.io/source: polaris
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: localhost/apchi-quickstart-iceberg-seed:dev
+          args: [polaris]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: quickstart-iceberg-jdbc-seed
+  labels:
+    quickstart.apchi.io/source: iceberg-jdbc
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: localhost/apchi-quickstart-iceberg-seed:dev
+          args: [jdbc]
+          volumeMounts:
+            - {name: postgres-client-tls, mountPath: /postgres-tls, readOnly: true}
+      volumes:
+        - name: postgres-client-tls
+          secret:
+            secretName: quickstart-postgres-client-tls
+            defaultMode: 0400
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quickstart-redis
+  labels:
+    quickstart.apchi.io/source: redis
+spec:
+  selector:
+    app: quickstart-redis
+  ports:
+    - {name: redis, port: 6379, targetPort: 6379}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-redis
+  labels:
+    quickstart.apchi.io/source: redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quickstart-redis
+  template:
+    metadata:
+      labels:
+        app: quickstart-redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args: ["redis-server", "--requirepass", "quickstart"]
+          ports:
+            - {name: redis, containerPort: 6379}
+          readinessProbe:
+            exec: {command: ["redis-cli", "--no-auth-warning", "-a", "quickstart", "ping"]}
+            periodSeconds: 3
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - {name: data, emptyDir: {}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: quickstart-redis-seed
+  labels:
+    quickstart.apchi.io/source: redis
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: redis:7-alpine
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              export REDISCLI_AUTH=quickstart
+              until redis-cli -h quickstart-redis ping >/dev/null; do sleep 2; done
+              redis-cli -h quickstart-redis SET quickstart:events:1 '{"event":"page_view","user_id":101}'
+              redis-cli -h quickstart-redis SET quickstart:events:2 '{"event":"purchase","user_id":102}'
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quickstart-kafka
+  labels:
+    quickstart.apchi.io/source: kafka
+spec:
+  selector:
+    app: quickstart-kafka
+  ports:
+    - {name: kafka, port: 9092, targetPort: 9092}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quickstart-kafka
+  labels:
+    quickstart.apchi.io/source: kafka
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quickstart-kafka
+  template:
+    metadata:
+      labels:
+        app: quickstart-kafka
+    spec:
+      containers:
+        - name: kafka
+          image: apache/kafka:3.9.1
+          ports:
+            - {name: kafka, containerPort: 9092}
+            - {name: controller, containerPort: 9093}
+          env:
+            - {name: KAFKA_NODE_ID, value: "1"}
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093"}
+            - {name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://quickstart-kafka:9092"}
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093"}
+            - {name: KAFKA_INTER_BROKER_LISTENER_NAME, value: PLAINTEXT}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1"}
+            - {name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS, value: "0"}
+            - {name: KAFKA_NUM_PARTITIONS, value: "1"}
+            - {name: KAFKA_LOG_DIRS, value: /tmp/kraft-combined-logs}
+            - {name: CLUSTER_ID, value: "4L6g3nShT-eMCtK--X86sw"}
+            - {name: KAFKA_HEAP_OPTS, value: "-Xms256m -Xmx256m"}
+          readinessProbe:
+            tcpSocket: {port: 9092}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /tmp/kraft-combined-logs}
+      volumes:
+        - {name: data, emptyDir: {}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: quickstart-kafka-seed
+  labels:
+    quickstart.apchi.io/source: kafka
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: apache/kafka:3.9.1
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              until /opt/kafka/bin/kafka-topics.sh --bootstrap-server quickstart-kafka:9092 --list >/dev/null 2>&1; do sleep 2; done
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server quickstart-kafka:9092 --create --if-not-exists --topic events --partitions 1 --replication-factor 1
+              printf '{"event":"page_view","user_id":101}\n{"event":"purchase","user_id":102}\n' | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server quickstart-kafka:9092 --topic events

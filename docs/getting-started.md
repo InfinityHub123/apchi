@@ -14,8 +14,10 @@ Expect about ten minutes, most of it waiting for Trino to start.
   three of them — coordinator, worker, and the throwaway coordinator the validation starts —
   so leave 6 GB free rather than 4. Short of that the probe pod takes longer than the 300s
   validation timeout to start, and the failure reads as "the validation coordinator was not
-  serving" rather than as a memory problem.
-- `curl` and `python3`, to read the JSON.
+  serving" rather than as a memory problem. Each sample data source the quickstart offers adds
+  its own; two or three of them fit beside Trino in about 8 GB.
+- `curl` and `python3`, to read the JSON, and `openssl` for the sample PostgreSQL's
+  certificates.
 
 Everything lands in a namespace called `apchi`. That one namespace holds Trino and Apchi
 both, because Apchi reads and writes exactly one namespace — the cluster's own — and nothing
@@ -30,7 +32,33 @@ If you just want it running:
 ```
 
 That builds the image into a local cluster, installs the Helm chart — Apchi, its Trino and a
-MongoDB — and prints what to do next.
+MongoDB — and then asks which sample data sources to add, each seeded with a little demo data:
+
+| Source | What it holds | Needs |
+|---|---|---|
+| PostgreSQL | `demo.customers` and `demo.orders`, 3 rows each | a client certificate: no password |
+| MongoDB | `demo.customers`, 3 documents | |
+| Polaris | an Iceberg REST catalog with `demo.customers` | the S3 storage |
+| Iceberg JDBC | an Iceberg catalog kept in PostgreSQL, with `demo.customers` | PostgreSQL and the S3 storage |
+| Hive | a metastore with `demo.customers` | the S3 storage |
+| Kafka | the `events` topic, 2 messages | |
+| Redis | `quickstart:events:*` keys | |
+
+PostgreSQL, MongoDB and Polaris are ticked to start with. Two or three are plenty for a laptop.
+What a source needs comes with it: Iceberg JDBC adds PostgreSQL, and the S3 storage (RustFS)
+comes with any of Polaris, Iceberg JDBC or Hive. The question is a checklist (`whiptail` or
+`dialog` when installed, a numbered list otherwise). `SOURCES=postgres,mongo` answers it
+without asking, and `SOURCES=none` adds none; without a terminal to ask on, the script adds
+none.
+
+**It creates no catalogs** — adding them is the point. It prints what a Catalog for each
+source needs: the address Trino reaches it at, and the credentials. PostgreSQL takes only a
+client certificate. The script makes one and prints the path of a ZIP to upload as Client
+Certificate `quickstart-postgres-client`, which the PostgreSQL and Iceberg JDBC Catalogs then
+name. It also forwards Apchi to `localhost:8000`, Trino to `localhost:8080` and PostgreSQL to
+`localhost:55432` (`APCHI_LOCAL_PORT`, `TRINO_LOCAL_PORT`, `POSTGRES_LOCAL_PORT` to change
+them). The forwards keep running after the script exits. The certificates and the forwards'
+process ids are kept in `~/.local/state/apchi-quickstart/`, so a re-run finds them.
 
 It never uses the cluster `kubectl` currently points at, which may be a real one. It runs on a
 local cluster of its own, named `apchi`: kind if you have it, minikube otherwise
@@ -39,10 +67,12 @@ Its kubeconfig is a file of its own, `~/.kube/apchi-quickstart`, so your current
 `~/.kube/config` don't change. Point `kubectl` at it with
 `export KUBECONFIG=~/.kube/apchi-quickstart`.
 
-Run it again after changing Apchi and it rebuilds the image and restarts Apchi on it; Trino and
-your Snapshots stay as they are. `--delete` removes all of it, and `kind delete cluster --name
+Run it again after changing Apchi and it rebuilds the image and restarts Apchi on it; Trino,
+your Snapshots and the sources stay as they are. The sources already deployed are ticked, and
+ticking more adds them. `--delete` stops the forwards and removes all of it, and `kind delete cluster --name
 apchi` (or `minikube delete -p apchi`) removes the cluster too. Podman works too, installed as
 `docker` or not: the image is built as `localhost/apchi:dev`, the name Podman gives it anyway.
+
 The rest of this page is the same thing done a step at a time, which is worth reading once
 because each step explains what Apchi is doing.
 

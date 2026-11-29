@@ -170,3 +170,38 @@ async def test_a_catalog_cannot_be_called_connectors_by_accident(client: AsyncCl
     assert response.status_code == 200
     assert isinstance(response.json(), list)
     assert response.json()[0]["name"] == "elasticsearch", "the rules, not a Catalog"
+
+
+async def test_a_polaris_catalog_is_accepted_as_the_quickstart_prints_it(
+    client: AsyncClient,
+) -> None:
+    """The REST catalog's warehouse, credential vending and OAuth scope are what a Polaris
+    catalog takes -- the quickstart's among them. Each was measured accepted by Trino 483."""
+    created = await client.post(
+        "/api/v1/catalogs",
+        json={
+            "name": "quickstart_polaris",
+            "connector": "iceberg",
+            "properties": {
+                "iceberg.catalog.type": "rest",
+                "iceberg.rest-catalog.uri": "http://quickstart-polaris:8181/api/catalog",
+                "iceberg.rest-catalog.warehouse": "quickstart_catalog",
+                "iceberg.rest-catalog.vended-credentials-enabled": "false",
+                "iceberg.rest-catalog.security": "OAUTH2",
+                "iceberg.rest-catalog.oauth2.credential": "root:s3cr3t",
+                "iceberg.rest-catalog.oauth2.scope": "PRINCIPAL_ROLE:ALL",
+                "fs.s3.enabled": "true",
+                "s3.endpoint": "http://quickstart-rustfs:9000",
+                "s3.region": "us-west-2",
+                "s3.path-style-access": "true",
+                "s3.aws-access-key": "rustfsadmin",
+                "s3.aws-secret-key": "rustfsadmin",
+            },
+        },
+    )
+
+    assert created.status_code == 201, created.text
+    # And the rules a client masks fields by: the credential is a secret, the scope is not.
+    [iceberg] = [r for r in (await client.get(CONNECTOR_RULES)).json() if r["name"] == "iceberg"]
+    assert "iceberg.rest-catalog.oauth2.credential" in iceberg["secrets"]
+    assert "iceberg.rest-catalog.oauth2.scope" not in iceberg["secrets"]

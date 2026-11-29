@@ -20,6 +20,21 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+The quickstart offers sample data sources once Apchi and Trino are up. It asks with a
+checklist (`whiptail` or `dialog`, or a numbered list), or takes `SOURCES` without asking:
+PostgreSQL, MongoDB, Iceberg on Polaris, Iceberg JDBC, Hive, Kafka and Redis. Each is seeded
+with a little demo data. They sign in the ways a Catalog has to handle:
+- PostgreSQL by client certificate only;
+- MongoDB and Redis by password;
+- Polaris by an OAuth client credential.
+
+It deploys the ones chosen, forwards Apchi, Trino and PostgreSQL to localhost, and prints each
+source's Catalog as the properties to type. It creates no catalogs itself.
+
+The Iceberg connector accepts `iceberg.rest-catalog.warehouse`,
+`iceberg.rest-catalog.vended-credentials-enabled` and `iceberg.rest-catalog.oauth2.scope`,
+which a Polaris catalog takes.
+
 `scripts/quickstart.sh` never uses the current kubectl context, which may be a real cluster. It
 runs on a local cluster of its own named `apchi`: kind, or minikube where kind is not installed
 (`CLUSTER` chooses). It goes through a kubeconfig of its own, `~/.kube/apchi-quickstart`, and
