@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-IMAGE = "trinodb/trino:483"
+IMAGE = "trinodb/trino:484"
 #: The namespace standing in for a Trino Gateway: allowed to the coordinator by an extra peer,
 #: as an operator would list theirs.
 GATEWAY_NAMESPACE = "apchi-np-gateway"

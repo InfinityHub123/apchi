@@ -46,6 +46,8 @@ CONFIG_DIR: Final = "/etc/trino"
 CONFIG_PROPERTIES: Final = f"{CONFIG_DIR}/config.properties"
 JVM_CONFIG: Final = f"{CONFIG_DIR}/jvm.config"
 NODE_PROPERTIES: Final = f"{CONFIG_DIR}/node.properties"
+#: Every node is named after its pod.
+NODE_ID: Final = "${ENV:HOSTNAME}"
 LOG_PROPERTIES: Final = f"{CONFIG_DIR}/log.properties"
 CATALOG_STORE_PROPERTIES: Final = f"{CONFIG_DIR}/catalog-store.properties"
 
@@ -123,7 +125,7 @@ _SIZING = "sizing, which the chart sets beside the memory limit (trino.{role}.me
 _NODE_WIRING = {
     "node.environment": "trino.environment",
     "node.data-dir": "the data volume the chart mounts",
-    "node.id": "the pod: the image sets it from the hostname",
+    "node.id": "the pod's name",
 }
 WIRING: Final[dict[str, dict[str, str]]] = {
     "config.properties": {
@@ -484,6 +486,11 @@ def _node_wiring(settings: Settings) -> list[tuple[str, str]]:
     return [
         ("node.environment", settings.trino_environment),
         ("node.data-dir", settings.trino_data_dir),
+        # Since 484 the image no longer names a node after its host when node.properties does
+        # not: it writes this line into its own node.properties, which this file replaces, and
+        # without it every node is a random UUID on every start -- in the web UI, in query
+        # info, in logs -- rather than its pod.
+        ("node.id", NODE_ID),
     ]
 
 

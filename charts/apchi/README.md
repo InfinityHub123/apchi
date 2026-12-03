@@ -68,7 +68,7 @@ write.
 | `trino.name` | `trino` | Names the Service and the `-coordinator` and `-worker` Deployments, and configures Apchi with the same |
 | `trino.clusters` | `1` | How many identical clusters run the one configuration, rolled out by each Apply one at a time: `a`, then `b`, and so on. Each is exposed at `expose.trino.host` with its name added to the first label (`trino-a.example.com`), the address Trino Gateway knows it by |
 | `trino.clusterTopologyKey` | `topology.kubernetes.io/zone` | With several clusters, each cluster's pods are preferred together and the clusters apart across this topology. A role's own `affinity` replaces it |
-| `trino.image.repository`, `trino.image.tag` | `trinodb/trino`, `483` | Apchi is developed and tested against 483. Validation runs the coordinator's image, whatever it is |
+| `trino.image.repository`, `trino.image.tag` | `trinodb/trino`, `484` | Apchi is developed and tested against 484. Validation runs the coordinator's image, whatever it is |
 | `trino.worker.replicas` | `2` | The coordinator is always one — Trino cannot drain one, so a restart destroys every running query (ADR-0003) |
 | `trino.coordinator.resources`, `trino.worker.resources`, `trino.coordinator.seedResources` | `{}` | Requests and limits for the two roles and for the catalog-seeding initContainer. Each renders nothing when empty |
 | `trino.coordinator.strategy`, `trino.worker.strategy` | `{}` | Each Deployment's strategy. Empty is Kubernetes' RollingUpdate: with one coordinator, the new one starts before the old stops. `{type: Recreate}` stops the old first, for a quota with no room for both. Recreate workers all stop at once, so with Trino Gateway such a restart takes the cluster out of routing too |

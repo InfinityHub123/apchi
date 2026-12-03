@@ -150,8 +150,8 @@ MongoDB and tells you what to do next:
   precondition checker against the Trino that chart renders; the requirements themselves are
   §7.1 and §16 of `apchi_implementation.md`, and Apchi names which one failed rather than
   half-applying. Apchi is developed and tested
-  against Trino **483**, and several things it relies on were established by reading that
-  version rather than its documentation — another version may well work, but no other
+  against Trino **484**, and several things it relies on were established by reading Trino
+  itself rather than its documentation — another version may well work, but no other
   version has been tried.
 - MongoDB, for Apchi's own Snapshots and in-flight state. TLS and `MONGODB-X509`
   authentication are supported, and x509 is worth preferring where it is on offer — the
@@ -228,7 +228,7 @@ Built, and covered end to end:
 - **Trino authenticates its callers by default.** The coordinator serves HTTPS and
   authenticates everyone there, by client certificate unless an Admin picks other methods;
   its HTTP port takes a user name and a NetworkPolicy keeps it to the namespace (#295).
-  Covered against a real Trino 483 under Argo CD and an enforcing NetworkPolicy.
+  Covered against a real Trino 484 under Argo CD and an enforcing NetworkPolicy.
 - **TLS where Apchi connects out.** TLS and x509 to MongoDB, and one CA bundle for every
   outbound destination, added to the public store rather than substituted for it. Covered
   against a real MongoDB requiring TLS and real HTTPS servers for the provider and the

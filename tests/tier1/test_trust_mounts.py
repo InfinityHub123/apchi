@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from app.config import CA_BUNDLE_PATH, TRUSTSTORE_DIR, TRUSTSTORE_PATH, MountedFile, Truststore
 from app.pipeline.validation import validation_manifest
 
-TRINO_IMAGE = "trinodb/trino:483"
+TRINO_IMAGE = "trinodb/trino:484"
 BUNDLE = MountedFile(config_map="trusted-ca", key="ca-bundle.crt")
 STORE = Truststore(secret="truststore", key="cacerts")
 

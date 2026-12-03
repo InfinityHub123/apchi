@@ -306,7 +306,10 @@ async def test_the_rendered_files_are_wiring_then_the_admins_keys(as_admin: Asyn
         f"web-ui.shared-secret={SHARED_SECRET}\n"
     )
     assert files[LOG_PROPERTIES] == "io.trino.plugin.postgresql=DEBUG\n"
-    assert files[NODE_PROPERTIES] == "node.environment=production\nnode.data-dir=/data/trino\n"
+    assert (
+        files[NODE_PROPERTIES]
+        == "node.environment=production\nnode.data-dir=/data/trino\nnode.id=${ENV:HOSTNAME}\n"
+    )
     assert files[JVM_CONFIG] == "-Djdk.attach.allowAttachSelf=true\n"
     assert files[CATALOG_STORE_PROPERTIES] == "catalog.config-dir=/data/trino/catalogs\n"
     assert files[ACCESS_CONTROL_PATH] == (
@@ -602,6 +605,7 @@ async def test_the_probes_own_wiring_wins_over_the_admins(
     assert "node-scheduler.include-coordinator=false" not in files["config.properties"]
     assert files["node.properties"] == (
         "node.internal-address-source=FQDN\nnode.environment=apchi_probe\nnode.data-dir=/data/trino\n"
+        "node.id=${ENV:HOSTNAME}\n"
     )
 
 

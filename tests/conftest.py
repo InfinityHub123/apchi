@@ -28,7 +28,10 @@ from app.sections.certificate_mapping.generator import MOUNT_DIR as MAPPING_DIR
 
 # Pinned to match deploy/trino-dev and the supported range in section 8, so a
 # Trino upgrade breaks CI rather than production.
-TRINO_IMAGE = "trinodb/trino:483"
+TRINO_IMAGE = "trinodb/trino:484"
+
+#: The image's own command, which these containers replace to prepare Trino's files first.
+_TRINO_COMMAND = "/usr/lib/trino/bin/launcher run --etc-dir /etc/trino"
 
 # Mirrors deploy/trino-dev: dynamic catalog management, with the store directory a
 # plain path the non-root trino user can write. The stock TrinoContainer does not
@@ -39,7 +42,7 @@ _DYNAMIC_CATALOGS = (
     ' && printf "catalog.config-dir=/data/trino/catalogs\\n"'
     " > /etc/trino/catalog-store.properties"
     " && mkdir -p /data/trino/catalogs"
-    " && exec /usr/lib/trino/bin/run-trino"
+    f" && exec {_TRINO_COMMAND}"
 )
 
 
@@ -48,7 +51,7 @@ _DYNAMIC_CATALOGS = (
 #: tpcds -- removed, so the probe holds exactly what the Candidate declares. The
 #: Cluster does not need this because pointing catalog.config-dir elsewhere already
 #: stops Trino reading that directory.
-_VALIDATION_PROBE = "rm -f /etc/trino/catalog/*.properties && exec /usr/lib/trino/bin/run-trino"
+_VALIDATION_PROBE = f"rm -f /etc/trino/catalog/*.properties && exec {_TRINO_COMMAND}"
 
 
 def _validation_container() -> DockerContainer:

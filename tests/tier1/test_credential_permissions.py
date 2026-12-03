@@ -25,7 +25,7 @@ from app.pipeline.validation import validation_manifest
 from app.sections.registry import REGISTERED
 from tests.conftest import FakeKubernetes, healthy_pod_spec
 
-TRINO_IMAGE = "trinodb/trino:483"
+TRINO_IMAGE = "trinodb/trino:484"
 
 
 def test_the_mode_is_restricted_but_still_group_readable() -> None:
