@@ -215,9 +215,9 @@ trino:
 
   image:
     repository: trinodb/trino
-    # Apchi is developed and tested against 483. Several behaviours it relies on were
-    # established by reading that version rather than its documentation.
-    tag: "483"
+    # Apchi is developed and tested against 484. Several behaviours it relies on were
+    # established by reading Trino itself rather than its documentation.
+    tag: "484"
     pullPolicy: IfNotPresent
   coordinator:
     # Trino cannot drain a coordinator, so there is exactly one and a Rollout destroys every

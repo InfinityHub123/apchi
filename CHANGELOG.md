@@ -20,6 +20,16 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+Trino 484 is the chart's default and what every suite runs against (#334).
+
+- Apchi writes `node.id=${ENV:HOSTNAME}` into both roles' `node.properties`. From 484 the image
+  no longer names a node after its pod unless `node.properties` does, and Apchi replaces the
+  image's copy; without the line every node would be a new random id on every start. It works
+  on 483 as well.
+- After upgrading, Review shows the Cluster as `rewired` until an Admin Apply
+  (`POST /api/v1/admin/applies`) delivers the new `node.properties`. Until then a 484 node runs
+  under a random id, which affects only what Trino's UI and logs call it.
+
 The quickstart offers sample data sources once Apchi and Trino are up. It asks with a
 checklist (`whiptail` or `dialog`, or a numbered list), or takes `SOURCES` without asking:
 PostgreSQL, MongoDB, Iceberg on Polaris, Iceberg JDBC, Hive, Kafka and Redis. Each is seeded

@@ -31,7 +31,7 @@ from tests.tier2.conftest import ForwardedKubernetes, PortForward, kubectl
 
 pytestmark = pytest.mark.tier2
 
-TRINO_IMAGE = "trinodb/trino:483"
+TRINO_IMAGE = "trinodb/trino:484"
 
 
 def _manifest(
@@ -356,7 +356,7 @@ async def test_a_namespace_enforcing_the_restricted_level_admits_every_pod_apchi
                 "apiVersion": "v1",
                 "kind": "Pod",
                 "metadata": {"name": "bare"},
-                "spec": {"containers": [{"name": "c", "image": "trinodb/trino:483"}]},
+                "spec": {"containers": [{"name": "c", "image": "trinodb/trino:484"}]},
             },
         )
         assert not bare, "this namespace does not enforce the restricted level"
@@ -373,7 +373,7 @@ async def test_a_namespace_enforcing_the_restricted_level_admits_every_pod_apchi
             assert admitted, f"{pod['metadata']['name']}: {why}"
 
         probe = validation_manifest(
-            "apchi-validate-x", "trinodb/trino:483", 360, {"/etc/trino/x": "y"}
+            "apchi-validate-x", "trinodb/trino:484", 360, {"/etc/trino/x": "y"}
         )
         admitted, why = _admitted(namespace, probe)
         assert admitted, f"the Validation pod: {why}"

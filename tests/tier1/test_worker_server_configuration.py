@@ -163,7 +163,10 @@ def test_a_workers_files_are_wiring_then_the_admins_keys() -> None:
         "a.first=1\n"
         "task.concurrency=16\n"
     )
-    assert files[NODE_PROPERTIES] == "node.environment=production\nnode.data-dir=/data/trino\n"
+    assert (
+        files[NODE_PROPERTIES]
+        == "node.environment=production\nnode.data-dir=/data/trino\nnode.id=${ENV:HOSTNAME}\n"
+    )
     assert files[LOG_PROPERTIES] == ""
     assert files[JVM_CONFIG] == "-Djdk.attach.allowAttachSelf=true\n"
     assert files[ACCESS_CONTROL_PATH] == (

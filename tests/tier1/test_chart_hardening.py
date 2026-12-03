@@ -111,11 +111,11 @@ def test_the_https_shape_hardens_its_extra_initcontainer_too() -> None:
 def test_the_validation_pod_apchi_builds_is_restricted() -> None:
     """Apchi creates this one itself, so no chart value could fix it: a namespace enforcing the
     restricted level would refuse it, and every Validation fail before Trino had run."""
-    manifest = validation_manifest("p", "trinodb/trino:483", 360, {"/etc/trino/x": "y"})
+    manifest = validation_manifest("p", "trinodb/trino:484", 360, {"/etc/trino/x": "y"})
 
     for container in manifest["spec"]["containers"]:
         assert container["securityContext"] == {**RESTRICTED, "runAsUser": 1000}
-    restricted = validation_manifest("p", "trinodb/trino:483", 360, {}, restricted=True)
+    restricted = validation_manifest("p", "trinodb/trino:484", 360, {}, restricted=True)
     assert restricted["spec"]["containers"][0]["securityContext"] == RESTRICTED
 
 

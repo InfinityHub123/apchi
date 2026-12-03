@@ -11,7 +11,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "483"
+    app.kubernetes.io/version: "484"
     app.kubernetes.io/component: worker
 spec:
   replicas: 1
@@ -37,7 +37,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: trino
-          image: "trinodb/trino:483"
+          image: "trinodb/trino:484"
           imagePullPolicy: IfNotPresent
           # Sizing, on the pod beside the memory limit it has to fit. See the coordinator.
           env:
@@ -149,7 +149,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "483"
+    app.kubernetes.io/version: "484"
     app.kubernetes.io/component: worker
 spec:
   selector:

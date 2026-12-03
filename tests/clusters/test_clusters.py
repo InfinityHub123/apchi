@@ -113,6 +113,14 @@ def test_each_clusters_workers_join_their_own_coordinator() -> None:
         assert sorted(coordinator for _, coordinator in rows) == [False, True], (cluster, rows)
     ids = {cluster: {node for node, _ in rows} for cluster, rows in nodes.items()}
     assert not ids["trino-a"] & ids["trino-b"], ids
+    # Each node is named after its pod, which since Trino 484 only node.properties can do.
+    pods = subprocess.run(
+        ["kubectl", "-n", NAMESPACE, "get", "pods", "-o", "jsonpath={.items[*].metadata.name}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert ids["trino-a"] | ids["trino-b"] <= set(pods), (ids, pods)
 
 
 def test_one_apply_restarts_and_verifies_each_cluster_in_turn(api: httpx.Client) -> None:
@@ -300,7 +308,7 @@ def test_a_query_through_the_gateway_is_followed_through_the_gateway() -> None:
     out = subprocess.run(
         [
             "kubectl", "-n", NAMESPACE, "run", f"curl-{uuid.uuid4().hex[:8]}", "--rm", "-i",
-            "--restart=Never", "--image=trinodb/trino:483", "--command", "--",
+            "--restart=Never", "--image=trinodb/trino:484", "--command", "--",
             "curl", "-s", "-X", "POST", "-H", "X-Trino-User: client", "--data", "SELECT 1",
             "http://trino-gateway:8080/v1/statement",
         ],

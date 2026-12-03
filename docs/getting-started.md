@@ -2,7 +2,7 @@
 
 This brings up a Trino cluster and an Apchi on your own machine and takes one catalog
 through the whole configuration loop. Every command and every response below was run
-against kind with Trino 483; nothing here is illustrative.
+against kind with Trino 484; nothing here is illustrative.
 
 Expect about ten minutes, most of it waiting for Trino to start.
 
@@ -78,7 +78,7 @@ apchi` (or `minikube delete -p apchi`) removes the cluster too. Podman works too
 ### Catalogs for the sample sources
 
 Each of these was created through Apchi's API exactly as written, applied, and queried through
-Trino 483 for its sample rows. The Iceberg and Hive Catalogs also take the S3 properties below.
+Trino 484 for its sample rows. The Iceberg and Hive Catalogs also take the S3 properties below.
 
 | Source | Connector | Properties |
 |---|---|---|
@@ -94,8 +94,11 @@ The S3 storage, for both Iceberg Catalogs and Hive: `fs.s3.enabled=true`,
 `s3.endpoint=http://quickstart-rustfs:9000`, `s3.region=us-west-2`, `s3.path-style-access=true`,
 `s3.aws-access-key=rustfsadmin`, `s3.aws-secret-key=rustfsadmin`.
 
-A Catalog that names a Client Certificate uploaded in the same Apply can fail for up to a minute
-after the Apply succeeds, until the certificate reaches the Trino pods (#331).
+A certificate takes up to a minute to reach the Trino pods after the Apply that uploads it
+(#331). So apply the PostgreSQL client certificate before adding the Iceberg with JDBC Catalog:
+Trino connects to that Catalog's database as soon as the Catalog is created, so in the same
+Apply as the upload the connection fails, and so does the Apply. A PostgreSQL Catalog connects
+only when queried, so its queries fail for that minute but the Apply succeeds.
 
 The rest of this page is the same thing done a step at a time, which is worth reading once
 because each step explains what Apchi is doing.
