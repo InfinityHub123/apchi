@@ -51,8 +51,10 @@ comes with any of Polaris, Iceberg JDBC or Hive. The question is a checklist (`w
 without asking, and `SOURCES=none` adds none; without a terminal to ask on, the script adds
 none.
 
-**It creates no catalogs** — adding them is the point. It prints what a Catalog for each
-source needs: the address Trino reaches it at, and the credentials. PostgreSQL takes only a
+**It creates no catalogs** — adding them is the point. It ends with each source's
+connection details, the address Trino reaches it at and the credentials, and a summary of the
+sample data; the exact properties for each Catalog are in
+[Catalogs for the sample sources](#catalogs-for-the-sample-sources) below. PostgreSQL takes only a
 client certificate. The script makes one and prints the path of a ZIP to upload as Client
 Certificate `quickstart-postgres-client`, which the PostgreSQL and Iceberg JDBC Catalogs then
 name. It also forwards Apchi to `localhost:8000`, Trino to `localhost:8080` and PostgreSQL to
@@ -72,6 +74,28 @@ your Snapshots and the sources stay as they are. The sources already deployed ar
 ticking more adds them. `--delete` stops the forwards and removes all of it, and `kind delete cluster --name
 apchi` (or `minikube delete -p apchi`) removes the cluster too. Podman works too, installed as
 `docker` or not: the image is built as `localhost/apchi:dev`, the name Podman gives it anyway.
+
+### Catalogs for the sample sources
+
+Each of these was created through Apchi's API exactly as written, applied, and queried through
+Trino 483 for its sample rows. The Iceberg and Hive Catalogs also take the S3 properties below.
+
+| Source | Connector | Properties |
+|---|---|---|
+| PostgreSQL | `postgresql`, Client Certificate `quickstart-postgres-client` | `connection-url=jdbc:postgresql://quickstart-postgres:5432/apchi?sslmode=require`, `connection-user=apchi` |
+| MongoDB | `mongodb` | `mongodb.connection-url=mongodb://apchi:quickstart@quickstart-mongo:27017/?authSource=admin` |
+| Iceberg with Polaris | `iceberg` | `iceberg.catalog.type=rest`, `iceberg.rest-catalog.uri=http://quickstart-polaris:8181/api/catalog`, `iceberg.rest-catalog.warehouse=quickstart_catalog`, `iceberg.rest-catalog.security=OAUTH2`, `iceberg.rest-catalog.oauth2.credential=root:s3cr3t`, `iceberg.rest-catalog.oauth2.scope=PRINCIPAL_ROLE:ALL` |
+| Iceberg with JDBC | `iceberg` | `iceberg.catalog.type=jdbc`, `iceberg.jdbc-catalog.driver-class=org.postgresql.Driver`, `iceberg.jdbc-catalog.connection-url=jdbc:postgresql://quickstart-postgres:5432/apchi?sslmode=require&sslcert=${cert:quickstart-postgres-client}&sslkey=${key:quickstart-postgres-client}`, `iceberg.jdbc-catalog.connection-user=apchi`, `iceberg.jdbc-catalog.catalog-name=quickstart_jdbc`, `iceberg.jdbc-catalog.default-warehouse-dir=s3://warehouse/jdbc` |
+| Hive | `hive` | `hive.metastore.uri=thrift://quickstart-hive:9083` |
+| Kafka | `kafka` | `kafka.nodes=quickstart-kafka:9092`, `kafka.table-names=events` (the table `default.events`) |
+| Redis | `redis` | `redis.nodes=quickstart-redis:6379`, `redis.password=quickstart`, `redis.table-names=quickstart.events`, `redis.key-prefix-schema-table=true` (the table `quickstart.events`) |
+
+The S3 storage, for both Iceberg Catalogs and Hive: `fs.s3.enabled=true`,
+`s3.endpoint=http://quickstart-rustfs:9000`, `s3.region=us-west-2`, `s3.path-style-access=true`,
+`s3.aws-access-key=rustfsadmin`, `s3.aws-secret-key=rustfsadmin`.
+
+A Catalog that names a Client Certificate uploaded in the same Apply can fail for up to a minute
+after the Apply succeeds, until the certificate reaches the Trino pods (#331).
 
 The rest of this page is the same thing done a step at a time, which is worth reading once
 because each step explains what Apchi is doing.

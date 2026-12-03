@@ -407,119 +407,131 @@ fi
 
 cat <<EOF
 
-$(printf '\033[1mReady.\033[0m') On the $CLUSTER cluster $CLUSTER_NAME, which kubectl reaches through its own
-kubeconfig -- your current context is untouched:
+$(printf '\033[1mReady.\033[0m') Local access:
+
+  Apchi UI:  http://localhost:$APCHI_LOCAL_PORT/
+  Apchi API: http://localhost:$APCHI_LOCAL_PORT/docs
+  Trino:     http://localhost:$TRINO_LOCAL_PORT/
+
+It runs on the $CLUSTER cluster $CLUSTER_NAME; kubectl reaches it through its own kubeconfig,
+and your current context is untouched:
 
   export KUBECONFIG=$KUBECONFIG
-
-  Apchi:  http://localhost:$APCHI_LOCAL_PORT/     (the API at /docs)
-  Trino:  http://localhost:$TRINO_LOCAL_PORT/
 EOF
 
 if ((${#CHOSEN[@]})); then
-  cat <<'EOF'
+  cat <<EOF
 
-The quickstart creates no catalogs -- adding them is the point. Each source below with the
-connector and properties its Catalog takes, as Trino reaches it inside the cluster. Every one
-of them was created, applied and queried this way.
+Quickstart does not create or stage catalogs in Apchi. Selected sources:
+  ${CHOSEN[*]}
+Configure the catalogs yourself with these connection details. Addresses are as Trino reaches
+them inside Kubernetes, unless a localhost address is shown. The exact Catalog properties for
+each are in docs/getting-started.md, under "Catalogs for the sample sources".
 EOF
 fi
+
 if chosen postgres; then
   cat <<EOF
 
-PostgreSQL -- demo.customers and demo.orders, 3 rows each. By client certificate only.
-  Upload this bundle as Client Certificate quickstart-postgres-client:
-    $POSTGRES_CERT_DIR/client-bundle.zip
-  Connector postgresql, certificate quickstart-postgres-client:
-    connection-url=jdbc:postgresql://quickstart-postgres:5432/apchi?sslmode=require
-    connection-user=apchi
-  From your machine:
+PostgreSQL (client certificate required, no password)
+  Trino host: quickstart-postgres:5432    Database: apchi    User: apchi
+  JDBC URL:   jdbc:postgresql://quickstart-postgres:5432/apchi?sslmode=require
+  Local host: localhost:$POSTGRES_LOCAL_PORT
+  Connect locally with:
     PGSSLMODE=verify-full PGSSLROOTCERT=$POSTGRES_CERT_DIR/ca.crt \\
     PGSSLCERT=$POSTGRES_CERT_DIR/client.crt PGSSLKEY=$POSTGRES_CERT_DIR/client.key \\
     psql -h localhost -p $POSTGRES_LOCAL_PORT -U apchi -d apchi
+
+  Upload this bundle in Apchi's Client Certificates section as quickstart-postgres-client:
+    $POSTGRES_CERT_DIR/client-bundle.zip
+  In your PostgreSQL Catalog, select that client certificate.
 EOF
 fi
+
 if chosen mongo; then
   cat <<'EOF'
 
-MongoDB -- demo.customers, 3 documents. By password.
-  Connector mongodb:
-    mongodb.connection-url=mongodb://apchi:quickstart@quickstart-mongo:27017/?authSource=admin
+MongoDB (password)
+  URI:  mongodb://apchi:quickstart@quickstart-mongo:27017/?authSource=admin
+  User: apchi    Password: quickstart    Sample collection: demo.customers
 EOF
 fi
+
 if chosen polaris; then
   cat <<'EOF'
 
-Iceberg on Polaris -- demo.customers, 3 rows. By OAuth client credential.
-  Connector iceberg, with the S3 properties below:
-    iceberg.catalog.type=rest
-    iceberg.rest-catalog.uri=http://quickstart-polaris:8181/api/catalog
-    iceberg.rest-catalog.warehouse=quickstart_catalog
-    iceberg.rest-catalog.security=OAUTH2
-    iceberg.rest-catalog.oauth2.credential=root:s3cr3t
-    iceberg.rest-catalog.oauth2.scope=PRINCIPAL_ROLE:ALL
+Iceberg with Polaris (OAuth client credential)
+  REST URI:   http://quickstart-polaris:8181/api/catalog
+  Warehouse:  quickstart_catalog    Credential: root:s3cr3t    Scope: PRINCIPAL_ROLE:ALL
+  Storage:    the shared S3 storage below
 EOF
 fi
+
 if chosen iceberg-jdbc; then
   cat <<'EOF'
 
-Iceberg JDBC -- demo.customers, 3 rows, its metadata in PostgreSQL, by the PostgreSQL
-client certificate above.
-  Connector iceberg, with the S3 properties below:
-    iceberg.catalog.type=jdbc
-    iceberg.jdbc-catalog.driver-class=org.postgresql.Driver
-    iceberg.jdbc-catalog.connection-url=jdbc:postgresql://quickstart-postgres:5432/apchi?sslmode=require&sslcert=${cert:quickstart-postgres-client}&sslkey=${key:quickstart-postgres-client}
-    iceberg.jdbc-catalog.connection-user=apchi
-    iceberg.jdbc-catalog.catalog-name=quickstart_jdbc
-    iceberg.jdbc-catalog.default-warehouse-dir=s3://warehouse/jdbc
+Iceberg with JDBC (the PostgreSQL client certificate above)
+  Metadata URL: jdbc:postgresql://quickstart-postgres:5432/apchi?sslmode=require&sslcert=${cert:quickstart-postgres-client}&sslkey=${key:quickstart-postgres-client}
+  User:         apchi    Catalog name: quickstart_jdbc
+  Warehouse:    s3://warehouse/jdbc, on the shared S3 storage below
 EOF
 fi
+
 if chosen hive; then
   cat <<'EOF'
 
-Hive metastore -- demo.customers, 3 rows.
-  Connector hive, with the S3 properties below:
-    hive.metastore.uri=thrift://quickstart-hive:9083
+Hive metastore (no authentication)
+  URI:      thrift://quickstart-hive:9083
+  Storage:  the shared S3 storage below
 EOF
 fi
+
 if chosen polaris || chosen iceberg-jdbc || chosen hive; then
   cat <<'EOF'
 
-S3 storage (RustFS, bucket warehouse) -- add these to each Iceberg and Hive Catalog:
-    fs.s3.enabled=true
-    s3.endpoint=http://quickstart-rustfs:9000
-    s3.region=us-west-2
-    s3.path-style-access=true
-    s3.aws-access-key=rustfsadmin
-    s3.aws-secret-key=rustfsadmin
+Shared S3 storage
+  Endpoint:   http://quickstart-rustfs:9000    Bucket: warehouse    Region: us-west-2
+  Access key: rustfsadmin                      Secret key: rustfsadmin
+  Path-style access, no TLS.
 EOF
 fi
-if chosen redis; then
-  cat <<'EOF'
 
-Redis -- keys quickstart:events:*. By password.
-  Connector redis, the keys read as the table quickstart.events:
-    redis.nodes=quickstart-redis:6379
-    redis.password=quickstart
-    redis.table-names=quickstart.events
-    redis.key-prefix-schema-table=true
-EOF
-fi
 if chosen kafka; then
   cat <<'EOF'
 
-Kafka -- the events topic, 2 messages. No authentication.
-  Connector kafka, the topic read as the table default.events:
-    kafka.nodes=quickstart-kafka:9092
-    kafka.table-names=events
+Kafka (no authentication)
+  Bootstrap server: quickstart-kafka:9092    Topic: events
 EOF
+fi
+
+if chosen redis; then
+  cat <<'EOF'
+
+Redis (password)
+  Address: quickstart-redis:6379    Password: quickstart    Keys: quickstart:events:*
+EOF
+fi
+
+if ((${#CHOSEN[@]})); then
+  printf '\nSample data included:\n'
+  if chosen postgres; then printf '  PostgreSQL demo.customers and demo.orders (3 rows each)\n'; fi
+  if chosen mongo; then printf '  MongoDB demo.customers (3 documents)\n'; fi
+  if chosen polaris; then printf '  Iceberg with Polaris demo.customers (3 rows)\n'; fi
+  if chosen iceberg-jdbc; then printf '  Iceberg with JDBC demo.customers (3 rows)\n'; fi
+  if chosen hive; then printf '  Hive demo.customers (3 rows)\n'; fi
+  if chosen kafka; then printf '  Kafka events topic (2 messages)\n'; fi
+  if chosen redis; then printf '  Redis quickstart:events keys (2 keys)\n'; fi
 fi
 
 cat <<EOF
 
-The forwards keep running after this script; their logs and process ids are in
-$STATE_DIR. Run it again to add sources or to rebuild Apchi.
+The forwards keep running after this script exits. Their logs and process IDs are in:
 
-Remove everything:  $0 --delete
+  $STATE_DIR
+
+Run it again to add sources or to rebuild Apchi. Set APCHI_LOCAL_PORT, TRINO_LOCAL_PORT or
+POSTGRES_LOCAL_PORT to choose different local ports.
+
+Remove everything:   $0 --delete
 and the cluster too: $( [[ "$CLUSTER" == kind ]] && echo "kind delete cluster --name $CLUSTER_NAME" || echo "minikube delete -p $CLUSTER_NAME" )
 EOF
