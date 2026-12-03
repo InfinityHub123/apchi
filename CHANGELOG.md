@@ -28,8 +28,9 @@ with a little demo data. They sign in the ways a Catalog has to handle:
 - MongoDB and Redis by password;
 - Polaris by an OAuth client credential.
 
-It deploys the ones chosen, forwards Apchi, Trino and PostgreSQL to localhost, and prints each
-source's Catalog as the properties to type. It creates no catalogs itself.
+It deploys the ones chosen, forwards Apchi, Trino and PostgreSQL to localhost, and ends with each
+source's connection details and the sample data it holds. It creates no catalogs itself; the
+exact properties for each Catalog are in the getting-started guide.
 
 The Iceberg connector accepts `iceberg.rest-catalog.warehouse`,
 `iceberg.rest-catalog.vended-credentials-enabled` and `iceberg.rest-catalog.oauth2.scope`,

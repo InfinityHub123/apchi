@@ -50,8 +50,9 @@ snapshots=$(curl -sf "$A/snapshots" | python3 -c 'import sys,json; print([s["num
 # And once more with two sample sources, one by client certificate and one by password, each
 # made a Catalog exactly as the quickstart prints it, applied, and queried for its seeded rows.
 SOURCES=postgres,mongo "$ROOT/scripts/quickstart.sh" | tee "$out"
-grep -q "Upload this bundle as Client Certificate quickstart-postgres-client" "$out" \
+grep -q "Upload this bundle in Apchi's Client Certificates section as quickstart-postgres-client" "$out" \
   || fail "the quickstart did not say how to use PostgreSQL's certificate"
+grep -q "Sample data included:" "$out" || fail "the quickstart did not list the sample data"
 bundle="$(grep -o '/[^ ]*client-bundle.zip' "$out" | head -1)"
 [[ -s "$bundle" ]] || fail "the client bundle it printed is not there: $bundle"
 for _ in $(seq 30); do curl -sf "$A/health" >/dev/null && break; sleep 1; done
