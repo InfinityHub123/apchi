@@ -11,7 +11,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "483"
+    app.kubernetes.io/version: "484"
     app.kubernetes.io/component: coordinator
 spec:
   replicas: 1
@@ -41,7 +41,7 @@ spec:
         # Apchi asserts this initContainer exists before every Apply. Without it the
         # Cluster comes up with no catalogs at all.
         - name: seed-catalogs
-          image: "trinodb/trino:483"
+          image: "trinodb/trino:484"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -59,7 +59,7 @@ spec:
             - {name: catalog-store, mountPath: /data/trino/catalogs}
       containers:
         - name: trino
-          image: "trinodb/trino:483"
+          image: "trinodb/trino:484"
           imagePullPolicy: IfNotPresent
           # Sizing: the heap and JVM flags, and the query memory config.properties refers to.
           # On the pod rather than in a file, so a change to them rolls the pod together with
@@ -188,7 +188,7 @@ metadata:
   labels:
     app.kubernetes.io/name: trino
     app.kubernetes.io/instance: trino
-    app.kubernetes.io/version: "483"
+    app.kubernetes.io/version: "484"
 spec:
   type: ClusterIP
   ports:

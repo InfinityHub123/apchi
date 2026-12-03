@@ -2,7 +2,7 @@
 
 This brings up a Trino cluster and an Apchi on your own machine and takes one catalog
 through the whole configuration loop. Every command and every response below was run
-against kind with Trino 483; nothing here is illustrative.
+against kind with Trino 484; nothing here is illustrative.
 
 Expect about ten minutes, most of it waiting for Trino to start.
 
