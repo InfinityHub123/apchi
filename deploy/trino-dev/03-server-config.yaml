@@ -24,6 +24,7 @@ stringData:
   node.properties: |
     node.environment=apchidev
     node.data-dir=/data/trino
+    node.id=${ENV:HOSTNAME}
   log.properties: ""
   jvm.config: |
     -Djdk.attach.allowAttachSelf=true
@@ -51,6 +52,7 @@ stringData:
   node.properties: |
     node.environment=apchidev
     node.data-dir=/data/trino
+    node.id=${ENV:HOSTNAME}
   log.properties: ""
   jvm.config: |
     -Djdk.attach.allowAttachSelf=true

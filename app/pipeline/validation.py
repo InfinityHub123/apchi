@@ -54,6 +54,7 @@ from app.sections.server_configuration import (
     LISTENER_FILES_KEY,
     LISTENER_PATH,
     LOG_PROPERTIES,
+    NODE_ID,
     NODE_PROPERTIES,
     probe_properties,
     render_listener,
@@ -106,9 +107,9 @@ _CONFIG_PATH = CONFIG_PROPERTIES
 _NODE_PATH = NODE_PROPERTIES
 _LOG_PATH = LOG_PROPERTIES
 
-#: The probe's node.properties when an Admin adds to it: the image's own two lines, which the
+#: The probe's node.properties when an Admin adds to it: the image's own lines, which the
 #: Admin's cannot replace. Wiring on the probe as on the Cluster.
-_PROBE_NODE = {"node.environment": "apchi_probe", "node.data-dir": _DATA_DIR}
+_PROBE_NODE = {"node.environment": "apchi_probe", "node.data-dir": _DATA_DIR, "node.id": NODE_ID}
 
 #: How much of a failed probe's log to read. Large because the interesting part is not at
 #: the end: a bootstrap failure prints its error block and then dumps every configuration
