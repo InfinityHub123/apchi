@@ -223,6 +223,13 @@ class Settings(BaseSettings):
     mongo_certificate_file: str | None = None
     mongo_key_file: str | None = None
 
+    #: Apchi's own HTTPS, beside its HTTP port, for a router that passes TLS through or
+    #: re-encrypts. The certificate and its key as two files, as an issuer writes them. Read
+    #: once, at startup, like every certificate Apchi holds: a rotation is a pod restart.
+    https_port: int | None = None
+    https_certificate_file: str | None = None
+    https_key_file: str | None = None
+
     #: The namespace Apchi reads and writes: the Cluster's own.
     kubernetes_namespace: str = "default"
 
@@ -409,6 +416,16 @@ class Settings(BaseSettings):
     @property
     def oidc_scope_list(self) -> list[str]:
         return self.oidc_scopes.split()
+
+    @model_validator(mode="after")
+    def _https_whole(self) -> Self:
+        given = (self.https_port, self.https_certificate_file, self.https_key_file)
+        if any(v is not None for v in given) and None in given:
+            raise ValueError(
+                "https_port, https_certificate_file and https_key_file go together: "
+                "an HTTPS port serves the certificate and key the other two name"
+            )
+        return self
 
     @model_validator(mode="after")
     def _refuse_unrecognised_settings(self) -> Self:

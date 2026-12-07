@@ -24,6 +24,11 @@ Two breaks the committed contract cannot show you, and which belong here when th
 ConfigMap of its own, for an issuer that keeps only the server's certificate in
 `trino.https.existingSecret` (#338). Unset, `clientCaKey` works as before.
 
+Apchi can serve HTTPS itself, beside HTTP (`https.enabled`), so its Route or Ingress can pass TLS
+through or re-encrypt it and present Apchi's own certificate (#339). The image now starts with
+`python -m app.serve`; anything that ran the image with its own `uvicorn` command still works, and
+gets HTTP only.
+
 Trino 484 is the chart's default and what every suite runs against (#334).
 
 The Validation pod pulls its image with the coordinator's `imagePullSecrets`, so it starts on a

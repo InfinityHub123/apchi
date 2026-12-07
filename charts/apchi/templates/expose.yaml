@@ -5,7 +5,7 @@
       "name" (include "apchi.fullname" .)
       "service" (include "apchi.fullname" .)
       "labels" (include "apchi.labels" .)
-      "https" false) }}
+      "https" .Values.https.enabled) }}
 {{- $clusters := include "trino.clusters" . | fromJsonArray -}}
 {{- range $c := $clusters }}
 {{- with merge (dict "cluster" $c) (omit $ "cluster") }}
