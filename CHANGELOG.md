@@ -20,12 +20,19 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+`trino.https.clientCa` takes the CA client certificates are checked against from a Secret or
+ConfigMap of its own, for an issuer that keeps only the server's certificate in
+`trino.https.existingSecret` (#338). Unset, `clientCaKey` works as before.
+
 Apchi can serve HTTPS itself, beside HTTP (`https.enabled`), so its Route or Ingress can pass TLS
 through or re-encrypt it and present Apchi's own certificate (#339). The image now starts with
 `python -m app.serve`; anything that ran the image with its own `uvicorn` command still works, and
 gets HTTP only.
 
 Trino 484 is the chart's default and what every suite runs against (#334).
+
+The Validation pod pulls its image with the coordinator's `imagePullSecrets`, so it starts on a
+registry that requires authentication (#340).
 
 - Apchi writes `node.id=${ENV:HOSTNAME}` into both roles' `node.properties`. From 484 the image
   no longer names a node after its pod unless `node.properties` does, and Apchi replaces the

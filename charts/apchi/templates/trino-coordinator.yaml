@@ -71,9 +71,12 @@ spec:
           args:
             - umask 077 &&
               { cat /etc/trino-https-source/key.pem; echo; cat /etc/trino-https-source/certificate.pem; } > {{ include "trino.httpsKeystore" . }} &&
-              cp /etc/trino-https-source/client-ca.pem {{ include "trino.clientCa" . }}
+              cp {{ if (include "trino.ownClientCa" .) }}/etc/trino-client-ca{{ else }}/etc/trino-https-source{{ end }}/client-ca.pem {{ include "trino.clientCa" . }}
           volumeMounts:
             - {name: https-source, mountPath: /etc/trino-https-source, readOnly: true}
+            {{- if (include "trino.ownClientCa" .) }}
+            - {name: https-client-ca, mountPath: /etc/trino-client-ca, readOnly: true}
+            {{- end }}
             - {name: https-keystore, mountPath: /data/trino-https}
           {{- with .Values.trino.coordinator.seedResources }}
           resources: {{- toYaml . | nindent 12 }}
@@ -188,7 +191,23 @@ spec:
             items:
               - {key: {{ .Values.trino.https.certificateKey }}, path: certificate.pem}
               - {key: {{ .Values.trino.https.keyKey }}, path: key.pem}
-              - {key: {{ required "trino.https.clientCaKey is required: the CA client certificates are checked against" .Values.trino.https.clientCaKey }}, path: client-ca.pem}
+              {{- if not (include "trino.ownClientCa" .) }}
+              - {key: {{ required "trino.https.clientCaKey is required: the CA client certificates are checked against, or name its own Secret or ConfigMap in trino.https.clientCa" .Values.trino.https.clientCaKey }}, path: client-ca.pem}
+              {{- end }}
+        {{- with .Values.trino.https.clientCa }}
+        {{- if .existingSecret }}
+        # A CA's certificate is public, so this is not a credential volume.
+        - name: https-client-ca
+          secret:
+            secretName: {{ .existingSecret }}
+            items: [{key: {{ required "trino.https.clientCa.key is required" .key }}, path: client-ca.pem}]
+        {{- else if .configMap }}
+        - name: https-client-ca
+          configMap:
+            name: {{ .configMap }}
+            items: [{key: {{ required "trino.https.clientCa.key is required" .key }}, path: client-ca.pem}]
+        {{- end }}
+        {{- end }}
         # Memory-backed, so the joined key is never written to the node's disk.
         - {name: https-keystore, emptyDir: {medium: Memory}}
         {{- end }}
