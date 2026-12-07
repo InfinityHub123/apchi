@@ -33,7 +33,9 @@ Under `restrictedPodSecurity` credentials stay `0640`, and no pod pins an `fsGro
 included, so `trino.fsGroup`'s default no longer has to be set to `null` on OpenShift (#337).
 `restricted-v2` gives a pod that sets none the namespace's group at admission, so `0644` was
 never needed there. Apchi now reads the `fsGroup` of the pods the platform admitted, where a
-template sets none, and refuses a pod without one.
+template sets none, and refuses a pod without one. The files Apchi mounts on the coordinator
+itself -- `resource-groups.properties` and Raw Files -- are restricted the same way, where they
+were left at the kubelet's `0644` because the template named no group.
 
 Trino 484 is the chart's default and what every suite runs against (#334).
 

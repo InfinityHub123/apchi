@@ -129,9 +129,9 @@ spec:
             # node.data-dir, writable by whatever uid the pod is given. See the coordinator.
             - {name: data, mountPath: /data/trino}
       volumes:
-        # The Admin's properties can be credentials, so 0640 with the fsGroup above. §13.2.
+        # The Admin's properties can be credentials, so 0640 with the pod's fsGroup. §13.2.
         - {name: server-config, secret: {secretName: trino-server-config-worker, defaultMode: 0640}}
-        # Private keys, so not world-readable. 0640 with the fsGroup above. §13.2.
+        # Private keys, so not world-readable. 0640 with the pod's fsGroup. §13.2.
         - {name: client-certificates, secret: {secretName: trino-client-certificates, defaultMode: 0640}}
         - {name: data, emptyDir: {}}
 ---

@@ -470,10 +470,12 @@ class FakeKubernetes:
         Apchi.
         """
         # The mode, and the condition on it, mirror the real adapter: a credential file is
-        # restricted to its group only where the pod declares an fsGroup, because a
-        # root-owned 0640 file with no group Trino belongs to is one it cannot read.
+        # restricted to its group only where every pod has an fsGroup, from its template or
+        # its admission, because a root-owned 0640 file with no group Trino belongs to is one
+        # it cannot read.
         secret_volume: dict[str, Any] = {"secretName": secret}
-        if (self.pod_spec.get("securityContext") or {}).get("fsGroup") is not None:
+        groups = await self.admitted_fs_groups(deployment)
+        if groups and all(group is not None for group in groups):
             secret_volume["defaultMode"] = CREDENTIAL_FILE_MODE
         self.mounts[path] = {
             "volume": volume,
