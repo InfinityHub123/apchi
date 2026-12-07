@@ -50,18 +50,21 @@ kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -
 k() { kubectl -n "$NAMESPACE" "$@"; }
 k create secret generic postgres-tls --from-file=server.crt=postgres.crt \
   --from-file=server.key=postgres.key --from-file=ca.crt >/dev/null
-k create secret generic trino-tls --from-file=tls.crt=trino.crt --from-file=tls.key=trino.key \
-  --from-file=ca.crt >/dev/null
+# The server's certificate alone, and the CA users' certificates are checked against apart from
+# it, as an issuer that keeps only the leaf in its Secret has it (#338).
+k create secret generic trino-tls --from-file=tls.crt=trino.crt --from-file=tls.key=trino.key >/dev/null
+k create configmap trino-client-ca --from-file=ca.crt >/dev/null
 k create secret generic operator-sections-ca --from-file=ca-bundle.crt=ca.crt >/dev/null
 k apply -f "$HERE/postgres.yaml" >/dev/null
 k rollout status deploy/postgres --timeout=300s
 
-# The chart's default shape. caBundle puts the CA at one path on every Trino pod, which is how
+# The chart's default shape, but for the client CA's source. caBundle puts the CA at one path on every Trino pod, which is how
 # the PostgreSQL catalog verifies its server.
 helm install apchi "$ROOT/charts/apchi" -n "$NAMESPACE" \
   --set image.repository="${IMAGE%:*}" --set image.tag="${IMAGE##*:}" \
   --set mongodb.deploy=true \
   --set trino.https.existingSecret=trino-tls \
+  --set trino.https.clientCa.configMap=trino-client-ca \
   --set caBundle.existingSecret=operator-sections-ca \
   --set trino.worker.replicas=1 \
   --set trino.worker.gracefulShutdown.gracePeriodSeconds=5 \

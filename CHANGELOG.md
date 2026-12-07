@@ -20,6 +20,10 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+`trino.https.clientCa` takes the CA client certificates are checked against from a Secret or
+ConfigMap of its own, for an issuer that keeps only the server's certificate in
+`trino.https.existingSecret` (#338). Unset, `clientCaKey` works as before.
+
 Trino 484 is the chart's default and what every suite runs against (#334).
 
 The Validation pod pulls its image with the coordinator's `imagePullSecrets`, so it starts on a
