@@ -357,14 +357,12 @@ class Settings(BaseSettings):
     validation_ca_bundle: MountedFile | None = None
     validation_java_truststore: Truststore | None = None
 
-    #: The cluster forbids pinning `fsGroup` and assigns every pod an arbitrary uid, as
-    #: OpenShift's restricted-v2 SCC does. Credential files are then readable only if they
-    #: are world-readable, because nothing Apchi may set gives a group to the process that
-    #: reads them. So under this setting Apchi accepts 0644 credential mounts on the Trino
-    #: pods instead of refusing them, and builds its Validation pod with no `fsGroup` and a
-    #: writable data directory. The rest of the securityContext such a cluster demands it
-    #: adds itself. Off, Apchi keeps the stricter 0640 with a group, which every other
-    #: cluster can provide. §13.2.
+    #: The cluster assigns every pod its uid and its `fsGroup`, as OpenShift's restricted-v2
+    #: SCC does: it refuses any group but the namespace's, and gives a pod that sets none
+    #: exactly that one. So under this setting Apchi builds its Validation pod with no
+    #: `fsGroup` and a writable data directory, and credentials stay 0640, readable through
+    #: the group the platform gives. The rest of the securityContext such a cluster demands
+    #: it adds itself. §13.2.
     restricted_pod_security: bool = False
 
     #: Where a failed Auto Rollback is reported -- a Mattermost or Slack incoming

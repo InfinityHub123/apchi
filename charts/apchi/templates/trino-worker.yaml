@@ -111,9 +111,9 @@ spec:
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
       volumes:
-        # The Admin's properties can be credentials, so 0640 with the fsGroup above. §13.2.
+        # The Admin's properties can be credentials, so 0640 with the pod's fsGroup. §13.2.
         - {name: server-config, secret: {secretName: {{ .Values.secrets.workerServerConfiguration }}, defaultMode: 0640}}
-        # Private keys, so not world-readable. 0640 with the fsGroup above. §13.2.
+        # Private keys, so not world-readable. 0640 with the pod's fsGroup. §13.2.
         - {name: client-certificates, secret: {secretName: {{ .Values.secrets.clientCertificates }}, defaultMode: 0640}}
         - {name: data, emptyDir: {}}
         {{- if or (include "apchi.hasCaBundle" .) (include "apchi.hasTruststore" .) }}

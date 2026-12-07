@@ -482,17 +482,17 @@ class RealKubernetes:
         mounts by mountPath, so re-applying the same mount changes nothing -- and a
         template that does not change triggers no rollout.
 
-        The file is restricted to the owning group **only where the deployment declares an
-        `fsGroup`**, and that condition is the whole care here. These files can carry
-        credentials -- a raw file can hold anything an Admin writes into it -- so a
-        world-readable one is worth closing. But a Secret file is root-owned, so 0640 without a
-        group that Trino belongs to is a file Trino cannot read, and a configuration file Trino
-        cannot read is a coordinator that will not start. On a
-        deployment with no `fsGroup` the mode is left alone: Apchi does not own that pod
-        template, and hardening a file into an outage is worse than the exposure.
+        The file is restricted to the owning group **only where the pods have an `fsGroup`**,
+        and that condition is the whole care here. These files can carry credentials -- a raw
+        file can hold anything an Admin writes into it -- so a world-readable one is worth
+        closing. But a Secret file is root-owned, so 0640 without a group that Trino belongs to
+        is a file Trino cannot read, and a configuration file Trino cannot read is a
+        coordinator that will not start. Where no group is known the mode is left alone: Apchi
+        does not own that pod template, and hardening a file into an outage is worse than the
+        exposure.
         """
         secret_volume: dict[str, Any] = {"secretName": secret}
-        if await self._fs_group(deployment) is not None:
+        if await self._has_group(deployment):
             secret_volume["defaultMode"] = CREDENTIAL_FILE_MODE
         await self._patch_deployment(
             deployment,
@@ -529,6 +529,19 @@ class RealKubernetes:
         spec = await self.deployment_pod_spec(deployment)
         group = (spec.get("securityContext") or {}).get("fsGroup")
         return int(group) if group is not None else None
+
+    async def _has_group(self, deployment: str) -> bool:
+        """Whether the pods have an `fsGroup`, from their template or from admission.
+
+        OpenShift's restricted-v2 gives a pod whose template sets none the namespace's group
+        when it admits it (#337), so a template with no group is not a pod with none. Every
+        pod has to have one, because a pod without would be one that cannot read the file,
+        and no pods is no evidence.
+        """
+        if await self._fs_group(deployment) is not None:
+            return True
+        groups = await self.admitted_fs_groups(deployment)
+        return bool(groups) and all(group is not None for group in groups)
 
     async def unmount_secret_files(
         self, deployment: str, container: str, volume: str, paths: Sequence[str], drop_volume: bool
