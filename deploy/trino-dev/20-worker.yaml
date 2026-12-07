@@ -28,7 +28,8 @@ spec:
         app.kubernetes.io/component: worker
     spec:
       # The group that owns the certificate volume. Without it the 0640 below is root:root
-      # and the `trino` user cannot read the keys a connector presents outward.
+      # and the `trino` user cannot read the keys a connector presents outward. None under
+      # restrictedPodSecurity, where the platform gives the pod the namespace's.
       securityContext:
         fsGroup: 1000
       # Long enough for the drain below to finish: Trino waits its grace period for the

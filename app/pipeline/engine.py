@@ -184,7 +184,11 @@ class Engine:
                 await self._kubernetes.deployment_pod_spec(member.coordinator_deployment_name)
             )
             await preconditions.check(
-                self._kubernetes, spec, self._settings, member.worker_deployment_name
+                self._kubernetes,
+                spec,
+                self._settings,
+                member.worker_deployment_name,
+                member.coordinator_deployment_name,
             )
 
     async def apply(self, member: str) -> None:

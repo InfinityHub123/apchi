@@ -108,6 +108,29 @@ def test_the_https_shape_hardens_its_extra_initcontainer_too() -> None:
     assert any("join-https-keystore" in name for name in names), names
 
 
+def test_under_restricted_pod_security_no_pod_pins_a_group_and_every_key_stays_0640() -> None:
+    """restricted-v2 refuses any fsGroup but the namespace's and gives a pod that sets none that
+    one, so the chart sets none -- trino.fsGroup's default of 1000 included -- and the
+    credentials stay group-readable only (#337)."""
+    documents = _render(
+        "--set",
+        "restrictedPodSecurity=true",
+        "--set",
+        "mongodb.uri=mongodb://mongo:27017/?authMechanism=MONGODB-X509",
+        "--set",
+        "mongodb.tls.existingSecret=apchi-mongo-tls",
+    )
+
+    for document in documents:
+        if document["kind"] != "Deployment":
+            continue
+        spec = document["spec"]["template"]["spec"]
+        assert "fsGroup" not in spec.get("securityContext", {}), document["metadata"]["name"]
+        for volume in spec.get("volumes", []):
+            mode = volume.get("secret", {}).get("defaultMode")
+            assert mode is None or mode & 0o007 == 0, (document["metadata"]["name"], volume)
+
+
 def test_the_validation_pod_apchi_builds_is_restricted() -> None:
     """Apchi creates this one itself, so no chart value could fix it: a namespace enforcing the
     restricted level would refuse it, and every Validation fail before Trino had run."""

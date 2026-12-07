@@ -420,11 +420,11 @@ trino:
   # That is also exactly what libpq accepts for a root-owned key file, and what it refuses
   # a world-readable one for. See §13.2.
   #
-  # On OpenShift's restricted-v2 it has to be a group the namespace allows -- the first of
-  # its `openshift.io/sa.scc.supplemental-groups` annotation -- or the pod is refused; 1000
-  # is far below any range OpenShift allocates. null renders none and lets the platform
-  # choose, which Apchi accepts only with `restrictedPodSecurity`, because a 0640 credential
-  # is then unreadable and has to be 0644.
+  # On OpenShift set restrictedPodSecurity instead, and this is not rendered: restricted-v2
+  # refuses any fsGroup but the namespace's -- the first of its
+  # `openshift.io/sa.scc.supplemental-groups` annotation -- and gives a pod that sets none
+  # exactly that one, so the credentials stay 0640 and readable. null renders none anywhere
+  # else too, which Apchi accepts only if the pods it finds were given a group regardless.
   fsGroup: 1000
 
   # The uid the image's `trino` user has. Stated because the image names its user rather than
@@ -434,20 +434,21 @@ trino:
   runAsUser: 1000
 
 
-# Set on a cluster that forbids pinning fsGroup and assigns each pod an arbitrary uid:
-# OpenShift's restricted-v2 SCC. Three things change, all because a mounted file can then
-# reach the process only by being world-readable:
+# Set on OpenShift's restricted-v2 SCC, which refuses any fsGroup but the namespace's and runs
+# each pod as an arbitrary uid. It gives a pod that sets no fsGroup the namespace's own, at
+# admission (the SCC's MustRunAs strategy), so no pod here sets one:
 #
-# - Apchi's own pod renders no fsGroup and mounts its credentials 0644, ignoring
-#   pod.fsGroup and pod.credentialFileMode.
-# - The Validation pod Apchi creates carries no fsGroup either, and gets a writable
-#   /data/trino. Give it limits under validation.resources if your cluster requires them.
-# - Apchi accepts 0644 credential mounts on the Trino pods, where it otherwise refuses
-#   anything looser than 0640 with an fsGroup. It still refuses a writable one.
+# - Apchi's own pod, the Trino pods and the Validation pod Apchi creates render no fsGroup,
+#   ignoring pod.fsGroup and trino.fsGroup. Their credentials stay 0640, readable through
+#   the group the platform gives them.
+# - The Validation pod gets a writable /data/trino, which the image's own belongs to uid 1000.
+#   Give it limits under validation.resources if your cluster requires them.
+# - The Trino pods run as the platform's uid rather than trino.runAsUser.
 #
-# The rest of restricted-v2's security context -- runAsNonRoot, the seccomp profile, the
-# dropped capabilities, the uid -- the platform adds to every pod itself, and the image runs
-# as any uid. This setting only decides fsGroup and file modes.
+# Before an Apply Apchi reads the fsGroup of the pods the platform admitted, and refuses one
+# without a group -- an SCC that assigns none leaves Trino unable to read its keys. The rest of
+# restricted-v2's security context -- runAsNonRoot, the seccomp profile, the dropped
+# capabilities -- the platform adds to every pod itself.
 restrictedPodSecurity: false
 
 # Who may reach Trino's pods. On by default, because with trino.https.enabled it is what keeps the coordinator's HTTP port -- which trusts the user name a client sends, and is

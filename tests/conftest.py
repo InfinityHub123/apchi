@@ -299,6 +299,10 @@ class FakeKubernetes:
         #: described an exposed key on the coordinator by editing one spec would otherwise
         #: be describing it on both.
         self.worker_pod_spec: dict[str, Any] | None = healthy_worker_pod_spec()
+        #: The fsGroup each Deployment's pods were admitted with, where a test makes it
+        #: differ from the template's -- as OpenShift does, giving a pod with none its
+        #: namespace's. Unset, a pod is admitted as its template says, as on Kubernetes.
+        self.admitted: dict[str, list[int | None]] = {}
         #: Each Deployment's strategy, where a test sets one other than RollingUpdate.
         self.strategies: dict[str, str] = {}
         self.pods: dict[str, dict[str, Any]] = {}
@@ -398,6 +402,12 @@ class FakeKubernetes:
         if _is_worker(deployment):
             return self.worker_pod_spec
         return self.pod_spec
+
+    async def admitted_fs_groups(self, deployment: str) -> list[int | None]:
+        if deployment in self.admitted:
+            return self.admitted[deployment]
+        spec = self.worker_pod_spec if _is_worker(deployment) else self.pod_spec
+        return [((spec or {}).get("securityContext") or {}).get("fsGroup")]
 
     async def restart_deployment(self, deployment: str, reason: str, checksum: str) -> None:
         """Records the restart, and optionally performs one.

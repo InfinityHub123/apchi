@@ -80,6 +80,9 @@ HTTPS_VALUES = VALUES + (
 )
 #: The same, with the client CA from a Secret of its own rather than the server certificate's.
 CLIENT_CA_VALUES = HTTPS_VALUES + ("--set", "trino.https.clientCa.existingSecret=client-ca")
+#: OpenShift's restricted-v2: no fsGroup on Trino's pods, which the platform assigns at
+#: admission, and their credentials still 0640 (#337).
+RESTRICTED_VALUES = VALUES + ("--set", "restrictedPodSecurity=true")
 RELEASE = "check"
 
 
@@ -107,6 +110,10 @@ class _Cluster:
         the credential precondition reads both roles (#184), and a chart whose worker leaks
         keys should fail here rather than on somebody's first Apply."""
         return self._pod_specs.get(deployment)
+
+    async def admitted_fs_groups(self, deployment: str) -> list[int | None]:
+        """No pod has been admitted from a rendered chart."""
+        return []
 
     def __getattr__(self, name: str) -> Any:
         raise AssertionError(f"the preconditions must not reach the Cluster for {name!r}")
@@ -170,7 +177,9 @@ def _name_disagreements(documents: list[dict[str, Any]]) -> list[str]:
 CREDENTIAL_VOLUMES = ("catalog-seed", "client-certificates", "server-config")
 
 
-def _permission_problems(documents: list[dict[str, Any]]) -> list[str]:
+def _permission_problems(
+    documents: list[dict[str, Any]], platform_assigns_group: bool
+) -> list[str]:
     """Whether every pod mounting credentials restricts them, and can still read them.
 
     Both halves, because each is useless alone: without `defaultMode` the kubelet writes
@@ -184,6 +193,9 @@ def _permission_problems(documents: list[dict[str, Any]]) -> list[str]:
     server fills `defaultMode` in with 0644, so a pod template read back from a live cluster
     never shows the absent case. And it needs no cluster, so a chart that would leak keys
     fails CI rather than the first Apply after someone installs it.
+
+    Under restrictedPodSecurity the pod has to set no fsGroup at all: OpenShift's restricted-v2
+    refuses any but the namespace's and gives a pod that sets none exactly that one (#337).
     """
     problems: list[str] = []
     for document in documents:
@@ -197,7 +209,14 @@ def _permission_problems(documents: list[dict[str, Any]]) -> list[str]:
         carries = [volume for volume in CREDENTIAL_VOLUMES if volume in volumes]
         if not carries:
             continue
-        if (spec.get("securityContext") or {}).get("fsGroup") != TRINO_GROUP:
+        group = (spec.get("securityContext") or {}).get("fsGroup")
+        if platform_assigns_group and group is not None:
+            problems.append(
+                f"{name} pins securityContext.fsGroup {group} under restrictedPodSecurity, "
+                f"which restricted-v2 refuses unless it is the namespace's -- the one it gives "
+                f"a pod that sets none"
+            )
+        elif not platform_assigns_group and group != TRINO_GROUP:
             problems.append(
                 f"{name} mounts {', '.join(carries)} without "
                 f"securityContext.fsGroup: {TRINO_GROUP}, so a restricted file would not be "
@@ -258,7 +277,14 @@ def _apchi_settings(documents: list[dict[str, Any]]) -> Settings:
 
 
 def main() -> int:
-    for values in (VALUES, INSECURE_VALUES, TRUST_VALUES, HTTPS_VALUES, CLIENT_CA_VALUES):
+    for values in (
+        VALUES,
+        INSECURE_VALUES,
+        TRUST_VALUES,
+        HTTPS_VALUES,
+        CLIENT_CA_VALUES,
+        RESTRICTED_VALUES,
+    ):
         if failed := _check(values):
             return failed
     return 0
@@ -284,7 +310,7 @@ def _check(values: tuple[str, ...]) -> int:
             print(f"  - {problem}", file=sys.stderr)
         return 1
 
-    exposed = _permission_problems(documents)
+    exposed = _permission_problems(documents, "restrictedPodSecurity=true" in values)
     if exposed:
         print("The chart would expose credentials on disk:", file=sys.stderr)
         for problem in exposed:
