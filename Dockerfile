@@ -31,9 +31,9 @@ COPY --from=build --chown=10001:0 /src /src
 ENV PATH="/src/.venv/bin:$PATH"
 USER 10001
 WORKDIR /src
-EXPOSE 8000
+EXPOSE 8000 8443
 
 # One worker. An Apply is in-process state -- the runner holds the task and the
 # Candidate lock -- so a second worker would run a second pipeline against the
 # same Cluster. §22.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "app.serve"]

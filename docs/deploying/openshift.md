@@ -95,7 +95,17 @@ trino:
   https: {existingSecret: trino-server-tls}
 ```
 
-Apchi's Route is `edge` by default, on the router's certificate. Trino's has to reach its HTTPS
+Apchi's Route is `edge` by default, on the router's certificate. Where that certificate does not
+cover Apchi's host -- a router's wildcard is one label deep -- have Apchi serve its own and pass
+it through:
+
+```yaml
+https: {enabled: true, existingSecret: apchi-tls}
+expose:
+  apchi: {host: apchi.apps.example.com, termination: passthrough}
+```
+
+Trino's has to reach its HTTPS
 port, the default: `passthrough` carries a client's
 certificate to Trino, and `reencrypt` ends it at the router, which suits password sign-in only.
 `edge` is refused, because it would reach the HTTP port, which trusts the user name it is sent.

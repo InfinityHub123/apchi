@@ -230,6 +230,24 @@ def test_every_section_validates_and_applies_in_one_go(api: httpx.Client) -> Non
     assert _apply(api, "/admin/applies")["stage"] == "succeeded"
 
 
+def test_apchi_serves_https_with_its_own_certificate_beside_http() -> None:
+    """What a Route passes TLS through to (#339): the certificate from https.existingSecret,
+    verified against the CA that issued it, on its own port while HTTP keeps serving."""
+    forward = _forward("svc/apchi", "18001:8443")
+    try:
+        with httpx.Client(verify=str(WORK / "ca.crt"), timeout=30) as client:
+            health = client.get("https://localhost:18001/api/v1/health")
+    finally:
+        forward.terminate()
+    assert health.status_code == 200, health.text
+    with httpx.Client(timeout=30) as client:
+        forward = _forward("svc/apchi", "18002:8000")
+        try:
+            assert client.get("http://127.0.0.1:18002/api/v1/health").status_code == 200
+        finally:
+            forward.terminate()
+
+
 def test_a_certificate_becomes_the_identity_the_mapping_derives() -> None:
     with _Https() as https:
         for person in ("alice", "bob", "carol"):

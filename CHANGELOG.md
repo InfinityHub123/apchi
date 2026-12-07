@@ -20,6 +20,15 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+`trino.https.clientCa` takes the CA client certificates are checked against from a Secret or
+ConfigMap of its own, for an issuer that keeps only the server's certificate in
+`trino.https.existingSecret` (#338). Unset, `clientCaKey` works as before.
+
+Apchi can serve HTTPS itself, beside HTTP (`https.enabled`), so its Route or Ingress can pass TLS
+through or re-encrypt it and present Apchi's own certificate (#339). The image now starts with
+`python -m app.serve`; anything that ran the image with its own `uvicorn` command still works, and
+gets HTTP only.
+
 Under `restrictedPodSecurity` credentials stay `0640`, and no pod pins an `fsGroup` -- Trino's
 included, so `trino.fsGroup`'s default no longer has to be set to `null` on OpenShift (#337).
 `restricted-v2` gives a pod that sets none the namespace's group at admission, so `0644` was
@@ -27,6 +36,9 @@ never needed there. Apchi now reads the `fsGroup` of the pods the platform admit
 template sets none, and refuses a pod without one.
 
 Trino 484 is the chart's default and what every suite runs against (#334).
+
+The Validation pod pulls its image with the coordinator's `imagePullSecrets`, so it starts on a
+registry that requires authentication (#340).
 
 - Apchi writes `node.id=${ENV:HOSTNAME}` into both roles' `node.properties`. From 484 the image
   no longer names a node after its pod unless `node.properties` does, and Apchi replaces the

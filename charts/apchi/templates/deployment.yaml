@@ -26,7 +26,7 @@ spec:
       # own Service is called apchi -- so every pod gets APCHI_PORT, APCHI_SERVICE_HOST and
       # sixteen more that are not settings. Apchi tolerates them; it is simply noise.
       enableServiceLinks: false
-      {{- if and .Values.mongodb.tls.existingSecret (not .Values.restrictedPodSecurity) }}
+      {{- if and (or .Values.mongodb.tls.existingSecret .Values.https.enabled) (not .Values.restrictedPodSecurity) }}
       # A Secret volume's files are root-owned whatever their mode, so a key restricted to
       # 0640 is unreadable to uid 10001 without this. Only rendered when something is
       # mounted: an fsGroup on a pod with no volumes changes nothing and would still cost
@@ -46,6 +46,10 @@ spec:
           ports:
             - containerPort: 8000
               name: http
+            {{- if .Values.https.enabled }}
+            - containerPort: {{ .Values.https.port }}
+              name: https
+            {{- end }}
           env:
             - name: APCHI_AUTH_MODE
               value: {{ .Values.auth.mode | quote }}
@@ -115,6 +119,14 @@ spec:
               value: "/etc/pki/tls/certs/ca-bundle.crt"
             - name: APCHI_VALIDATION_CA_BUNDLE
               value: {{ include "apchi.validationCaBundle" . | quote }}
+            {{- end }}
+            {{- if .Values.https.enabled }}
+            - name: APCHI_HTTPS_PORT
+              value: {{ .Values.https.port | quote }}
+            - name: APCHI_HTTPS_CERTIFICATE_FILE
+              value: /etc/apchi-https/certificate.pem
+            - name: APCHI_HTTPS_KEY_FILE
+              value: /etc/apchi-https/key.pem
             {{- end }}
             - name: APCHI_MONGO_URI
               value: {{ include "apchi.mongoUri" . | quote }}
@@ -281,7 +293,7 @@ spec:
           {{- with .Values.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if or .Values.mongodb.tls.existingSecret (include "apchi.hasCaBundle" .) }}
+          {{- if or .Values.mongodb.tls.existingSecret (include "apchi.hasCaBundle" .) .Values.https.enabled }}
           volumeMounts:
             {{- include "apchi.trustMounts" (dict "root" $ "java" false) | trim | nindent 12 }}
             {{- if .Values.mongodb.tls.existingSecret }}
@@ -289,10 +301,25 @@ spec:
               mountPath: {{ .Values.mongodb.tls.mountPath | quote }}
               readOnly: true
             {{- end }}
+            {{- if .Values.https.enabled }}
+            - name: https
+              mountPath: /etc/apchi-https
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if or .Values.mongodb.tls.existingSecret (include "apchi.hasCaBundle" .) }}
+      {{- if or .Values.mongodb.tls.existingSecret (include "apchi.hasCaBundle" .) .Values.https.enabled }}
       volumes:
         {{- include "apchi.trustVolumes" (dict "root" $ "java" false) | trim | nindent 8 }}
+        {{- if .Values.https.enabled }}
+        # The private key Apchi serves HTTPS with: a credential, restricted as mongo-tls is.
+        - name: https
+          secret:
+            secretName: {{ required "https.existingSecret is required when https.enabled: the certificate and key Apchi serves HTTPS with" .Values.https.existingSecret | quote }}
+            defaultMode: {{ include "apchi.credentialFileMode" . }}
+            items:
+              - {key: {{ .Values.https.certificateKey }}, path: certificate.pem}
+              - {key: {{ .Values.https.keyKey }}, path: key.pem}
+        {{- end }}
         {{- if .Values.mongodb.tls.existingSecret }}
         - name: mongo-tls
           secret:

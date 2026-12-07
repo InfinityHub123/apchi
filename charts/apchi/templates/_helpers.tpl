@@ -268,6 +268,18 @@ What every pod trusts. Both optional: unset renders nothing at all. Each pod tha
 mounts them at the same two paths, which are also Apchi's own constants (app.config), so the
 Validation pod Apchi creates matches.
 */}}
+{{/*
+Whether Trino's client CA comes from a Secret or ConfigMap of its own rather than from the
+server certificate's Secret.
+*/}}
+{{- define "trino.ownClientCa" -}}
+{{- $s := .Values.trino.https.clientCa | default dict -}}
+{{- if and $s.existingSecret $s.configMap -}}
+{{- fail "trino.https.clientCa: set existingSecret or configMap, not both" -}}
+{{- end -}}
+{{- if or $s.existingSecret $s.configMap -}}true{{- end -}}
+{{- end -}}
+
 {{- define "apchi.hasCaBundle" -}}
 {{- $s := .Values.caBundle -}}
 {{- if and $s.existingSecret $s.configMap -}}
@@ -460,7 +472,7 @@ takes the name a client sends and is kept to the namespace. */ -}}
 {{- if eq .component "trino" -}}
 {{- fail (printf "expose.trino.termination %s sends TLS to the pod: set trino.https.enabled and trino.https.existingSecret, or use edge." $termination) -}}
 {{- else -}}
-{{- fail (printf "expose.%s.termination %s sends TLS to the pod, and %s serves only plain HTTP. Use edge." .component $termination .component) -}}
+{{- fail (printf "expose.%s.termination %s sends TLS to the pod: set https.enabled and https.existingSecret, or use edge." .component $termination) -}}
 {{- end -}}
 {{- end -}}
 {{- $port := ternary "http" "https" (eq $termination "edge") -}}

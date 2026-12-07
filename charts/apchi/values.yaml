@@ -116,6 +116,23 @@ candidateMaxBytes: 15728640
 service:
   type: ClusterIP
   port: 8000
+  # Apchi's HTTPS, when https.enabled.
+  httpsPort: 8443
+
+# Apchi serving HTTPS itself, on its own port beside HTTP: for a Route or Ingress that passes
+# TLS through to Apchi or re-encrypts it (expose.apchi.termination), so the certificate a
+# browser sees can be yours rather than the router's. HTTP stays, for the probes and for
+# whatever reaches Apchi from inside the namespace.
+#
+# existingSecret is yours to provide, the certificate and its key apart, as cert-manager
+# writes them. Apchi reads them once, at startup: a renewed certificate takes effect when the
+# pod restarts.
+https:
+  enabled: false
+  port: 8443
+  existingSecret: ""
+  certificateKey: tls.crt
+  keyKey: tls.key
 
 # Apchi and Trino reached from outside the cluster: a Route on OpenShift, an Ingress anywhere
 # else. Each is created only when its host is set, and there is no default host.
@@ -135,11 +152,16 @@ expose:
     controller: ""  # nginx | haproxy | ""
   apchi:
     host: ""
-    # edge only: Apchi serves plain HTTP, so there is no TLS for a router to pass through.
+    # edge | passthrough | reencrypt. edge reaches Apchi's HTTP port and presents the router's
+    # certificate; passthrough and reencrypt reach its HTTPS port and need https.enabled.
+    # passthrough presents Apchi's own certificate, which is how a host the router's default
+    # certificate does not cover gets one that verifies.
     termination: edge
     # Ingress with edge: the Secret holding the certificate the controller presents. Empty
     # uses the controller's default certificate. A Route uses the router's.
     tlsSecret: ""
+    # A Route with reencrypt: the CA that signed Apchi's certificate, as for expose.trino.
+    destinationCACertificate: ""
     annotations: {}
   trino:
     # Each cluster's host. {cluster} stands for its letter (a, b, c; a when there is one):
@@ -363,6 +385,17 @@ trino:
     # whatever the methods are, because the chart cannot know which an Admin will choose.
     # cert-manager writes the issuer's CA into the same Secret as ca.crt.
     clientCaKey: ca.crt
+    # Or from a Secret or ConfigMap of its own, for an issuer that keeps only the server's
+    # certificate in existingSecret: set one of the two, and clientCaKey is not read.
+    #
+    # Whoever this CA signs for can sign in, as whatever the Certificate Mapping makes of the
+    # certificate's name. So not OpenShift's injected trusted-CA bundle, nor any bundle of
+    # public roots: Trino would accept a certificate any of them issued. The CA that issues
+    # your users' certificates, and ideally only that.
+    clientCa:
+      existingSecret: ""
+      configMap: ""
+      key: ca.crt
 
   # How often Trino re-reads the access-control rules. Not optional: without it the rules
   # are read once at startup, and Apchi would report a permission change the Cluster never
