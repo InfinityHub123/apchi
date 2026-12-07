@@ -138,6 +138,8 @@ class KubernetesAdapter(Protocol):
 
     async def deployment_pod_spec_if_present(self, deployment: str) -> dict[str, Any] | None: ...
 
+    async def admitted_fs_groups(self, deployment: str) -> list[int | None]: ...
+
     async def create_pod(self, manifest: dict[str, Any]) -> None: ...
 
     async def create_secret(
@@ -659,6 +661,23 @@ class RealKubernetes:
         except ApiException as exc:
             if exc.status != 404:
                 raise
+
+    async def admitted_fs_groups(self, deployment: str) -> list[int | None]:
+        """The fsGroup of each pod the Deployment has, as the API server admitted it.
+
+        Not the template's: OpenShift's restricted-v2 gives a pod that sets none the
+        namespace's group at admission, on the Pod and never on its Deployment, so the
+        template says nothing about whether a credential the pod mounts 0640 is readable.
+        """
+        dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
+        selector = ",".join(f"{k}={v}" for k, v in (dep.spec.selector.match_labels or {}).items())
+        pods = await self._call(
+            self._core.list_namespaced_pod, self._namespace, label_selector=selector
+        )
+        return [
+            pod.spec.security_context.fs_group if pod.spec.security_context else None
+            for pod in pods.items
+        ]
 
     async def delete_pods(self, label_selector: str) -> list[str]:
         pods = await self._call(

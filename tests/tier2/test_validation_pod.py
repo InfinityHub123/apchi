@@ -255,10 +255,9 @@ async def test_a_credential_file_in_the_probe_is_not_world_readable(
         await real_kubernetes.delete_secret(name)
 
     mode, ownership = described[0], described[1]
-    # World-readable where the platform forbids an fsGroup: the arbitrary uid is in no group
-    # the file could be given, so it is the only mode that reads at all.
-    expected = 0o644 if Settings().restricted_pod_security else CREDENTIAL_FILE_MODE
-    assert mode == f"{expected:o}", f"{path} is {mode}, not {expected:o}"
+    # Restricted on every platform: where restricted-v2 forbids Apchi an fsGroup it gives the
+    # pod the namespace's, and the file is that group's (#337).
+    assert mode == f"{CREDENTIAL_FILE_MODE:o}", f"{path} is {mode}, not {CREDENTIAL_FILE_MODE:o}"
     # Root-owned and group-trino is the shape the mode above depends on: libpq allows
     # group-read only for a file owned by root, and Trino reads it through the group.
     assert ownership.startswith("root:"), ownership

@@ -36,6 +36,8 @@ leaf() {
 leaf trino "/CN=trino" serverAuth \
   "DNS:trino,DNS:trino.$NAMESPACE.svc,DNS:trino.$NAMESPACE.svc.cluster.local,DNS:localhost,IP:127.0.0.1"
 leaf postgres "/CN=postgres" serverAuth "DNS:postgres,DNS:postgres.$NAMESPACE.svc"
+# Apchi's own HTTPS (#339).
+leaf apchi "/CN=apchi" serverAuth "DNS:apchi,DNS:apchi.$NAMESPACE.svc,DNS:localhost,IP:127.0.0.1"
 leaf alice "/O=Acme/OU=finance/CN=alice" clientAuth
 leaf bob "/O=Acme/OU=analytics/CN=bob" clientAuth
 leaf carol "/O=Acme/OU=support/CN=carol" clientAuth
@@ -50,19 +52,26 @@ kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -
 k() { kubectl -n "$NAMESPACE" "$@"; }
 k create secret generic postgres-tls --from-file=server.crt=postgres.crt \
   --from-file=server.key=postgres.key --from-file=ca.crt >/dev/null
-k create secret generic trino-tls --from-file=tls.crt=trino.crt --from-file=tls.key=trino.key \
-  --from-file=ca.crt >/dev/null
+# The server's certificate alone, and the CA users' certificates are checked against apart from
+# it, as an issuer that keeps only the leaf in its Secret has it (#338).
+k create secret generic trino-tls --from-file=tls.crt=trino.crt --from-file=tls.key=trino.key >/dev/null
+k create configmap trino-client-ca --from-file=ca.crt >/dev/null
+k create secret generic apchi-tls --from-file=tls.crt=apchi.crt --from-file=tls.key=apchi.key >/dev/null
 k create secret generic operator-sections-ca --from-file=ca-bundle.crt=ca.crt >/dev/null
 k apply -f "$HERE/postgres.yaml" >/dev/null
 k rollout status deploy/postgres --timeout=300s
 
-# The chart's default shape. caBundle puts the CA at one path on every Trino pod, which is how
-# the PostgreSQL catalog verifies its server.
+# The chart's default shape, but for the client CA's source and Apchi serving HTTPS as well.
+# caBundle puts the CA at one path on every Trino pod, which is how the PostgreSQL catalog
+# verifies its server.
 helm install apchi "$ROOT/charts/apchi" -n "$NAMESPACE" \
   --set image.repository="${IMAGE%:*}" --set image.tag="${IMAGE##*:}" \
   --set mongodb.deploy=true \
   --set trino.https.existingSecret=trino-tls \
+  --set trino.https.clientCa.configMap=trino-client-ca \
   --set caBundle.existingSecret=operator-sections-ca \
+  --set https.enabled=true \
+  --set https.existingSecret=apchi-tls \
   --set trino.worker.replicas=1 \
   --set trino.worker.gracefulShutdown.gracePeriodSeconds=5 \
   --set trino.worker.terminationGracePeriodSeconds=30 \

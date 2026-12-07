@@ -162,6 +162,7 @@ def validation_manifest(
     resources: dict[str, dict[str, str | int | float]] | None = None,
     ca_bundle: MountedFile | None = None,
     truststore: Truststore | None = None,
+    image_pull_secrets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """A coordinator-only Trino and nothing else.
 
@@ -205,19 +206,19 @@ def validation_manifest(
 
     security: dict[str, Any] = {}
     if restricted:
-        # No fsGroup, which restricted-v2 refuses outside the namespace's range and assigns
-        # itself. The rest of the securityContext it demands -- the uid, runAsNonRoot,
-        # seccomp, dropped capabilities -- it adds to the pod on admission, so nothing here
-        # has to know the platform's choices.
+        # No fsGroup: restricted-v2 refuses any but the namespace's, and gives a pod that sets
+        # none exactly that one. The rest of the securityContext it demands -- the uid,
+        # runAsNonRoot, seccomp, dropped capabilities -- it adds to the pod on admission, so
+        # nothing here has to know the platform's choices.
         #
         # The image's data directory belongs to uid 1000, and under an arbitrary uid Trino
         # dies before it logs anything useful: `pid file is not writeable ... mkdir
         # /data/trino/var: permission denied`. Measured with trinodb/trino:483.
         container["volumeMounts"].append({"name": "data", "mountPath": _DATA_DIR})
         volumes.append({"name": "data", "emptyDir": {}})
-        # World-readable, because the arbitrary uid belongs to no group the file could be
-        # given. The pod has one container and lives for one Validation.
-        file_mode = 0o644
+        # Restricted all the same: restricted-v2 gives a pod that sets no fsGroup the
+        # namespace's, at admission, and the files are that group's.
+        file_mode = CREDENTIAL_FILE_MODE
     else:
         # The probe holds the same files as the Cluster, including Client Certificate
         # private keys, so it restricts them the same way -- and unlike the Cluster's pod
@@ -256,6 +257,9 @@ def validation_manifest(
             "restartPolicy": "Never",
             "activeDeadlineSeconds": deadline_seconds,
             **({"securityContext": security} if security else {}),
+            # A registry that requires authentication refuses the image without them, and the
+            # probe is no pod the chart renders: these are the coordinator's own.
+            **({"imagePullSecrets": image_pull_secrets} if image_pull_secrets else {}),
             "containers": [container],
             "volumes": volumes,
         },
@@ -335,9 +339,9 @@ async def ephemeral_trino(
     standard readiness probe uses -- rather than the pod being Running, which happens
     well before Trino is serving.
     """
-    image = await kubernetes.deployment_image(
-        settings.clusters[0].coordinator_deployment_name, settings.trino_container_name
-    )
+    coordinator = settings.clusters[0].coordinator_deployment_name
+    image = await kubernetes.deployment_image(coordinator, settings.trino_container_name)
+    pull_secrets = (await kubernetes.deployment_pod_spec(coordinator)).get("imagePullSecrets")
     name = pod_name(validation_id)
     timeout = settings.validation_timeout_seconds
 
@@ -355,6 +359,7 @@ async def ephemeral_trino(
             resources=settings.validation_resources,
             ca_bundle=settings.validation_ca_bundle,
             truststore=settings.validation_java_truststore,
+            image_pull_secrets=pull_secrets,
         )
     )
     logger.info(

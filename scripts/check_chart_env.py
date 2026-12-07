@@ -66,6 +66,11 @@ TLS_VALUES = VALUES + (
     "caBundle.existingSecret=apchi-ca",
     "--set",
     "javaTruststore.configMap=apchi-truststore",
+    # Apchi serving HTTPS itself: three more settings and a second key on its pod (#339).
+    "--set",
+    "https.enabled=true",
+    "--set",
+    "https.existingSecret=apchi-tls",
 )
 
 #: Set from the pod rather than from a value, so there is nothing to compare.
@@ -126,7 +131,7 @@ FORBIDDEN_BITS = 0o037
 #: certificates with no key in it, so it deliberately sets no mode and takes the kubelet's
 #: 0644 (#187). If it ever grew a defaultMode this number would stop matching, which is the
 #: right way round -- a surprise here is cheaper than a surprise in a cluster.
-EXPECTED_TLS_VOLUMES = 1
+EXPECTED_TLS_VOLUMES = 2
 
 
 def tls_mount_problems() -> list[str]:

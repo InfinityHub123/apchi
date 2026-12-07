@@ -29,7 +29,9 @@ spec:
     spec:
       # The group that owns Apchi's Secret volumes. Without it the 0640 below is
       # root:root, which the `trino` user cannot read -- including the seed initContainer,
-      # which runs as the image's user too. See values.yaml for the measurements.
+      # which runs as the image's user too. See values.yaml for the measurements. None under
+      # restrictedPodSecurity: restricted-v2 refuses any but the namespace's, and gives the
+      # pod that one when it asks for none.
       securityContext:
         fsGroup: 1000
       initContainers:

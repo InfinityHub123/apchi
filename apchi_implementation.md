@@ -1124,16 +1124,17 @@ root-owned key file, whose rule is `S_IWGRP | S_IXGRP | S_IRWXO` — group-write
 group-execute and any world bit, and nothing else. Group-read is allowed, and group-read is
 all Trino needs.
 
-**Where the platform forbids an `fsGroup`, the only readable mode is `0644`.** OpenShift's
-`restricted-v2` SCC refuses a pod that pins one and runs it as an arbitrary uid in no group a
-file could be given, so the table's last row cannot be built there and `0640` is unreadable.
-`restricted_pod_security` is that cluster's setting: Apchi accepts `0644` credential mounts
-on the Trino pods rather than refusing every deployment the cluster can run, builds its
-Validation pod without an `fsGroup`, and still refuses a credential that can be written or
-executed. The cost is the table's first column: every process in the pod can read the key,
-and a libpq-based client would refuse it. Trino's own JDBC connectors do not check, which is
-what makes the setting usable at all. Apchi's own pod has one container and reads each key
-once, at startup (§18), so `0644` there exposes nothing to anyone else.
+**Where the platform forbids pinning an `fsGroup`, it gives one.** OpenShift's `restricted-v2`
+SCC refuses a pod whose `fsGroup` is not the namespace's, and gives a pod that sets none exactly
+that one at admission -- its `FSGroup` strategy is `MustRunAs`, defaulting to the first group of
+the namespace's `openshift.io/sa.scc.supplemental-groups` (OpenShift's SCC documentation, 4.12
+and 4.16). So the table's last row is built there too, by the platform: under
+`restricted_pod_security` no pod pins a group, credentials stay `0640`, and the arbitrary uid
+reads them through the group it was given. The group appears on the admitted Pod and never on
+its Deployment, so Apchi judges it there: before an Apply it reads the `fsGroup` of each role's
+running pods wherever the template sets none, and refuses a pod admitted without one -- which a
+custom SCC with `RunAsAny` produces. This replaced accepting `0644` there, which rested on the
+belief that such a pod runs in no group at all (#337).
 
 **Where Apchi mounts a file itself it restricts it only if the pod declares an `fsGroup`.**
 Apchi does not own the Admin's pod template, and `event-listener.properties` — which can

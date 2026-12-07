@@ -116,6 +116,23 @@ candidateMaxBytes: 15728640
 service:
   type: ClusterIP
   port: 8000
+  # Apchi's HTTPS, when https.enabled.
+  httpsPort: 8443
+
+# Apchi serving HTTPS itself, on its own port beside HTTP: for a Route or Ingress that passes
+# TLS through to Apchi or re-encrypts it (expose.apchi.termination), so the certificate a
+# browser sees can be yours rather than the router's. HTTP stays, for the probes and for
+# whatever reaches Apchi from inside the namespace.
+#
+# existingSecret is yours to provide, the certificate and its key apart, as cert-manager
+# writes them. Apchi reads them once, at startup: a renewed certificate takes effect when the
+# pod restarts.
+https:
+  enabled: false
+  port: 8443
+  existingSecret: ""
+  certificateKey: tls.crt
+  keyKey: tls.key
 
 # Apchi and Trino reached from outside the cluster: a Route on OpenShift, an Ingress anywhere
 # else. Each is created only when its host is set, and there is no default host.
@@ -135,11 +152,16 @@ expose:
     controller: ""  # nginx | haproxy | ""
   apchi:
     host: ""
-    # edge only: Apchi serves plain HTTP, so there is no TLS for a router to pass through.
+    # edge | passthrough | reencrypt. edge reaches Apchi's HTTP port and presents the router's
+    # certificate; passthrough and reencrypt reach its HTTPS port and need https.enabled.
+    # passthrough presents Apchi's own certificate, which is how a host the router's default
+    # certificate does not cover gets one that verifies.
     termination: edge
     # Ingress with edge: the Secret holding the certificate the controller presents. Empty
     # uses the controller's default certificate. A Route uses the router's.
     tlsSecret: ""
+    # A Route with reencrypt: the CA that signed Apchi's certificate, as for expose.trino.
+    destinationCACertificate: ""
     annotations: {}
   trino:
     # Each cluster's host. {cluster} stands for its letter (a, b, c; a when there is one):
@@ -363,6 +385,17 @@ trino:
     # whatever the methods are, because the chart cannot know which an Admin will choose.
     # cert-manager writes the issuer's CA into the same Secret as ca.crt.
     clientCaKey: ca.crt
+    # Or from a Secret or ConfigMap of its own, for an issuer that keeps only the server's
+    # certificate in existingSecret: set one of the two, and clientCaKey is not read.
+    #
+    # Whoever this CA signs for can sign in, as whatever the Certificate Mapping makes of the
+    # certificate's name. So not OpenShift's injected trusted-CA bundle, nor any bundle of
+    # public roots: Trino would accept a certificate any of them issued. The CA that issues
+    # your users' certificates, and ideally only that.
+    clientCa:
+      existingSecret: ""
+      configMap: ""
+      key: ca.crt
 
   # How often Trino re-reads the access-control rules. Not optional: without it the rules
   # are read once at startup, and Apchi would report a permission change the Cluster never
@@ -387,11 +420,11 @@ trino:
   # That is also exactly what libpq accepts for a root-owned key file, and what it refuses
   # a world-readable one for. See §13.2.
   #
-  # On OpenShift's restricted-v2 it has to be a group the namespace allows -- the first of
-  # its `openshift.io/sa.scc.supplemental-groups` annotation -- or the pod is refused; 1000
-  # is far below any range OpenShift allocates. null renders none and lets the platform
-  # choose, which Apchi accepts only with `restrictedPodSecurity`, because a 0640 credential
-  # is then unreadable and has to be 0644.
+  # On OpenShift set restrictedPodSecurity instead, and this is not rendered: restricted-v2
+  # refuses any fsGroup but the namespace's -- the first of its
+  # `openshift.io/sa.scc.supplemental-groups` annotation -- and gives a pod that sets none
+  # exactly that one, so the credentials stay 0640 and readable. null renders none anywhere
+  # else too, which Apchi accepts only if the pods it finds were given a group regardless.
   fsGroup: 1000
 
   # The uid the image's `trino` user has. Stated because the image names its user rather than
@@ -401,20 +434,21 @@ trino:
   runAsUser: 1000
 
 
-# Set on a cluster that forbids pinning fsGroup and assigns each pod an arbitrary uid:
-# OpenShift's restricted-v2 SCC. Three things change, all because a mounted file can then
-# reach the process only by being world-readable:
+# Set on OpenShift's restricted-v2 SCC, which refuses any fsGroup but the namespace's and runs
+# each pod as an arbitrary uid. It gives a pod that sets no fsGroup the namespace's own, at
+# admission (the SCC's MustRunAs strategy), so no pod here sets one:
 #
-# - Apchi's own pod renders no fsGroup and mounts its credentials 0644, ignoring
-#   pod.fsGroup and pod.credentialFileMode.
-# - The Validation pod Apchi creates carries no fsGroup either, and gets a writable
-#   /data/trino. Give it limits under validation.resources if your cluster requires them.
-# - Apchi accepts 0644 credential mounts on the Trino pods, where it otherwise refuses
-#   anything looser than 0640 with an fsGroup. It still refuses a writable one.
+# - Apchi's own pod, the Trino pods and the Validation pod Apchi creates render no fsGroup,
+#   ignoring pod.fsGroup and trino.fsGroup. Their credentials stay 0640, readable through
+#   the group the platform gives them.
+# - The Validation pod gets a writable /data/trino, which the image's own belongs to uid 1000.
+#   Give it limits under validation.resources if your cluster requires them.
+# - The Trino pods run as the platform's uid rather than trino.runAsUser.
 #
-# The rest of restricted-v2's security context -- runAsNonRoot, the seccomp profile, the
-# dropped capabilities, the uid -- the platform adds to every pod itself, and the image runs
-# as any uid. This setting only decides fsGroup and file modes.
+# Before an Apply Apchi reads the fsGroup of the pods the platform admitted, and refuses one
+# without a group -- an SCC that assigns none leaves Trino unable to read its keys. The rest of
+# restricted-v2's security context -- runAsNonRoot, the seccomp profile, the dropped
+# capabilities -- the platform adds to every pod itself.
 restrictedPodSecurity: false
 
 # Who may reach Trino's pods. On by default, because with trino.https.enabled it is what keeps the coordinator's HTTP port -- which trusts the user name a client sends, and is
