@@ -363,6 +363,17 @@ trino:
     # whatever the methods are, because the chart cannot know which an Admin will choose.
     # cert-manager writes the issuer's CA into the same Secret as ca.crt.
     clientCaKey: ca.crt
+    # Or from a Secret or ConfigMap of its own, for an issuer that keeps only the server's
+    # certificate in existingSecret: set one of the two, and clientCaKey is not read.
+    #
+    # Whoever this CA signs for can sign in, as whatever the Certificate Mapping makes of the
+    # certificate's name. So not OpenShift's injected trusted-CA bundle, nor any bundle of
+    # public roots: Trino would accept a certificate any of them issued. The CA that issues
+    # your users' certificates, and ideally only that.
+    clientCa:
+      existingSecret: ""
+      configMap: ""
+      key: ca.crt
 
   # How often Trino re-reads the access-control rules. Not optional: without it the rules
   # are read once at startup, and Apchi would report a permission change the Cluster never

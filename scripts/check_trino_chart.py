@@ -78,6 +78,8 @@ HTTPS_VALUES = VALUES + (
     "--set",
     "expose.trino.termination=passthrough",
 )
+#: The same, with the client CA from a Secret of its own rather than the server certificate's.
+CLIENT_CA_VALUES = HTTPS_VALUES + ("--set", "trino.https.clientCa.existingSecret=client-ca")
 RELEASE = "check"
 
 
@@ -127,7 +129,7 @@ def _apchi_secrets(settings: Settings) -> dict[str, dict[str, str]]:
 #: Volumes holding what the operator names in values rather than what the chart creates: what
 #: every pod trusts, and the certificate Trino serves HTTPS with. Their Secrets are the
 #: operator's, so they are not expected among the chart's own.
-OPERATORS_OWN = ("ca-bundle", "java-truststore", "https-source")
+OPERATORS_OWN = ("ca-bundle", "java-truststore", "https-source", "https-client-ca")
 
 
 def _name_disagreements(documents: list[dict[str, Any]]) -> list[str]:
@@ -256,7 +258,7 @@ def _apchi_settings(documents: list[dict[str, Any]]) -> Settings:
 
 
 def main() -> int:
-    for values in (VALUES, INSECURE_VALUES, TRUST_VALUES, HTTPS_VALUES):
+    for values in (VALUES, INSECURE_VALUES, TRUST_VALUES, HTTPS_VALUES, CLIENT_CA_VALUES):
         if failed := _check(values):
             return failed
     return 0
