@@ -162,6 +162,7 @@ def validation_manifest(
     resources: dict[str, dict[str, str | int | float]] | None = None,
     ca_bundle: MountedFile | None = None,
     truststore: Truststore | None = None,
+    image_pull_secrets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """A coordinator-only Trino and nothing else.
 
@@ -256,6 +257,9 @@ def validation_manifest(
             "restartPolicy": "Never",
             "activeDeadlineSeconds": deadline_seconds,
             **({"securityContext": security} if security else {}),
+            # A registry that requires authentication refuses the image without them, and the
+            # probe is no pod the chart renders: these are the coordinator's own.
+            **({"imagePullSecrets": image_pull_secrets} if image_pull_secrets else {}),
             "containers": [container],
             "volumes": volumes,
         },
@@ -335,9 +339,9 @@ async def ephemeral_trino(
     standard readiness probe uses -- rather than the pod being Running, which happens
     well before Trino is serving.
     """
-    image = await kubernetes.deployment_image(
-        settings.clusters[0].coordinator_deployment_name, settings.trino_container_name
-    )
+    coordinator = settings.clusters[0].coordinator_deployment_name
+    image = await kubernetes.deployment_image(coordinator, settings.trino_container_name)
+    pull_secrets = (await kubernetes.deployment_pod_spec(coordinator)).get("imagePullSecrets")
     name = pod_name(validation_id)
     timeout = settings.validation_timeout_seconds
 
@@ -355,6 +359,7 @@ async def ephemeral_trino(
             resources=settings.validation_resources,
             ca_bundle=settings.validation_ca_bundle,
             truststore=settings.validation_java_truststore,
+            image_pull_secrets=pull_secrets,
         )
     )
     logger.info(

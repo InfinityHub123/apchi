@@ -26,6 +26,9 @@ ConfigMap of its own, for an issuer that keeps only the server's certificate in
 
 Trino 484 is the chart's default and what every suite runs against (#334).
 
+The Validation pod pulls its image with the coordinator's `imagePullSecrets`, so it starts on a
+registry that requires authentication (#340).
+
 - Apchi writes `node.id=${ENV:HOSTNAME}` into both roles' `node.properties`. From 484 the image
   no longer names a node after its pod unless `node.properties` does, and Apchi replaces the
   image's copy; without the line every node would be a new random id on every start. It works
