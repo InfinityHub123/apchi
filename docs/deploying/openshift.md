@@ -5,23 +5,26 @@ What Apchi needs on a cluster that runs OpenShift's `restricted-v2` SCC.
 ## What such a cluster does
 
 - **It runs every pod as an arbitrary uid** and ignores the image's `USER`.
-- **It refuses an `fsGroup` outside the namespace's range.** Trino's own group, 1000, is far
-  below any range OpenShift allocates.
+- **It refuses any `fsGroup` but the namespace's, and gives a pod that sets none exactly that
+  one.** The namespace's is the first group of its `openshift.io/sa.scc.supplemental-groups`
+  annotation; Trino's own group, 1000, is far below any range OpenShift allocates. The group is
+  given at admission, to the Pod, and never shows on its Deployment.
 - **It adds the rest of the security context itself:** `runAsNonRoot`, the seccomp profile,
   the dropped capabilities. Nothing in Apchi's chart sets them.
 - **Some fleets add a resource policy:** requests and limits on every container. Every
   container the chart renders takes them as a value, and renders none when it is unset.
 
-A consequence worth knowing first: the kubelet ORs `0440` into the mode of every file on a
-read-only Secret volume, and without an `fsGroup` the arbitrary uid is in no group the file
-belongs to. So **a mounted credential is then readable only if it is world-readable**.
+A consequence worth knowing first: a mounted credential is `0640`, owned by root and by the pod's
+`fsGroup`, and the arbitrary uid reads it through that group. So the chart pins no `fsGroup`
+under `restrictedPodSecurity` and leaves it to the platform -- and before every Apply Apchi reads
+the group the running pods were admitted with, refusing a pod that has none rather than letting
+Trino start without its keys. A custom SCC whose `fsGroup` is `RunAsAny` assigns none.
 
 ## Apchi
 
 ```yaml
-# Apchi's pod renders no fsGroup and mounts its credentials 0644; the Validation pod it
-# creates gets no fsGroup and a writable /data/trino; and Apchi accepts 0644 credential
-# mounts on the Trino pods instead of refusing them.
+# No pod pins an fsGroup -- Apchi's, Trino's, or the Validation pod Apchi creates -- and the
+# platform gives each the namespace's. Credentials stay 0640.
 restrictedPodSecurity: true
 
 resources:
@@ -65,14 +68,11 @@ is not built for a restricted cluster: point `mongodb.uri` at your own.
 
 The chart sets `node.data-dir=/data/trino` and mounts a writable volume there on both roles,
 because the launcher writes its pid file and an `etc` symlink at that path and the image's own
-copy belongs to uid 1000. What is left is the group and the limits:
+copy belongs to uid 1000. `trino.fsGroup` is not rendered under `restrictedPodSecurity`, so what
+is left is the limits:
 
 ```yaml
 trino:
-  # A group the namespace allows: the first of its
-  # openshift.io/sa.scc.supplemental-groups annotation. With one, the credential volumes
-  # stay 0640.
-  fsGroup: 1000130000
   coordinator:
     resources: {requests: {cpu: "1", memory: 4Gi}, limits: {cpu: "2", memory: 4Gi}}
     # The initContainer that seeds the catalog store.
@@ -80,11 +80,6 @@ trino:
   worker:
     resources: {requests: {cpu: "1", memory: 4Gi}, limits: {cpu: "2", memory: 4Gi}}
 ```
-
-`trino.fsGroup: null` renders none and lets the platform choose, and then the credential
-volumes are unreadable at 0640 -- so Apchi accepts that only with `restrictedPodSecurity`, and
-the cost is that every process in the pod can read the keys. A libpq-based client would refuse
-such a key; Trino's JDBC connectors do not check.
 
 ## Routes
 
@@ -100,7 +95,17 @@ trino:
   https: {existingSecret: trino-server-tls}
 ```
 
-Apchi's Route is `edge` by default, on the router's certificate. Trino's has to reach its HTTPS
+Apchi's Route is `edge` by default, on the router's certificate. Where that certificate does not
+cover Apchi's host -- a router's wildcard is one label deep -- have Apchi serve its own and pass
+it through:
+
+```yaml
+https: {enabled: true, existingSecret: apchi-tls}
+expose:
+  apchi: {host: apchi.apps.example.com, termination: passthrough}
+```
+
+Trino's has to reach its HTTPS
 port, the default: `passthrough` carries a client's
 certificate to Trino, and `reencrypt` ends it at the router, which suits password sign-in only.
 `edge` is refused, because it would reach the HTTP port, which trusts the user name it is sent.

@@ -162,6 +162,8 @@ async def test_a_pod_with_no_group_is_refused(
     pod's securityContext is the Admin's to set."""
     spec = healthy_pod_spec()
     del spec["securityContext"]
+    # Admitted as the template says, as Kubernetes admits it.
+    fake_kubernetes.pod_spec = spec
 
     with pytest.raises(PreconditionFailed) as raised:
         await check(fake_kubernetes, pod_spec(spec), settings)
@@ -355,8 +357,8 @@ async def test_nothing_on_a_worker_is_exempt_as_apchis_own(
 
 # --- Restricted pod security: OpenShift's restricted-v2 -------------------------------------
 #
-# There the platform refuses a pinned fsGroup and runs every pod as an arbitrary uid, so a
-# mounted file reaches the process only by being world-readable. These are the shapes Apchi
+# There the platform refuses any fsGroup but the namespace's, gives a pod that sets none exactly
+# that one at admission, and runs it as an arbitrary uid (#337). These are the shapes Apchi
 # builds and accepts under `restricted_pod_security`.
 
 _RESOURCES = {"requests": {"cpu": "500m", "memory": "2Gi"}, "limits": {"cpu": 2, "memory": "2Gi"}}
@@ -395,13 +397,13 @@ def test_a_restricted_probe_can_write_trinos_data_directory() -> None:
     assert {"name": "data", "emptyDir": {}} in spec["volumes"]
 
 
-def test_a_restricted_probe_mounts_its_files_world_readable() -> None:
-    """The arbitrary uid belongs to no group the file could be given, so 0640 would be a
-    probe that cannot read its own configuration."""
+def test_a_restricted_probe_still_restricts_its_files() -> None:
+    """The group that reads them is the namespace's, which restricted-v2 gives the probe at
+    admission, so they need not be world-readable."""
     spec = _restricted_probe({"/etc/trino/certs/finance.key": "key"})["spec"]
 
     files = next(v for v in spec["volumes"] if v["name"] == "section-files")
-    assert files["secret"]["defaultMode"] == 0o644
+    assert files["secret"]["defaultMode"] == CREDENTIAL_FILE_MODE
 
 
 @pytest.mark.parametrize("restricted", [True, False])
@@ -421,11 +423,58 @@ def test_a_probe_with_no_resources_configured_sets_none() -> None:
     assert "resources" not in manifest["spec"]["containers"][0]
 
 
-async def test_a_trino_pod_with_no_group_is_accepted_under_restricted_pod_security(
+async def test_a_template_with_no_group_is_accepted_when_the_platform_admits_one(
     settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> None:
-    """Where the platform forbids an fsGroup, refusing its absence would refuse every
-    deployment the cluster can run."""
+    """restricted-v2 refuses any fsGroup but the namespace's and gives a pod that sets none
+    exactly that one, at admission: so the template rightly has none, and the pods read their
+    0640 keys through the group they were given."""
+    spec = healthy_pod_spec()
+    del spec["securityContext"]
+    assert fake_kubernetes.worker_pod_spec is not None
+    del fake_kubernetes.worker_pod_spec["securityContext"]
+    fake_kubernetes.admitted = {
+        settings.clusters[0].coordinator_deployment_name: [1000650000],
+        settings.clusters[0].worker_deployment_name: [1000650000, 1000650000],
+    }
+
+    await check(fake_kubernetes, pod_spec(spec), settings)
+
+
+async def test_a_pod_admitted_with_no_group_is_refused(
+    settings: Settings, fake_kubernetes: FakeKubernetes
+) -> None:
+    """Kubernetes, or an SCC that assigns none, admits the pod as its template says: no group,
+    and a 0640 key Trino cannot read. Named for the role whose pods it is."""
+    assert fake_kubernetes.worker_pod_spec is not None
+    del fake_kubernetes.worker_pod_spec["securityContext"]
+    fake_kubernetes.admitted = {settings.clusters[0].worker_deployment_name: [1000650000, None]}
+
+    with pytest.raises(PreconditionFailed) as raised:
+        await check(fake_kubernetes, pod_spec(healthy_pod_spec()), settings)
+
+    assert "The worker mounts" in str(raised.value)
+    assert "restricted-v2" in str(raised.value)
+
+
+async def test_a_role_with_no_pods_yet_is_not_refused_for_its_group(
+    settings: Settings, fake_kubernetes: FakeKubernetes
+) -> None:
+    """Nothing admitted means nothing to judge; the rollout that creates a pod is where one
+    that cannot read its keys shows."""
+    spec = healthy_pod_spec()
+    del spec["securityContext"]
+    fake_kubernetes.admitted = {settings.clusters[0].coordinator_deployment_name: []}
+
+    await check(fake_kubernetes, pod_spec(spec), settings)
+
+
+@pytest.mark.parametrize("restricted", [True, False])
+async def test_a_world_readable_credential_is_refused_on_every_platform(
+    restricted: bool, settings: Settings, fake_kubernetes: FakeKubernetes
+) -> None:
+    """0644 was once accepted under restricted pod security, on the belief that the platform
+    gives the pod no group. It gives the namespace's, so 0640 reads there too (#337)."""
     spec = _with_volume(
         healthy_pod_spec(),
         {
@@ -433,35 +482,12 @@ async def test_a_trino_pod_with_no_group_is_accepted_under_restricted_pod_securi
             "secret": {"secretName": settings.client_certificate_secret_name, "defaultMode": 0o644},
         },
     )
-    del spec["securityContext"]
-
-    await check(
-        fake_kubernetes,
-        pod_spec(spec),
-        settings.model_copy(update={"restricted_pod_security": True}),
-    )
-
-
-@pytest.mark.parametrize("mode", [0o666, 0o646, 0o654, 0o645])
-async def test_a_writable_or_executable_credential_is_refused_even_under_restricted_pod_security(
-    mode: int, settings: Settings, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Reading is the one access restricted-v2 leaves as the way to hand a file over. A
-    credential that can be written or executed is wrong on any platform."""
-    spec = _with_volume(
-        healthy_pod_spec(),
-        {
-            "name": "client-certificates",
-            "secret": {"secretName": settings.client_certificate_secret_name, "defaultMode": mode},
-        },
-    )
-    del spec["securityContext"]
 
     with pytest.raises(PreconditionFailed) as raised:
         await check(
             fake_kubernetes,
             pod_spec(spec),
-            settings.model_copy(update={"restricted_pod_security": True}),
+            settings.model_copy(update={"restricted_pod_security": restricted}),
         )
 
-    assert f"{mode:#o}" in str(raised.value)
+    assert "0o644" in str(raised.value)

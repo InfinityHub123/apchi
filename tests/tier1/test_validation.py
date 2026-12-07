@@ -17,7 +17,7 @@ from app.adapters.trino import Trino
 from app.config import MountedFile, Settings, Truststore
 from app.main import create_app
 from app.pipeline.applies import TERMINAL
-from app.pipeline.validation import ROLE_LABEL, VALIDATION_ROLE
+from app.pipeline.validation import ROLE_LABEL, VALIDATION_ROLE, validation_manifest
 from tests.conftest import FakeKubernetes, container_url
 
 MEMORY = {"name": "scratch", "connector": "memory", "properties": {}}
@@ -325,6 +325,28 @@ async def test_the_probe_is_built_the_way_the_settings_say(
     spec = next(iter(fake_kubernetes.pod_manifests.values()))["spec"]
     assert "securityContext" not in spec
     assert spec["containers"][0]["resources"] == {"limits": {"cpu": 2, "memory": "2Gi"}}
+
+
+async def test_the_probe_pulls_with_the_coordinators_pull_secrets(
+    settings: Settings, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
+) -> None:
+    """The probe runs the coordinator's image, so a registry that requires authentication
+    lets it pull only with the coordinator's credentials (#340); and a coordinator with none
+    gives it none."""
+    fake_kubernetes.pod_never_serves = True
+    quick = settings.model_copy(update={"validation_timeout_seconds": 1.0})
+    fake_kubernetes.pod_spec = {
+        **fake_kubernetes.pod_spec,
+        "imagePullSecrets": [{"name": "docker-credentials"}],
+    }
+
+    async with _running(quick, fake_kubernetes, trino_cluster) as client:
+        await client.post("/api/v1/catalogs", json=MEMORY)
+        await _validation(client)
+
+    spec = next(iter(fake_kubernetes.pod_manifests.values()))["spec"]
+    assert spec["imagePullSecrets"] == [{"name": "docker-credentials"}]
+    assert "imagePullSecrets" not in validation_manifest("p", "trino", 60)["spec"]
 
 
 async def test_the_probe_trusts_what_the_settings_name(
