@@ -10,4 +10,10 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
+    {{- if .Values.https.enabled }}
+    - port: {{ .Values.service.httpsPort }}
+      targetPort: https
+      protocol: TCP
+      name: https
+    {{- end }}
   selector: {{- include "apchi.apiSelectorLabels" . | nindent 4 }}

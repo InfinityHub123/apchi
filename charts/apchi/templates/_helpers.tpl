@@ -459,7 +459,7 @@ takes the name a client sends and is kept to the namespace. */ -}}
 {{- if eq .component "trino" -}}
 {{- fail (printf "expose.trino.termination %s sends TLS to the pod: set trino.https.enabled and trino.https.existingSecret, or use edge." $termination) -}}
 {{- else -}}
-{{- fail (printf "expose.%s.termination %s sends TLS to the pod, and %s serves only plain HTTP. Use edge." .component $termination .component) -}}
+{{- fail (printf "expose.%s.termination %s sends TLS to the pod: set https.enabled and https.existingSecret, or use edge." .component $termination) -}}
 {{- end -}}
 {{- end -}}
 {{- $port := ternary "http" "https" (eq $termination "edge") -}}

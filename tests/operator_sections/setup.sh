@@ -36,6 +36,8 @@ leaf() {
 leaf trino "/CN=trino" serverAuth \
   "DNS:trino,DNS:trino.$NAMESPACE.svc,DNS:trino.$NAMESPACE.svc.cluster.local,DNS:localhost,IP:127.0.0.1"
 leaf postgres "/CN=postgres" serverAuth "DNS:postgres,DNS:postgres.$NAMESPACE.svc"
+# Apchi's own HTTPS (#339).
+leaf apchi "/CN=apchi" serverAuth "DNS:apchi,DNS:apchi.$NAMESPACE.svc,DNS:localhost,IP:127.0.0.1"
 leaf alice "/O=Acme/OU=finance/CN=alice" clientAuth
 leaf bob "/O=Acme/OU=analytics/CN=bob" clientAuth
 leaf carol "/O=Acme/OU=support/CN=carol" clientAuth
@@ -52,6 +54,7 @@ k create secret generic postgres-tls --from-file=server.crt=postgres.crt \
   --from-file=server.key=postgres.key --from-file=ca.crt >/dev/null
 k create secret generic trino-tls --from-file=tls.crt=trino.crt --from-file=tls.key=trino.key \
   --from-file=ca.crt >/dev/null
+k create secret generic apchi-tls --from-file=tls.crt=apchi.crt --from-file=tls.key=apchi.key >/dev/null
 k create secret generic operator-sections-ca --from-file=ca-bundle.crt=ca.crt >/dev/null
 k apply -f "$HERE/postgres.yaml" >/dev/null
 k rollout status deploy/postgres --timeout=300s
@@ -63,6 +66,8 @@ helm install apchi "$ROOT/charts/apchi" -n "$NAMESPACE" \
   --set mongodb.deploy=true \
   --set trino.https.existingSecret=trino-tls \
   --set caBundle.existingSecret=operator-sections-ca \
+  --set https.enabled=true \
+  --set https.existingSecret=apchi-tls \
   --set trino.worker.replicas=1 \
   --set trino.worker.gracefulShutdown.gracePeriodSeconds=5 \
   --set trino.worker.terminationGracePeriodSeconds=30 \
