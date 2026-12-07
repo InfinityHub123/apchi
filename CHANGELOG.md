@@ -20,6 +20,12 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ## Unreleased
 
+Under `restrictedPodSecurity` credentials stay `0640`, and no pod pins an `fsGroup` -- Trino's
+included, so `trino.fsGroup`'s default no longer has to be set to `null` on OpenShift (#337).
+`restricted-v2` gives a pod that sets none the namespace's group at admission, so `0644` was
+never needed there. Apchi now reads the `fsGroup` of the pods the platform admitted, where a
+template sets none, and refuses a pod without one.
+
 Trino 484 is the chart's default and what every suite runs against (#334).
 
 - Apchi writes `node.id=${ENV:HOSTNAME}` into both roles' `node.properties`. From 484 the image

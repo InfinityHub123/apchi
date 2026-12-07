@@ -26,12 +26,14 @@ spec:
       annotations: {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
-      {{- with .Values.trino.fsGroup }}
+      {{- if and .Values.trino.fsGroup (not .Values.restrictedPodSecurity) }}
       # The group that owns Apchi's Secret volumes. Without it the 0640 below is
       # root:root, which the `trino` user cannot read -- including the seed initContainer,
-      # which runs as the image's user too. See values.yaml for the measurements.
+      # which runs as the image's user too. See values.yaml for the measurements. None under
+      # restrictedPodSecurity: restricted-v2 refuses any but the namespace's, and gives the
+      # pod that one when it asks for none.
       securityContext:
-        fsGroup: {{ . }}
+        fsGroup: {{ .Values.trino.fsGroup }}
       {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}

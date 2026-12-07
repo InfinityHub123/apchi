@@ -26,11 +26,12 @@ spec:
       annotations: {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
-      {{- with .Values.trino.fsGroup }}
+      {{- if and .Values.trino.fsGroup (not .Values.restrictedPodSecurity) }}
       # The group that owns the certificate volume. Without it the 0640 below is root:root
-      # and the `trino` user cannot read the keys a connector presents outward.
+      # and the `trino` user cannot read the keys a connector presents outward. None under
+      # restrictedPodSecurity, where the platform gives the pod the namespace's.
       securityContext:
-        fsGroup: {{ . }}
+        fsGroup: {{ .Values.trino.fsGroup }}
       {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}

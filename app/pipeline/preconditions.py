@@ -62,13 +62,18 @@ async def check(
     spec: PodSpec,
     settings: Settings,
     worker_deployment: str | None = None,
+    coordinator_deployment: str | None = None,
 ) -> None:
     """Raises PreconditionFailed listing everything wrong, not just the first thing.
 
     Takes the adapter because the workers' pod template is read as well as the
-    coordinator's: `worker_deployment`'s, the first cluster's unless named.
+    coordinator's: `worker_deployment`'s, the first cluster's unless named -- and the pods
+    each role was admitted as, where a template sets no fsGroup.
     """
     worker_deployment = worker_deployment or settings.clusters[0].worker_deployment_name
+    coordinator_deployment = (
+        coordinator_deployment or settings.clusters[0].coordinator_deployment_name
+    )
     volumes = {volume.name: volume for volume in spec.volumes}
     # Read from the registry rather than named here, so a Section that starts writing a
     # whole-volume Secret is guarded without anyone remembering to add it. The catalog seed
@@ -157,7 +162,9 @@ async def check(
     #    only as an exposure (#182). The only precondition that reads the worker as well,
     #    because it is the only one whose subject is on both Deployments (#184).
     problems.extend(
-        await _credential_exposure_problems(kubernetes, spec, settings, worker_deployment)
+        await _credential_exposure_problems(
+            kubernetes, spec, settings, coordinator_deployment, worker_deployment
+        )
     )
 
     # 7. Nothing under /etc/trino is mounted from a volume Apchi does not write. Apchi renders
@@ -270,9 +277,13 @@ def _foreign_mounts_in_config_dir(
 
 
 async def _credential_exposure_problems(
-    kubernetes: KubernetesAdapter, spec: PodSpec, settings: Settings, worker_deployment: str
+    kubernetes: KubernetesAdapter,
+    spec: PodSpec,
+    settings: Settings,
+    coordinator_deployment: str,
+    worker_deployment: str,
 ) -> list[str]:
-    """Credential-bearing volumes either role would expose on disk.
+    """Credential-bearing volumes either role would expose on disk, or could not read.
 
     **Both Deployments**, like the check that every file is Apchi's. The rest are about what
     only a coordinator has -- the seed initContainer, the catalog store -- and asserting them
@@ -281,10 +292,12 @@ async def _credential_exposure_problems(
     a data source runs there (ADR-0005), so the chart mounts the certificate volume on both
     roles and a key leaks on a worker exactly as it does on a coordinator.
     """
-    problems = _exposure_in(spec, "coordinator", settings)
+    problems = await _exposure_in(kubernetes, spec, "coordinator", coordinator_deployment, settings)
     worker = await _worker_spec(kubernetes, worker_deployment)
     if worker is not None:
-        problems.extend(_exposure_in(worker, "worker", settings))
+        problems.extend(
+            await _exposure_in(kubernetes, worker, "worker", worker_deployment, settings)
+        )
     return problems
 
 
@@ -307,14 +320,16 @@ async def _worker_spec(kubernetes: KubernetesAdapter, deployment: str) -> PodSpe
     return pod_spec(raw)
 
 
-def _exposure_in(spec: PodSpec, role: str, settings: Settings) -> list[str]:
+async def _exposure_in(
+    kubernetes: KubernetesAdapter, spec: PodSpec, role: str, deployment: str, settings: Settings
+) -> list[str]:
     """One role's credential-bearing volumes, and what is wrong with them.
 
     Two halves, because each is useless alone: without a mode the kubelet writes 0644, and
-    without an `fsGroup` a restricted file is root-only and Trino -- uid 1000 -- cannot read
-    its own keys. 0640 plus the group is the one combination that is both, and 0600 is not
-    reachable at all: the kubelet ORs `roMask` 0440 into the mode of a readOnly mount, which
-    was measured on a live cluster rather than inferred (§13.2).
+    without an `fsGroup` a restricted file is root-only and Trino cannot read its own keys.
+    0640 plus the group is the one combination that is both, and 0600 is not reachable at
+    all: the kubelet ORs `roMask` 0440 into the mode of a readOnly mount, which was measured
+    on a live cluster rather than inferred (§13.2).
 
     Every credential volume is the chart's to mount, so the fix for each is the chart's too:
     Apchi mounts none of them during an Apply.
@@ -337,21 +352,12 @@ def _exposure_in(spec: PodSpec, role: str, settings: Settings) -> list[str]:
     if not mounted:
         return []
 
-    if settings.restricted_pod_security:
-        return _restricted_exposure(mounted, role)
-
+    problems: list[str] = []
     if spec.fs_group is None:
-        return [
-            f"The {role} mounts {', '.join(sorted(volume.name for volume in mounted))}, which "
-            f"hold credentials, but sets no securityContext.fsGroup. A Secret volume's files "
-            f"are owned by root whatever the container runs as, so without a group Trino "
-            f"belongs to they can only be world-readable or unreadable. Set "
-            f"securityContext.fsGroup to the group Trino runs as ({TRINO_GROUP})."
-        ]
+        problems.extend(await _admitted_without_group(kubernetes, mounted, role, deployment))
 
     # The volume is named rather than the Secret behind it, because the fix -- a file mode --
     # is made on the volume.
-    problems: list[str] = []
     for volume in mounted:
         mode = volume.default_mode
         if mode is None:
@@ -371,30 +377,33 @@ def _exposure_in(spec: PodSpec, role: str, settings: Settings) -> list[str]:
     return problems
 
 
-def _restricted_exposure(mounted: list[Volume], role: str) -> list[str]:
-    """The same check where the platform forbids an `fsGroup`, as restricted-v2 does.
+async def _admitted_without_group(
+    kubernetes: KubernetesAdapter, mounted: list[Volume], role: str, deployment: str
+) -> list[str]:
+    """Where the template sets no fsGroup, whether the pods were admitted with one anyway.
 
-    There a credential can only be world-readable or unreadable -- the pod runs as an
-    arbitrary uid in no group a file could be given -- so the 0640-plus-group rule above
-    would refuse every deployment such a cluster can run. What stays refused is everything
-    beyond reading: a writable or executable credential is wrong on any platform.
+    OpenShift's restricted-v2 refuses any fsGroup but the namespace's and gives a pod that sets
+    none exactly that one, at admission (its `MustRunAs` strategy) -- so there the template
+    rightly has none and the running pods still read their 0640 keys. Kubernetes gives a pod
+    no group, and then a restricted file is root-only.
+
+    A role with no pods yet is not refused: there is nothing admitted to judge, and the
+    rollout that creates one is when a pod that cannot read its keys shows.
     """
-    problems: list[str] = []
-    for volume in mounted:
-        if volume.default_mode is None:
-            continue
-        if volume.default_mode & _WRITE_OR_EXECUTE:
-            problems.append(
-                f"The {role}'s {volume.name!r} volume holds credentials with defaultMode "
-                f"{volume.default_mode:#o}, which lets them be written or executed. Set "
-                f"defaultMode: 0644 on that volume."
-            )
-    return problems
-
-
-#: Group or world write or execute. Reading is what restricted-v2 leaves as the only way to
-#: hand a mounted file to an arbitrary uid, so it is the one access not refused there.
-_WRITE_OR_EXECUTE = 0o033
+    groups = await kubernetes.admitted_fs_groups(deployment)
+    if not groups:
+        logger.warning("no pods to read the admitted fsGroup of", extra={"deployment": deployment})
+        return []
+    if all(group is not None for group in groups):
+        return []
+    return [
+        f"The {role} mounts {', '.join(sorted(volume.name for volume in mounted))}, which "
+        f"hold credentials, and its pods run with no securityContext.fsGroup. A Secret "
+        f"volume's files are owned by root whatever the container runs as, so without a group "
+        f"Trino belongs to they can only be world-readable or unreadable. Set "
+        f"securityContext.fsGroup to the group Trino runs as ({TRINO_GROUP}), or on OpenShift "
+        f"run under an SCC that assigns one, as restricted-v2 does."
+    ]
 
 
 def _directory_mounts_over_apchis_files(

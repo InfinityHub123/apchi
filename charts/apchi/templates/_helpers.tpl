@@ -72,10 +72,11 @@ rather than starting an Apchi that cannot keep a Snapshot.
 {{- end -}}
 
 {{/*
-The mode of Apchi's own credential mounts. 420 is 0644: Helm prints integers in decimal.
+The mode of Apchi's own credential mounts, on every platform: under restrictedPodSecurity the
+group that makes it readable is the one OpenShift gives the pod at admission.
 */}}
 {{- define "apchi.credentialFileMode" -}}
-{{- if .Values.restrictedPodSecurity }}420{{ else }}{{ .Values.pod.credentialFileMode }}{{ end }}
+{{- .Values.pod.credentialFileMode -}}
 {{- end }}
 
 {{/*

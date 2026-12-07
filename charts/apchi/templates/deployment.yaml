@@ -299,8 +299,8 @@ spec:
             secretName: {{ .Values.mongodb.tls.existingSecret | quote }}
             # A credential, and 0640 is the floor: the kubelet ORs 0440 into the mode of
             # every file in a readOnly volume, so 0600 is unreachable. Under restricted pod
-            # security it is 0644, the only mode an arbitrary uid can read, in a pod with one
-            # container that reads each key once at startup.
+            # security the group that reads it is the namespace's, which OpenShift gives the
+            # pod at admission.
             defaultMode: {{ include "apchi.credentialFileMode" . }}
         {{- end }}
       {{- end }}
