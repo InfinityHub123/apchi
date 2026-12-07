@@ -42,10 +42,14 @@ def test_the_mode_is_restricted_but_still_group_readable() -> None:
 class _Patched(RealKubernetes):
     """A RealKubernetes that records its patch instead of sending it."""
 
-    def __init__(self, fs_group: int | None) -> None:
+    def __init__(self, fs_group: int | None, admitted: list[int | None] | None = None) -> None:
         super().__init__(namespace="apchi")
         self._fs_group_value = fs_group
+        self._admitted = [fs_group] if admitted is None else admitted
         self.patches: list[dict[str, Any]] = []
+
+    async def admitted_fs_groups(self, deployment: str) -> list[int | None]:
+        return self._admitted
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]:
         if self._fs_group_value is None:
@@ -84,6 +88,43 @@ async def test_a_file_is_left_alone_where_the_pod_has_no_group() -> None:
     an outage is worse than the exposure, so the mode is left to the kubelet's default and
     the deployment is the thing to fix."""
     kubernetes = _Patched(fs_group=None)
+
+    await kubernetes.mount_secret_file(
+        "trino-coordinator",
+        "trino",
+        "resource-groups",
+        "trino-resource-groups",
+        "/etc/trino/resource-groups.properties",
+        "resource-groups.properties",
+    )
+
+    assert "defaultMode" not in _mounted_volume(kubernetes)["secret"]
+
+
+async def test_a_file_is_restricted_where_the_platform_gave_every_pod_a_group() -> None:
+    """OpenShift's restricted-v2: the template pins no group, and the platform gives every
+    pod the namespace's at admission. Trino can read a 0640 file there, so a Raw File
+    holding a password is no more exposed than one on a pod that pins its group."""
+    kubernetes = _Patched(fs_group=None, admitted=[1000650000, 1000650000])
+
+    await kubernetes.mount_secret_file(
+        "trino-coordinator",
+        "trino",
+        "resource-groups",
+        "trino-resource-groups",
+        "/etc/trino/resource-groups.properties",
+        "resource-groups.properties",
+    )
+
+    assert _mounted_volume(kubernetes)["secret"]["defaultMode"] == CREDENTIAL_FILE_MODE
+
+
+@pytest.mark.parametrize("admitted", [[], [1000650000, None]], ids=["no pods", "one without"])
+async def test_a_file_is_left_alone_unless_every_admitted_pod_has_a_group(
+    admitted: list[int | None],
+) -> None:
+    """No pods is no evidence, and one pod without a group is one that could not read it."""
+    kubernetes = _Patched(fs_group=None, admitted=admitted)
 
     await kubernetes.mount_secret_file(
         "trino-coordinator",

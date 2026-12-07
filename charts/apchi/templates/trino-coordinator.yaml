@@ -167,13 +167,13 @@ spec:
           {{- end }}
       volumes:
         # The Admin's properties can be credentials -- internal-communication.shared-secret,
-        # an OAuth client secret -- so 0640 with the fsGroup above, like the others. §13.2.
+        # an OAuth client secret -- so 0640 with the pod's fsGroup, like the others. §13.2.
         - {name: server-config, secret: {secretName: {{ .Values.secrets.serverConfiguration }}, defaultMode: 0640}}
         - {name: access-control, secret: {secretName: {{ .Values.secrets.accessControl }}}}
         - {name: {{ .Values.volumes.certificateMapping }}, secret: {secretName: {{ .Values.secrets.certificateMapping }}}}
         # Both of these hold credentials, so neither may be world-readable: the catalog
         # seed carries every catalog's `connection-password`, and the certificate volume
-        # carries private keys. 0640 with the fsGroup above is root-owned and
+        # carries private keys. 0640 with the pod's fsGroup is root-owned and
         # group-readable, which is what libpq will accept for a key file and what the
         # kubelet's roMask floor allows. §13.2.
         - {name: catalog-seed, secret: {secretName: {{ .Values.secrets.catalogSeed }}, defaultMode: 0640}}
