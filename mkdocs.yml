@@ -97,3 +97,4 @@ nav:
           - adr/0009-adoption-leaves-apchi.md
           - adr/0010-apchi-renders-every-trino-file.md
           - adr/0011-the-event-listener-is-the-admins.md
+          - adr/0012-git-holds-the-configuration-argo-cd-delivers-it.md
