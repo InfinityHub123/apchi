@@ -24,12 +24,13 @@ It keeps that proposal's shape and adds the rules below, which are what make it 
 
 1. An Operator edits in Apchi. Apchi checks the edit as it does today, writes secret values to
    Vault and the configuration to a branch, and opens a merge request.
-2. CI runs the validation pod in the Trino namespace, with the merge request's configuration
-   and the running Trino's image. It reaches the real databases, so a wrong password or host
-   fails here.
-3. On success, the merge request merges into `main`.
-4. Argo CD syncs `main`. Waves take one cluster at a time: drain it from the Gateway, deliver
-   the files, let Trino restart, apply catalogs, verify, and put it back in routing.
+2. On Apply, Apchi runs the validation pod in the Trino namespace, with the merge request's
+   configuration, the secret values it reads from Vault, and the running Trino's image. It
+   reaches the real databases, so a wrong password or host fails here. The result is posted
+   as the merge request's commit status.
+3. On success, Apchi merges the merge request into `main`.
+4. Argo CD syncs `main`. Waves take one cluster at a time: drain it from the Gateway, let
+   Trino restart on the new files, verify, and put it back in routing.
 5. Success means `main` is what is running. On failure, Apchi reverts the merge, and Argo CD
    syncs the revert like any other change.
 
@@ -40,21 +41,39 @@ It keeps that proposal's shape and adds the rules below, which are what make it 
    ADR-0002, carried over.
 2. **Argo CD does not retry a failed sync of this Application.** A retry would re-apply the
    revision Apchi is about to revert.
-3. **Each Job makes the cluster match the revision. It never replays a diff.** The catalog Job
-   compares `SHOW CATALOGS` with the revision and creates or drops until they match, and the
-   drain Job skips a cluster whose configuration already matches. A revert is then an ordinary
-   sync, and there is no separate undo logic.
+3. **Each Job makes the cluster match the revision. It never replays a diff.** A cluster whose
+   running configuration already has the revision's checksum is neither drained nor
+   restarted. A revert is then an ordinary sync, and there is no separate undo logic.
 4. **If the revert's sync fails too, stop.** Nothing reverts the revert. The cluster stays out
    of routing and someone is alerted. Two failures in a row mean the problem is not the
    configuration (ADR-0004).
 5. **Configuration and infrastructure never roll out at the same time.** The first wave of
    either Application takes a shared Lease, and the other waits for it.
 
+## The choices inside it
+
+- **GitLab is the target, and Forgejo is supported too.** Apchi reaches the provider through
+  one small interface with two implementations. The test suites run Forgejo, which is light
+  enough for kind.
+- **Apchi runs the validation, not CI.** It already has the validation pod, and it holds the
+  Vault access the pod needs. No CI runner has to live in the Trino namespace.
+- **Secrets reach Trino through the Argo CD Vault Plugin.** Git holds placeholders pinned to a
+  Vault version, such as `<path:kv/data/trino/catalogs/finance#connection-password#3>`, and
+  the plugin fills them in when Argo CD renders the manifests.
+- **Sign-in needs no storage.** `none`, a static password set when the chart is installed, or
+  OIDC. The session is a signed cookie. Local users and API tokens go.
+- **Catalogs are files Trino reads at startup.** A catalog change is a drained restart like a
+  resource-group change, which removes the catalog SQL, its undo logic and the chart's copy
+  step. On a single-cluster install that means a brief outage per catalog change, accepted
+  because changes are rare. This supersedes ADR-0001.
+- **Permissions and client certificates still need no restart.** Their Secrets are mounted as
+  directories, which Trino re-reads on its own, as today.
+
 ## The Jobs are simple
 
 Each Job is a short script in a small standard image, such as one with `kubectl`, `curl`, `jq`
-and the Trino CLI, and does one thing that a reader can follow from top to bottom: drain,
-apply catalogs, verify, take or release the lock. None of them runs Apchi's image.
+and the Trino CLI, and does one thing that a reader can follow from top to bottom: take the
+lock, drain a cluster, restart it, verify it and put it back in routing, release the lock. None of them runs Apchi's image.
 
 ## Considered
 
@@ -77,10 +96,9 @@ apply catalogs, verify, take or release the lock. None of them runs Apchi's imag
   the two-cluster suite, with a real Gateway, before anything is removed.
 - Snapshots, the Candidate and Admin values move to Git. Validations and Applies become the
   merge request's pipeline and Argo CD's sync, which Apchi reads to report status.
-- Users, sessions, API tokens and the audit trail need a home other than MongoDB. They do not
-  belong in Git. This is the open question that decides whether "no database" holds.
+- The audit trail is Git's history: each commit names the person who made the change.
 - Snapshots stop holding secret values (§12). Rolling back to an earlier commit uses the Vault
   versions that commit pins.
-- ADR-0002 (one Candidate), ADR-0004 (non-atomic Apply) and ADR-0006 (the validation pod Apchi
-  connects to) are superseded in part. The glossary's Snapshot, Candidate and Apply change
+- ADR-0001 (catalogs by DDL) is superseded. ADR-0002 (one Candidate), ADR-0004 (non-atomic
+  Apply) and ADR-0006 (the validation pod Apchi connects to) are superseded in part. The glossary's Snapshot, Candidate and Apply change
   meaning, and `CONTEXT.md` changes with the code, not before it.
