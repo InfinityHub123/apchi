@@ -188,7 +188,7 @@ async def test_a_path_apchi_generates_is_refused_naming_the_owner(
     response = await _write(as_admin, path)
 
     assert response.status_code == 422, f"{path} ({why}) was accepted: {response.text}"
-    assert "Apchi generates" in response.json()["message"]
+    assert "Apchi renders" in response.json()["message"]
     assert response.json()["details"][0]["property"] == "path"
 
 
@@ -265,35 +265,6 @@ async def test_files_that_would_outgrow_their_secret_are_refused(as_admin: Async
 # --- the pre-image a rollback will need ---------------------------------------------------
 
 
-async def test_the_previous_document_survives_a_write(as_admin: AsyncClient) -> None:
-    """Auto Rollback restores what the Cluster had, and for an Admin Apply that is not a
-    Snapshot -- Admin values never enter one (invariant 9). So the only thing a rollback can
-    restore from is the document the last write replaced.
-
-    Written by this slice even though #158 is what reads it: a pre-image added by the slice
-    that needs it is a pre-image missing for everything written before.
-    """
-    app = as_admin._transport.app  # type: ignore[attr-defined]
-    await _write(as_admin, "/etc/trino/extra.properties", content="first\n")
-
-    await _write(as_admin, "/etc/trino/extra.properties", content="second\n")
-
-    previous = await app.state.admin_store.previous()
-    assert previous.raw_files["/etc/trino/extra.properties"] == "first\n"
-    current = await app.state.admin_store.load()
-    assert current.raw_files["/etc/trino/extra.properties"] == "second\n"
-
-
-async def test_the_pre_image_is_empty_before_anything_is_written(as_admin: AsyncClient) -> None:
-    """The honest answer for a Cluster whose Admin values have never been written: there is
-    nothing to go back to, not a guess at what there might have been."""
-    app = as_admin._transport.app  # type: ignore[attr-defined]
-
-    previous = await app.state.admin_store.previous()
-
-    assert previous.raw_files == {}
-
-
 # --- who may do this ----------------------------------------------------------------------
 
 
@@ -308,51 +279,6 @@ async def test_an_operator_cannot_reach_these_routes(as_operator: AsyncClient) -
 
 
 # --- a deployment that cannot take a raw file at all --------------------------------------
-
-
-async def test_a_whole_directory_deployment_refuses_every_path_and_names_the_alternative(
-    as_admin: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """The shape the official `trino/trino` chart uses, which Apchi does not support
-    (ADR-0008) and refuses here rather than at Rollout (#161).
-
-    A raw file's path is the Admin's to choose, which makes it a single-file mount by nature;
-    a deployment mounting the whole of `/etc/trino` as one volume cannot take one inside it,
-    and runc fails the container with "not a directory" before Trino runs. The message is
-    asserted, not just the status, because an Admin mid-incident should learn what *is*
-    supported.
-    """
-    fake_kubernetes.pod_spec["containers"][0]["volumeMounts"].append(
-        {"name": "etc-trino", "mountPath": "/etc/trino"}
-    )
-    fake_kubernetes.pod_spec["volumes"].append(
-        {"name": "etc-trino", "configMap": {"name": "trino-coordinator"}}
-    )
-
-    refused = await _write(as_admin, "/etc/trino/extra.properties")
-
-    assert refused.status_code == 422, refused.text
-    message = refused.json()["message"]
-    assert "not a directory" in message
-    assert "file by file" in message, "the refusal does not say what is supported"
-
-
-async def test_config_properties_is_refused_there_too(
-    as_admin: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """The case that matters most, and the one that can never work on this shape: on such a
-    deployment `config.properties` *is* the chart's own ConfigMap, so there is nothing for
-    Apchi to replace."""
-    fake_kubernetes.pod_spec["containers"][0]["volumeMounts"].append(
-        {"name": "etc-trino", "mountPath": "/etc/trino"}
-    )
-    fake_kubernetes.pod_spec["volumes"].append(
-        {"name": "etc-trino", "configMap": {"name": "trino-coordinator"}}
-    )
-
-    refused = await _write(as_admin, "/etc/trino/config.properties")
-
-    assert refused.status_code == 422, refused.text
 
 
 # --- the files Apchi renders itself (ADR-0010) ---------------------------------------------
@@ -399,42 +325,3 @@ async def test_the_same_name_somewhere_else_is_an_ordinary_raw_file(as_admin: As
     accepted = await _write(as_admin, "/etc/trino/extra/config.properties")
 
     assert accepted.status_code == 200, accepted.text
-
-
-async def test_a_path_the_deployment_already_mounts_is_refused(
-    as_admin: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Apchi's mount would replace the deployment's -- mounts merge by path -- and the next
-    sync of the deployment would silently put theirs back, which is what happened to a raw
-    config.properties on kind."""
-    fake_kubernetes.pod_spec["containers"][0]["volumeMounts"].append(
-        {
-            "name": "chart-file",
-            "mountPath": "/etc/trino/exchange-manager.properties",
-            "subPath": "x",
-        }
-    )
-    fake_kubernetes.pod_spec["volumes"].append({"name": "chart-file", "configMap": {"name": "c"}})
-
-    refused = await _write(as_admin, "/etc/trino/exchange-manager.properties")
-
-    assert refused.status_code == 422, refused.text
-    assert "already mounts 'chart-file'" in refused.json()["message"]
-
-
-async def test_rewriting_a_raw_file_apchi_already_mounts_is_not_that_refusal(
-    as_admin: AsyncClient, fake_kubernetes: FakeKubernetes, settings: Settings
-) -> None:
-    """The mount at that path is Apchi's own raw-file mount, so changing the content of a file
-    that is already delivered must still work."""
-    path = "/etc/trino/session-property-config.properties"
-    fake_kubernetes.pod_spec["containers"][0]["volumeMounts"].append(
-        {"name": settings.raw_files_volume_name, "mountPath": path, "subPath": "k"}
-    )
-    fake_kubernetes.pod_spec["volumes"].append(
-        {"name": settings.raw_files_volume_name, "secret": {"secretName": "trino-admin-raw-files"}}
-    )
-
-    rewritten = await _write(as_admin, path, "session-property-config.configuration-manager=file\n")
-
-    assert rewritten.status_code == 200, rewritten.text

@@ -22,10 +22,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.adapters.trino import Trino
 from app.auth.oidc import OidcProvider
-from app.auth.passwords import hash_password
-from app.auth.users import User
 from app.config import AuthMode, Settings
 from app.main import create_app
 from tests.conftest import FakeKubernetes
@@ -47,6 +44,7 @@ def _settings(settings: Settings, **overrides: object) -> Settings:
             "oidc_client_secret": CLIENT_SECRET,
             "oidc_redirect_url": REDIRECT_URL,
             "oidc_admin_groups": "platform-admins",
+            "auth_session_key": "tier-1-session-key",
             **overrides,
         }
     )
@@ -54,7 +52,6 @@ def _settings(settings: Settings, **overrides: object) -> Settings:
 
 async def _serving(app: FastAPI, fake_kubernetes: FakeKubernetes) -> AsyncIterator[AsyncClient]:
     app.state.kubernetes = fake_kubernetes
-    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
         app.router.lifespan_context(app),
@@ -111,7 +108,7 @@ async def test_a_login_signs_in_and_says_who_you_are(
     response = await sso.get(CALLBACK, params={"code": code, "state": state})
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"subject": "jo", "role": "operator", "via": "sso", "token_id": None}
+    assert response.json() == {"subject": "jo", "role": "operator", "via": "sso"}
 
 
 async def test_the_session_carries_the_identity_afterwards(
@@ -161,7 +158,7 @@ async def test_a_member_of_an_admin_group_is_an_admin(
     await _sign_in(sso, provider)
 
     assert (await sso.get(ME)).json()["role"] == "admin"
-    assert (await sso.get("/api/v1/admin/maintenance-mode")).status_code == 200
+    assert (await sso.get("/api/v1/admin/permissions/enforcement")).status_code == 200
 
 
 async def test_any_other_authenticated_subject_is_an_operator(
@@ -175,7 +172,7 @@ async def test_any_other_authenticated_subject_is_an_operator(
     await _sign_in(sso, provider)
 
     assert (await sso.get(ME)).json()["role"] == "operator"
-    assert (await sso.get("/api/v1/admin/maintenance-mode")).status_code == 403
+    assert (await sso.get("/api/v1/admin/permissions/enforcement")).status_code == 403
 
 
 async def test_a_missing_role_claim_is_an_operator_not_an_admin(
@@ -232,18 +229,6 @@ async def test_a_token_signed_by_the_wrong_key_is_refused(
     assert response.status_code == 401, response.text
     assert response.json()["message"] == REFUSED
     assert (await sso.get(ME)).status_code == 401, "a refused login must leave no session"
-
-
-async def test_a_replayed_callback_is_refused(sso: AsyncClient, provider: StubProvider) -> None:
-    """The same code and state, used twice. The second finds no attempt, because reading one
-    deletes it."""
-    code, state = await _authorize(sso, provider)
-    first = await sso.get(CALLBACK, params={"code": code, "state": state})
-    assert first.status_code == 200, first.text
-
-    replayed = await sso.get(CALLBACK, params={"code": code, "state": state})
-
-    assert replayed.status_code == 401, replayed.text
 
 
 async def test_a_mismatched_state_is_refused(sso: AsyncClient, provider: StubProvider) -> None:
@@ -352,15 +337,6 @@ async def test_a_provider_that_comes_back_is_usable_without_a_restart(
     assert (await sso.get(START)).status_code == 307
 
 
-async def test_sso_mode_has_no_passwords(sso: AsyncClient) -> None:
-    """A password endpoint that pretended otherwise would report "wrong password" to somebody
-    whose password cannot be wrong."""
-    response = await sso.post(LOGIN, json={"username": "jo", "password": "anything"})
-
-    assert response.status_code == 401, response.text
-    assert "sso" in response.json()["message"]
-
-
 async def test_sso_is_refused_in_password_mode(
     settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> None:
@@ -433,77 +409,3 @@ async def test_a_rotated_signing_key_is_picked_up_without_a_restart(
 
 
 # --- the user rows SSO leaves behind ----------------------------------------------------
-
-
-async def test_a_disabled_account_cannot_sign_in(sso: AsyncClient, provider: StubProvider) -> None:
-    """Apchi's own override, and it has to outlast a login: an Admin locking somebody out of
-    this control plane while they still hold a valid account at the identity provider is the
-    case it exists for."""
-    await _sign_in(sso, provider)
-    app = sso._transport.app  # type: ignore[attr-defined]
-    await app.state.user_store._collection.update_one({"_id": "jo"}, {"$set": {"disabled": True}})
-    sso.cookies.clear()
-
-    code, state = await _authorize(sso, provider)
-    response = await sso.get(CALLBACK, params={"code": code, "state": state})
-
-    assert response.status_code == 401, response.text
-
-
-async def test_an_sso_login_does_not_grant_a_password(
-    sso: AsyncClient, provider: StubProvider
-) -> None:
-    """The mirrored row has no password hash, and `verify` treats a missing hash as
-    unmatchable -- so there is no password that signs this person in, not merely no password
-    that is known."""
-    await _sign_in(sso, provider)
-
-    app = sso._transport.app  # type: ignore[attr-defined]
-    mirrored = await app.state.user_store.get("jo")
-    assert mirrored is not None
-    assert mirrored.password_hash is None
-    assert await app.state.user_store.authenticate("jo", "") is None
-
-
-async def test_an_existing_password_survives_an_sso_login(
-    sso: AsyncClient, provider: StubProvider
-) -> None:
-    """The same person may exist in both modes across a migration, and signing in through one
-    must not delete their way in by the other."""
-    app = sso._transport.app  # type: ignore[attr-defined]
-    await app.state.user_store.create(
-        User(username="jo", password_hash=hash_password("the-password"), role="operator")
-    )
-
-    await _sign_in(sso, provider)
-
-    assert await app.state.user_store.authenticate("jo", "the-password") is not None
-
-
-async def test_a_token_minted_under_sso_answers_to_the_claim(
-    sso: AsyncClient, provider: StubProvider
-) -> None:
-    """Tokens (#131) are owned by a person, and SSO mirrors that person into the same
-    collection -- so an automation's role follows its owner's groups, with one freshness story
-    rather than two."""
-    provider.claims["groups"] = ["platform-admins"]
-    await _sign_in(sso, provider)
-    minted = await sso.post("/api/v1/tokens", json={"name": "nightly"})
-    assert minted.status_code == 201, minted.text
-    secret = minted.json()["secret"]
-
-    with_token = AsyncClient(
-        transport=ASGITransport(app=sso._transport.app),  # type: ignore[attr-defined]
-        base_url="https://apchi",
-        headers={"authorization": f"Bearer {secret}"},
-    )
-    async with with_token:
-        assert (await with_token.get("/api/v1/admin/maintenance-mode")).status_code == 200
-
-        provider.claims["groups"] = ["some-other-team"]
-        sso.cookies.clear()
-        await _sign_in(sso, provider)
-
-        demoted = await with_token.get("/api/v1/admin/maintenance-mode")
-
-    assert demoted.status_code == 403, "demoting the owner must demote their automations"

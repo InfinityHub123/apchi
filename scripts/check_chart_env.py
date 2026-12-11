@@ -31,17 +31,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CHART = ROOT / "charts" / "apchi"
 
-#: The smallest default install: the dev MongoDB on, because mongodb.uri is deliberately
-#: required, and the Secrets HTTPS needs, without which it refuses to
-#: render at all.
+#: The smallest default install: the Git provider and Vault, and the Secret HTTPS needs,
+#: without which it refuses to render at all.
 VALUES = ("--values", str(CHART / "ci" / "https.yaml"))
 #: The quickstart's shape: plain HTTP, and none of those Secrets.
-INSECURE_VALUES = ("--set", "mongodb.deploy=true", "--set", "trino.https.enabled=false")
+INSECURE_VALUES = VALUES + ("--set", "trino.https.enabled=false")
+#: Signing in with the static password, whose settings render only in that mode.
+PASSWORD_VALUES = VALUES + (
+    "--set",
+    "auth.mode=password",
+    "--set",
+    "auth.password.existingSecret=apchi-password",
+    "--set",
+    "auth.sessionKey.existingSecret=apchi-session",
+    "--set",
+    "vault.tokenSecret=apchi-vault",
+)
 
-#: And again with TLS configured to MongoDB and a CA bundle, because those env vars are
-#: rendered only on those branches -- the default render would never see a typo in them
-#: (#186). The file paths are built by the template from a mount path and the Secret's key
-#: names, which is exactly the kind of assembly that produces a name no setting reads.
+#: And again with a CA bundle and Apchi's own HTTPS, because those env vars are rendered only
+#: on those branches -- the default render would never see a typo in them (#186).
 #: And as several clusters, because the list Apchi is told is assembled in the template.
 TWO_CLUSTERS = VALUES + (
     "--set",
@@ -53,15 +61,6 @@ TWO_CLUSTERS = VALUES + (
 )
 
 TLS_VALUES = VALUES + (
-    # An explicit URI, because mongodb.tls against the chart's own bundled MongoDB is
-    # refused -- that one serves plaintext, so the files would only produce a handshake
-    # nothing answers. The x509 form, which is the one the docs recommend.
-    "--set",
-    "mongodb.uri=mongodb://mongo-0.mongo:27017/?authMechanism=MONGODB-X509",
-    "--set",
-    "mongodb.tls.existingSecret=apchi-mongo-tls",
-    "--set",
-    "mongodb.tls.certificateKeyKey=client.pem",
     "--set",
     "caBundle.existingSecret=apchi-ca",
     "--set",
@@ -89,9 +88,6 @@ def rendered_environment(values: tuple[str, ...] = VALUES) -> dict[str, str]:
         text=True,
         check=True,
     ).stdout
-    # Parsed without PyYAML, which is not a dependency of this project: helm can emit
-    # JSON per document through its own template, but the simplest reliable route is
-    # to ask kubectl-free and read the one Deployment we care about out of the YAML.
     env: dict[str, str] = {}
     name = None
     for line in manifests.splitlines():
@@ -107,7 +103,8 @@ def rendered_environment(values: tuple[str, ...] = VALUES) -> dict[str, str]:
             env[name] = json.loads(raw) if raw.startswith('"') else raw
             name = None
         elif name and stripped.startswith("valueFrom:"):
-            env.pop(name)
+            # From a Secret or the pod: set, with a value nothing here can read.
+            env[name] = "from-a-secret"
             name = None
     return env
 
@@ -127,11 +124,10 @@ FORBIDDEN_BITS = 0o037
 #: Asserted, so that adding another and forgetting to restrict it fails here rather than
 #: mounting a key 0644 unnoticed.
 #:
-#: Two volumes are mounted and only MongoDB's is counted: the CA bundle is a list of public
-#: certificates with no key in it, so it deliberately sets no mode and takes the kubelet's
-#: 0644 (#187). If it ever grew a defaultMode this number would stop matching, which is the
-#: right way round -- a surprise here is cheaper than a surprise in a cluster.
-EXPECTED_TLS_VOLUMES = 2
+#: Two volumes are mounted and only the HTTPS key's is counted: the CA bundle is a list of
+#: public certificates with no key in it, so it deliberately sets no mode and takes the
+#: kubelet's 0644 (#187).
+EXPECTED_TLS_VOLUMES = 1
 
 
 def tls_mount_problems() -> list[str]:
@@ -197,6 +193,7 @@ def main() -> int:
     shapes = (
         ("default", VALUES),
         ("plain HTTP", INSECURE_VALUES),
+        ("password sign-in", PASSWORD_VALUES),
         ("with TLS and a CA bundle", TLS_VALUES),
         ("with two clusters", TWO_CLUSTERS),
     )

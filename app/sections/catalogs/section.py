@@ -9,30 +9,24 @@ import logging
 from typing import Any
 
 from app.adapters.trino import Trino
-from app.api.errors import NameAlreadyTaken, NotFound, UnknownConnector, UnprocessablePayload
+from app.api.errors import NameAlreadyTaken, NotFound, UnprocessablePayload
 from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    Cluster,
     CoordinatorFile,
     Resources,
-    SectionPlan,
-    SmokeQuery,
     ValidationFailure,
-    unreadable_each,
 )
-from app.sections.catalogs import SECTION, apply
+from app.sections.catalogs import SECTION
 from app.sections.catalogs.certificates import WIRED, ssl_is_configured
 from app.sections.catalogs.connectors import (
     PropertyProblem,
     is_curated,
-    unknown_connector_problem,
     validate_properties,
 )
 from app.sections.catalogs.generator import (
     effective,
-    render_secret,
 )
 from app.sections.catalogs.model import Catalog, CatalogUpdate, CatalogWrite
 
@@ -89,29 +83,6 @@ def _certificate_usable(connector: str, properties: dict[str, str], certificate:
             "Set sslmode on the connection URL -- Apchi will not choose between `require` "
             "and `verify-full` for you.",
             details=[{"property": "properties", "problem": "no sslmode on the connection URL"}],
-        )
-
-
-async def refuse_unknown_connector(trino: Trino, connector: str) -> None:
-    """Refuse a connector this Cluster does not have, before it is staged.
-
-    Asked of the Cluster rather than checked against a list here, and asked at request time
-    rather than at Validation. The connector is the one field that decides which plugin
-    loads, and `postgresqlaa` used to be accepted and then rejected by the probe minutes
-    later -- during an Apply, which is the expensive place to learn about a typo.
-
-    Silent when the Cluster will not say what it has. `unknown_connector_problem` is where
-    that is argued.
-    """
-    problem = unknown_connector_problem(connector, await trino.connector_factories())
-    if problem is not None:
-        # `unknown_connector`, not the generic payload code. §19 makes the code the thing
-        # clients branch on, and this is the one refusal here with a specific remedy -- a
-        # form can offer the suggestion, where for a bad property it can only show the
-        # message. The code already existed and nothing raised it.
-        raise UnknownConnector(
-            problem,
-            details=[{"property": "connector", "problem": "not a connector on this Cluster"}],
         )
 
 
@@ -184,8 +155,6 @@ class CatalogsSection:
     """
 
     name: SectionName = SECTION
-    #: Trino adopts a catalog through CREATE CATALOG against the running coordinator.
-    requires_rollout = False
 
     def coordinator_files(self, settings: Settings) -> tuple[CoordinatorFile, ...]:
         """None. Catalogs reach Trino as statements, not as a file the coordinator reads --
@@ -198,80 +167,8 @@ class CatalogsSection:
     ) -> dict[str, str]:
         return {}
 
-    def read_back(self, resources: Resources) -> list[ValidationFailure]:
-        """Each stored catalog back through the model an Operator's POST produced."""
-        return unreadable_each(SECTION, resources, lambda name: _as_catalog(name, resources[name]))
-
-    def plan(self, desired: Resources, current: Resources) -> apply.CatalogPlan:
-        return apply.plan(desired, current)
-
-    async def apply(  # noqa: A003 - the pipeline's verb, not a shadowed builtin
-        self, cluster: Cluster, desired: Resources, plan: SectionPlan
-    ) -> None:
-        """Write the Secret, then issue the DDL.
-
-        This order is the whole point. A failed DDL leaves a catalog recorded but not
-        live -- Apchi knows, because the DDL returned an error, and can retry. The
-        reverse order leaves a catalog that works today and silently disappears at the
-        next pod restart, possibly weeks later, with nothing connecting the two events.
-
-        There is no propagation race: nothing reads the seed mount until the next pod
-        start, so the Secret write needs no wait before the DDL.
-        """
-        assert isinstance(plan, apply.CatalogPlan)
-        durable_copy = render_secret({SECTION: desired})
-        # Read before the write, for the same reason `restore` does: afterwards there is no
-        # way to tell a catalog this Apply is about to create from one Apchi already held.
-        settled = apply.settled(
-            plan,
-            await cluster.trino.catalogs(),
-            await cluster.kubernetes.read_secret(cluster.settings.catalog_secret_name),
-            durable_copy,
-        )
-        await cluster.kubernetes.write_secret(cluster.settings.catalog_secret_name, durable_copy)
-        logger.info("patched the catalog Secret")
-        await apply.execute(cluster.trino, desired, settled)
-
-    async def restore(self, cluster: Cluster, snapshot: Resources) -> bool:
-        """Rewrite the Secret and issue the compensating DDL.
-
-        The plan is read before anything is written, because the Secret as the failed
-        Apply left it is half of the diff that decides what to undo.
-        """
-        durable_copy = render_secret({SECTION: snapshot})
-        durable_now = await cluster.kubernetes.read_secret(cluster.settings.catalog_secret_name)
-        rollback = apply.rollback_plan(
-            snapshot,
-            await cluster.trino.catalogs(),
-            durable_now,
-            durable_copy,
-        )
-        logger.info("rollback planned", extra={"catalogs": rollback.summary()})
-
-        await cluster.kubernetes.write_secret(cluster.settings.catalog_secret_name, durable_copy)
-        logger.info("restored the catalog Secret")
-
-        await apply.execute(cluster.trino, snapshot, rollback)
-        # Catalogs never need a restart, so this answer costs nothing -- but it is the
-        # honest one: something changed if the durable copy did or any DDL was issued.
-        return durable_now != durable_copy or not rollback.empty
-
-    async def check(
-        self, cluster: Cluster, desired: Resources, plan: SectionPlan
-    ) -> list[ValidationFailure]:
-        """The collision the ephemeral coordinator cannot see, because it starts empty:
-        a name already taken on the Cluster by a catalog nobody manages."""
-        assert isinstance(plan, apply.CatalogPlan)
-        if not plan.created:
-            return []
-        live = await cluster.trino.catalogs()
-        settled = apply.settled(
-            plan,
-            live,
-            await cluster.kubernetes.read_secret(cluster.settings.catalog_secret_name),
-            render_secret({SECTION: desired}),
-        )
-        return apply.collision_failures(settled.created, live)
+    def problems(self, desired: Resources) -> list[ValidationFailure]:
+        return []
 
     def needs_probe(self, desired: Resources) -> bool:
         return bool(desired)
@@ -303,14 +200,3 @@ class CatalogsSection:
                 # A connector name Apchi will not put in a statement at all.
                 failures.append(ValidationFailure(section=SECTION, resource=name, reason=str(exc)))
         return failures
-
-    async def verify(self, cluster: Cluster, desired: Resources, smoke: SmokeQuery) -> list[str]:
-        """What distinguishes "the coordinator came back up" from "the coordinator came
-        back up running the configuration we just applied"."""
-        missing = sorted(set(desired) - await cluster.trino.catalogs())
-        if not missing:
-            return []
-        return [
-            f"The coordinator is not serving {', '.join(missing)}: "
-            "the configuration was applied but is not live."
-        ]

@@ -11,13 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, status
 from pydantic import ConfigDict
 
-from app.api.deps import (
-    CandidateStoreDep,
-    ClustersDep,
-    OperatorMutationAllowed,
-    SnapshotStoreDep,
-)
-from app.pipeline.recovery import RevertEffect, RevertRequest, section_revert
+from app.api.deps import OperatorMutationAllowed, StoreDep
 from app.sections.resource_groups import SECTION as GROUPS
 from app.sections.resource_groups import section
 from app.sections.resource_groups.model import (
@@ -205,7 +199,7 @@ SETTINGS_EXAMPLES = {
 # Declared before the `{path}` routes: `selectors` is a legal path segment, and a route
 # matching it as one would shadow this.
 @router.get("/selectors", response_model=Selectors, summary="The staged selectors, in order")
-async def get_selectors(store: CandidateStoreDep) -> Selectors:
+async def get_selectors(store: StoreDep) -> Selectors:
     return section.get_selectors((await store.load()).resources(GROUPS))
 
 
@@ -217,7 +211,7 @@ async def get_selectors(store: CandidateStoreDep) -> Selectors:
 )
 async def set_selectors(
     selectors: Annotated[Selectors, Body(openapi_examples=SELECTOR_EXAMPLES)],
-    store: CandidateStoreDep,
+    store: StoreDep,
 ) -> Selectors:
     """Whole-list replacement is the contract. A selector naming a group that is not staged
     yet is accepted here and refused at Validate, so an Operator can write the rule before
@@ -229,7 +223,7 @@ async def set_selectors(
 
 
 @router.get("/settings", response_model=ResourceGroupSettings, summary="The Section's own settings")
-async def get_settings(store: CandidateStoreDep) -> ResourceGroupSettings:
+async def get_settings(store: StoreDep) -> ResourceGroupSettings:
     return section.get_settings((await store.load()).resources(GROUPS))
 
 
@@ -241,7 +235,7 @@ async def get_settings(store: CandidateStoreDep) -> ResourceGroupSettings:
 )
 async def set_settings(
     settings: Annotated[ResourceGroupSettings, Body(openapi_examples=SETTINGS_EXAMPLES)],
-    store: CandidateStoreDep,
+    store: StoreDep,
 ) -> ResourceGroupSettings:
     """The CPU quota period governs the whole file rather than any one group, and Trino
     refuses to start when a group sets a CPU limit without it."""
@@ -252,7 +246,7 @@ async def set_settings(
 
 
 @router.get("", response_model=list[ResourceGroup], summary="The staged resource groups")
-async def list_resource_groups(store: CandidateStoreDep) -> list[ResourceGroup]:
+async def list_resource_groups(store: StoreDep) -> list[ResourceGroup]:
     return section.list_groups((await store.load()).resources(GROUPS))
 
 
@@ -265,7 +259,7 @@ async def list_resource_groups(store: CandidateStoreDep) -> list[ResourceGroup]:
 )
 async def add_resource_group(
     write: Annotated[ResourceGroupCreate, Body(openapi_examples=CREATE_EXAMPLES)],
-    store: CandidateStoreDep,
+    store: StoreDep,
 ) -> ResourceGroup:
     candidate = await store.load()
     body = ResourceGroupWrite.model_validate(write.model_dump(exclude={"path"}))
@@ -275,7 +269,7 @@ async def add_resource_group(
 
 
 @router.get("/{path}", response_model=ResourceGroup, summary="One resource group")
-async def get_resource_group(path: str, store: CandidateStoreDep) -> ResourceGroup:
+async def get_resource_group(path: str, store: StoreDep) -> ResourceGroup:
     return section.get_group((await store.load()).resources(GROUPS), path)
 
 
@@ -288,7 +282,7 @@ async def get_resource_group(path: str, store: CandidateStoreDep) -> ResourceGro
 async def edit_resource_group(
     path: str,
     write: Annotated[ResourceGroupWrite, Body(openapi_examples=EDIT_EXAMPLES)],
-    store: CandidateStoreDep,
+    store: StoreDep,
 ) -> ResourceGroup:
     candidate = await store.load()
     saved = section.edit_group(candidate.resources(GROUPS), path, write)
@@ -302,7 +296,7 @@ async def edit_resource_group(
     summary="Remove a resource group",
     dependencies=[OperatorMutationAllowed],
 )
-async def delete_resource_group(path: str, store: CandidateStoreDep) -> None:
+async def delete_resource_group(path: str, store: StoreDep) -> None:
     """Refused while it still has subgroups: deleting a parent would take its whole subtree
     with it, and an Operator should do that deliberately.
 
@@ -317,18 +311,3 @@ async def delete_resource_group(path: str, store: CandidateStoreDep) -> None:
     candidate = await store.load()
     section.delete_group(candidate.resources(GROUPS), path)
     await store.save(candidate)
-
-
-@router.post(
-    "/revert",
-    response_model=RevertEffect,
-    summary="Revert one Section to an earlier Snapshot",
-    dependencies=[OperatorMutationAllowed],
-)
-async def revert(
-    request: RevertRequest,
-    store: CandidateStoreDep,
-    snapshots: SnapshotStoreDep,
-    clusters: ClustersDep,
-) -> RevertEffect:
-    return await section_revert(store, snapshots, clusters, GROUPS, request.snapshot)

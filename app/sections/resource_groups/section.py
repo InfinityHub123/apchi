@@ -5,7 +5,6 @@ never rereads the file, so a change is adopted only by a new pod.
 """
 
 import logging
-from dataclasses import dataclass, field
 
 from app.adapters.trino import Trino
 from app.api.errors import Conflict, NotFound, UnprocessablePayload
@@ -13,17 +12,12 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    Cluster,
     CoordinatorFile,
     Delivery,
     Resources,
-    SectionPlan,
-    SmokeQuery,
     ValidationFailure,
-    unreadable,
-    unreadable_each,
 )
-from app.sections.resource_groups import SECTION, SELECTORS, SEPARATOR, SETTINGS
+from app.sections.resource_groups import SECTION, SELECTORS
 from app.sections.resource_groups.generator import (
     MANAGER_PATH,
     RULES_PATH,
@@ -43,7 +37,6 @@ from app.sections.resource_groups.model import (
     Selector,
     Selectors,
 )
-from app.sections.resource_groups.selectors import Unpredictable, group_for
 
 logger = logging.getLogger(__name__)
 
@@ -121,38 +114,10 @@ def set_selectors(stored: Resources, selectors: Selectors) -> Selectors:
     return get_selectors(stored)
 
 
-@dataclass
-class ResourceGroupsPlan:
-    """Which groups moved, and whether the selectors did."""
-
-    added: list[str] = field(default_factory=list)
-    changed: list[str] = field(default_factory=list)
-    removed: list[str] = field(default_factory=list)
-    selectors_changed: bool = False
-
-    @property
-    def empty(self) -> bool:
-        return not (self.added or self.changed or self.removed or self.selectors_changed)
-
-    def summary(self) -> str:
-        parts = []
-        if self.added:
-            parts.append(f"+{len(self.added)}")
-        if self.changed:
-            parts.append(f"~{len(self.changed)}")
-        if self.removed:
-            parts.append(f"-{len(self.removed)}")
-        if self.selectors_changed:
-            parts.append("selectors")
-        return " ".join(parts) or "no changes"
-
-
 class ResourceGroupsSection:
     """The Resource Groups Section as the pipeline sees it."""
 
     name: SectionName = SECTION
-    #: The manager is built once, when the coordinator starts.
-    requires_rollout = True
 
     def coordinator_files(self, settings: Settings) -> tuple[Delivery, ...]:
         """Two files Apchi mounts: the rules, and the properties file that makes Trino read
@@ -174,44 +139,7 @@ class ResourceGroupsSection:
     ) -> dict[str, str]:
         return render(desired)
 
-    def read_back(self, resources: Resources) -> list[ValidationFailure]:
-        """Three shapes, not one: the groups by path, and the two reserved keys.
-
-        `settings` and `selectors` are resources of this Section that are not groups, and
-        an import carries them like any other -- so each is read back through the reader
-        the write path uses, rather than assumed.
-        """
-        groups = groups_of(resources)
-        found = unreadable_each(
-            SECTION, groups, lambda path: ResourceGroup(path=path, **groups[path])
-        )
-        reserved = [
-            unreadable(SECTION, SETTINGS, lambda _: settings_of(resources)),
-            unreadable(SECTION, SELECTORS, lambda _: get_selectors(resources)),
-        ]
-        return found + [problem for problem in reserved if problem is not None]
-
-    def plan(self, desired: Resources, current: Resources) -> ResourceGroupsPlan:
-        before, after = groups_of(current), groups_of(desired)
-        return ResourceGroupsPlan(
-            added=[path for path in sorted(after) if path not in before],
-            changed=[
-                path for path in sorted(after) if path in before and after[path] != before[path]
-            ],
-            removed=sorted(set(before) - set(after)),
-            selectors_changed=selectors_of(desired) != selectors_of(current),
-        )
-
-    async def apply(self, cluster: Cluster, desired: Resources, plan: SectionPlan) -> None:
-        """Nothing beyond the files, which the pipeline has delivered."""
-
-    async def restore(self, cluster: Cluster, snapshot: Resources) -> bool:
-        """Rewriting the files is the whole undo, and the pipeline has done it."""
-        return False
-
-    async def check(
-        self, cluster: Cluster, desired: Resources, plan: SectionPlan
-    ) -> list[ValidationFailure]:
+    def problems(self, desired: Resources) -> list[ValidationFailure]:
         """The cross-resource checks, over the whole Candidate rather than per request.
 
         A selector may name a group staged later in the same editing session, so naming a
@@ -274,67 +202,3 @@ class ResourceGroupsSection:
     ) -> list[ValidationFailure]:
         """Starting is the check: a file Trino cannot parse is a pod that will not start."""
         return []
-
-    async def verify(self, cluster: Cluster, desired: Resources, smoke: SmokeQuery) -> list[str]:
-        """Did the query Verification just ran land where the selectors say it should?
-
-        The first functional check a file-based Section has been able to have. An Event
-        Listener's output goes to a sink Apchi cannot read and a mapping pattern would need
-        a certificate Apchi does not hold, but Trino records the resource group a query ran
-        in -- so the smoke query is evidence, and this asks the Cluster what happened rather
-        than reading configuration back (§8).
-
-        Three ways this declines to judge rather than inventing a failure: no selectors, so
-        nothing claims where anything goes; a prediction Apchi cannot make with certainty;
-        and a Cluster that reports no group at all, which is not something Trino does while
-        a manager is loaded.
-        """
-        if not selectors_of(desired):
-            return []
-        try:
-            expected = group_for(
-                selectors_of(desired),
-                user=smoke.user,
-                source=smoke.source,
-                query=smoke.sql,
-            )
-        except Unpredictable as exc:
-            logger.info("resource group not verified", extra={"why": str(exc)})
-            return []
-        if expected is None:
-            # No selector claims this query, so there is nothing for the Cluster to
-            # contradict. Where Trino puts it instead is Trino's business.
-            return []
-
-        reached = await _group_of(cluster, smoke.query_id)
-        if reached is None:
-            logger.info("resource group not verified", extra={"why": "the Cluster reported none"})
-            return []
-        if reached != expected:
-            return [
-                f"The verification query ran in resource group {reached!r}, but the "
-                f"selectors put it in {expected!r}. The coordinator is not running the "
-                "resource group configuration this Apply delivered."
-            ]
-        logger.info("resource group verified", extra={"group": expected})
-        return []
-
-
-async def _group_of(cluster: Cluster, query_id: str) -> str | None:
-    """The group Trino filed a query under, as a dotted path.
-
-    `system.runtime.queries.resource_group_id` is the path in segments -- `['global','etl']`
-    -- so joining it is what makes it comparable with the paths the Candidate is keyed by.
-    """
-    rows = await cluster.trino.query(
-        "SELECT resource_group_id FROM system.runtime.queries "
-        f"WHERE query_id = {_literal(query_id)}"
-    )
-    if not rows or not rows[0][0]:
-        return None
-    segments: list[str] = list(rows[0][0])
-    return SEPARATOR.join(segments)
-
-
-def _literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"

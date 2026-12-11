@@ -1,7 +1,9 @@
 # Apchi
 
 Control plane for configuring Trino: one cluster, or several in one namespace running one
-configuration, which an Apply rolls out one at a time. Design and the reasoning behind every
+configuration. On the `gitops` branch the configuration lives in Git and its secrets in Vault,
+and Argo CD delivers it (ADR-0012): Apchi edits and validates, it does not apply. Everything for
+that approach goes on `gitops`, never on `main`. Design and the reasoning behind every
 choice below: `apchi_implementation.md`, §22 (technology) and §23 (conventions).
 Vocabulary: `CONTEXT.md`.
 
@@ -29,19 +31,21 @@ event listeners. §24.
 
 ```
 app/
-  pipeline/   candidate, review, validate, apply, verify, commit, auto_rollback
+  store.py    the configuration in Git, secrets in Vault: the Candidate is one working branch
+  git/        the Git provider: GitLab, and Forgejo/Gitea for tests
+  vault.py    Vault KV version 2
+  secrets.py  which values are secrets, and swapping them for Vault references
+  pipeline/   validation (the probe pod) and apply (validate, then merge)
   sections/   catalogs, client_certificates, certificate_mapping, permissions,
               resource_groups, server_configuration -- the Admin's, Event Listener
-              included -- and raw_files, which is the Admin's too and
-              deliberately not a Section, because it never enters a Snapshot
-  adapters/   kubernetes, trino, mongo
-  auth/       identity, passwords, users, sessions, tokens, oidc, logins
-  audit/      §20's events: who changed what, and when
+              included -- and raw_files, which is the Admin's too
+  adapters/   kubernetes (the probe pod only), trino (the probe only)
+  auth/       identity, signed cookies, oidc
   api/        routers
 ```
 
-A Section provides exactly four things: a model, a configuration generator, an apply
-strategy, and whether it requires a restart.
+A Section provides a model, the files it renders, the problems it finds without a coordinator,
+and what it checks on the validation probe.
 
 ## Vocabulary
 
@@ -59,110 +63,40 @@ Apchi caller, `TrinoIdentity` is whoever runs a query; a `Section` enters a Snap
 
 Reach for these rather than the ones most tutorials suggest:
 
-- **MongoDB** — PyMongo's Async API, optionally via Beanie. Motor is past end-of-life.
-  TLS goes in as keyword arguments, not as query parameters on the URI, so that a typo is a
-  `ConfigurationError` at startup rather than an option PyMongo silently does not recognise.
-  The CA comes from `app.trust`, not from a setting read here.
-  `tlsCertificateKeyFile` takes **one** PEM holding the certificate and its key together,
-  where the Trino client wants the two apart. A client certificate turns TLS on by itself --
-  PyMongo builds its SSL context from it and does not also need `tls=true`. The CA bundle does
-  not: it is what every pod trusts, so it reaches MongoDB only when the URI or a client
-  certificate already asks for TLS, or a plaintext MongoDB stops answering. PyMongo opens
-  them while validating its options and `Mongo` is built in the lifespan, so a missing file
-  crashes Apchi rather than producing the 503 an unreachable MongoDB gives.
-- **SSE** — `from fastapi.sse import EventSourceResponse, ServerSentEvent`, built into
-  FastAPI. `sse-starlette` is a redundant dependency.
+- **Git providers and Vault** — `httpx`, against their documented APIs. No Git CLI and no
+  local clone: Apchi reads and writes files through the provider's API, so it holds no state.
+- **YAML** — PyYAML's `safe_load` and `safe_dump`, sorted, for the files Apchi commits.
 - **Kubernetes** — the official `kubernetes` client.
-- **Trino** — the official `trino` package; `httpx` for `/v1/info`, `/v1/status` and
-  `/v1/query`, which are not part of Trino's documented API. Cluster membership comes from the
-  `system.runtime.nodes` system table, not `/v1/node` — that endpoint 404s on Trino 483.
-  The coordinator is configured as a **URL**, never a host and a port: the client infers
-  `https` from the port at *exactly* 443, so 8443 — Trino's own documented HTTPS port — came
-  out as plaintext against a TLS listener and said nothing. It accepts a URL in place of
-  `host`, which removes the inference entirely. Trust configuration goes through
-  `app.trust`, never per client: see **Outbound TLS** below.
-- **Trino in tests** — `testcontainers.community.trino`.
+- **Trino** — the official `trino` package; `httpx` for `/v1/info`. The coordinator is
+  configured as a **URL**, never a host and a port: the client infers `https` from the port at
+  *exactly* 443, so 8443 came out as plaintext against a TLS listener and said nothing.
+  Trust configuration goes through `app.trust`, never per client.
+- **Trino, Forgejo and Vault in tests** — Testcontainers.
 
 ## Outbound TLS
 
-Four destinations — the Trino coordinator, MongoDB, the OIDC provider, the alert webhook —
-through three HTTP libraries. **All trust goes through `app/trust.py`; no client reads
-`ca_file` itself.**
-
-The reason is one measured fact: a CA *path* handed to PyMongo or to the Trino client's
-`requests` session makes them trust that CA **alone** — 1 CA, against 147 for a default
-context with the same CA loaded into it. Only httpx takes a context built the additive way.
-So `app.trust` concatenates the public store with the configured CA once and hands every
-client the result, which keeps one meaning of "trust this CA" across all four.
-
-Without it, an internal OIDC provider would stop a public alert webhook verifying, and
-Trino — one destination reached through two libraries — would have its liveness check and its
-queries disagree. `requests` also reads `REQUESTS_CA_BUNDLE` while httpx reads
-`SSL_CERT_FILE`, so none of this is left to the environment. httpx additionally deprecates
-both a path-valued `verify` and `cert` in favour of an `ssl.SSLContext`.
-
-**Read once, at startup, and never again.** Apchi presents a certificate only to MongoDB; it
-reaches Trino over the in-namespace HTTP port with a user name (#295). Reloading was rejected: PyMongo keeps the context it builds with the client, so
-MongoDB cannot follow without being rebuilt, and a CA reloaded for Trino alone splits trust
-across destinations. So a rotation needs a pod restart — logged with the file's name, and
-never a refusal, because what Apchi loaded still works until the destination stops accepting
-it. A certificate's subject and expiry are logged as it loads, and the Apply path warns again
-when one is inside `certificate_expiring_within_days` — of what was *loaded*, never of what is
-mounted, since a rotation makes those two different certificates. An Apply rather than a timer
-because there is no periodic task in this codebase, which leaves a Cluster nobody applies to
-hearing nothing between restarts — accepted, with a log alert on `app.trust` as the answer
-rather than a scheduler (#196). See §18, #193.
+**All trust goes through `app/trust.py`; no client reads `ca_file` itself.** A CA *path* handed
+to the Trino client's `requests` session trusts that CA **alone** -- 1 CA, against 147 for a
+default context with the same CA loaded into it. So `app.trust` concatenates the public store
+with the configured CA once and hands every client the result: the Git provider, Vault, the
+OIDC provider and the validation probe all trust the same thing. Read once, at startup: a
+rotated CA takes effect when the pod restarts.
 
 ## Deployment shapes
 
-One: **file-by-file**, which the chart's Trino and `deploy/trino-dev` use. Each file in
-`/etc/trino` is its own mount, so Apchi can add single-file mounts inside it -- which it does
-for `resource-groups.properties`, which Trino pins to that directory. The Event Listener is
-not one: the chart mounts the coordinator's Server Configuration Secret whole at
-`/etc/trino/apchi`, and `config.properties` names the file there only when there is one.
-
-A coordinator that mounts the whole of `/etc/trino` as one ConfigMap, as the official
-`trinodb/charts` chart does, is **not supported** (ADR-0008). Kubernetes will not place a
-single file inside a read-only directory volume -- runc fails the container with
-`not a directory` and Trino never starts, so there is no log to read -- and the sixth
-precondition refuses such a deployment before an Apply rather than letting it break.
-
-Rendering a chart and checking the pod template is not the same as installing it.
+Being redesigned for ADR-0012 (#352): Argo CD renders every Trino file from what Apchi commits,
+aligned with the official `trinodb/charts` chart where it can be. Catalogs stay SQL: a catalogs
+Job runs `CREATE`/`DROP CATALOG`, so a catalog change never restarts Trino.
 
 ## Tests
 
-Two tiers. Tier 1 drives the HTTP API against real MongoDB and real Trino with Kubernetes
-faked; tier 2 runs against a real cluster and is marked `tier2`.
+Tier 1 drives the HTTP API against a real Forgejo, a real Vault (dev mode) and a real Trino
+standing in for the validation probe; only Kubernetes is faked. Each test gets its own
+repository and Vault path, so no test sees another's configuration. `pytest tests/tier1` runs
+the suite in about seven minutes.
 
-`pytest tests/tier1` runs the whole suite in one process, in a bit over three minutes.
-
-`tests/clusters` has a CI job of its own too: the chart with two Trino clusters behind a real
-Trino Gateway, one Apply restarting and verifying each in turn, and a query through the Gateway
-finishing before its cluster restarts. `tests/clusters/setup.sh` builds it on a kind cluster.
-
-`tests/operator_sections` is a third suite with a CI job of its own: every Operator Section on
-the chart's default shape (HTTPS, sign-in by certificate), checked by connecting as people who
-hold certificates, against a PostgreSQL that accepts only a client certificate.
-`tests/operator_sections/setup.sh` builds that system on a kind cluster first. It is the only
-place a Catalog reaches a real database.
-
-**Tier 2 is sharded by measured cost**, four ways, by `scripts/tier2_shards.py`: each file's
-seconds are in `tests/tier2/durations.json`, and an unmeasured file counts as the median. So
-**adding or reweighting a tier 2 file can move others between shards**, and a test that depends
-on what ran before it starts failing somewhere else. Before pushing a new tier 2 file, print
-its shard with that script and run that shard locally. A tier 2 test that changes the Cluster
-deliberately puts it back itself, rather than leaving the rest of its shard to tolerate it.
-
-**A tier 2 test is a scenario, not one assertion.** Each Apply that restarts the coordinator
-costs about 40s, and putting the Cluster back after the test costs about 30s more, so tests
-that share a setup share one Apply and assert everything after it (#300).
-
-It used to hang -- 5519s and 18 timeouts, with no assertion ever failing -- which is what
-`scripts/tier1.sh` existed to work around. The cause was the test MongoDB's **open-file
-limit**: Docker defaults the soft `nofile` limit to 1024 and MongoDB asks for 64000, so mongod
-stopped accepting connections and said so in its own log. The container now sets the limit and
-the workaround is gone (#69). If the suite ever hangs on a database that is up and idle, read
-`docker logs` on the MongoDB container before anything else.
+The end-to-end suite on kind -- Forgejo, Vault, Argo CD with the Vault Plugin, the Gateway and
+two clusters -- is #353.
 
 ## Types
 
@@ -196,15 +130,13 @@ await self._wait_for_rules_reload()
 ## Logging
 
 A `LOG_LEVEL` setting, defaulting to `INFO`, and `LOG_JSON`. An `APCHI_` variable that is not a
-setting stops Apchi starting -- add a field before you add a variable. A
-`contextvar` carries the id of the Apply in progress into every record, so one id yields the
-whole story of a failure. Log resource names and diff summaries (`catalogs: +finance_pg`); a
-redaction filter keyed on secret-bearing field names runs at every level in every
-environment, because Snapshots hold real credentials.
+setting stops Apchi starting -- add a field before you add a variable. Log resource names and
+diff summaries (`catalogs: +finance_pg`); a redaction filter keyed on secret-bearing field
+names runs at every level in every environment.
 
-`APCHI_DEBUG` is debugging mode. It never raises a dependency's logger: PyMongo's debug output
-prints Snapshots and the Kubernetes client's prints Secrets, past any name-keyed redaction.
-The adapters log their own calls by name and timing instead -- never a payload.
+`APCHI_DEBUG` is debugging mode. It never raises a dependency's logger: the Kubernetes
+client's debug output prints Secrets, past any name-keyed redaction. The adapters log their
+own calls by name and timing instead -- never a payload.
 
 ## OpenAPI
 

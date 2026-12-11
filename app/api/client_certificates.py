@@ -11,15 +11,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Query, UploadFile, status
 
-from app.api.deps import (
-    CandidateStoreDep,
-    ClustersDep,
-    OperatorMutationAllowed,
-    SettingsDep,
-    SnapshotStoreDep,
-)
+from app.api.deps import OperatorMutationAllowed, SettingsDep, StoreDep
 from app.api.errors import Conflict, UnprocessablePayload
-from app.pipeline.recovery import RevertEffect, RevertRequest, section_revert
 from app.pipeline.references import certificates_in_use
 from app.sections.client_certificates import SECTION as CERTIFICATES
 from app.sections.client_certificates import section
@@ -36,7 +29,7 @@ _MAX_ARCHIVE_BYTES = 2 * 1024 * 1024
 
 @router.get("", response_model=list[ClientCertificate], summary="The staged certificates")
 async def list_certificates(
-    store: CandidateStoreDep,
+    store: StoreDep,
     settings: SettingsDep,
     certificate_status: Annotated[
         Status | None,
@@ -60,7 +53,7 @@ async def list_certificates(
     dependencies=[OperatorMutationAllowed],
 )
 async def upload_certificate(
-    store: CandidateStoreDep,
+    store: StoreDep,
     settings: SettingsDep,
     name: Annotated[
         CertificateName,
@@ -107,9 +100,7 @@ async def upload_certificate(
 
 
 @router.get("/{name}", response_model=ClientCertificate, summary="One certificate")
-async def get_certificate(
-    name: str, store: CandidateStoreDep, settings: SettingsDep
-) -> ClientCertificate:
+async def get_certificate(name: str, store: StoreDep, settings: SettingsDep) -> ClientCertificate:
     return section.get_certificate(
         (await store.load()).resources(CERTIFICATES),
         name,
@@ -123,7 +114,7 @@ async def get_certificate(
     summary="Remove a certificate",
     dependencies=[OperatorMutationAllowed],
 )
-async def delete_certificate(name: str, store: CandidateStoreDep) -> None:
+async def delete_certificate(name: str, store: StoreDep) -> None:
     """Refused while a Catalog still presents it. Removing it would leave that Catalog
     pointing at a file that is about to disappear, and the failure would surface as a
     connection error with nothing pointing back at this request.
@@ -140,18 +131,3 @@ async def delete_certificate(name: str, store: CandidateStoreDep) -> None:
         )
     section.delete_certificate(candidate.resources(CERTIFICATES), name)
     await store.save(candidate)
-
-
-@router.post(
-    "/revert",
-    response_model=RevertEffect,
-    summary="Revert one Section to an earlier Snapshot",
-    dependencies=[OperatorMutationAllowed],
-)
-async def revert(
-    request: RevertRequest,
-    store: CandidateStoreDep,
-    snapshots: SnapshotStoreDep,
-    clusters: ClustersDep,
-) -> RevertEffect:
-    return await section_revert(store, snapshots, clusters, CERTIFICATES, request.snapshot)

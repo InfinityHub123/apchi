@@ -8,8 +8,7 @@ fast test tier substitute it while MongoDB and Trino stay real.
 
 import logging
 import time
-from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from collections.abc import Callable
 from typing import Any, Protocol, runtime_checkable
 
 from fastapi.concurrency import run_in_threadpool
@@ -22,10 +21,6 @@ logger = logging.getLogger(__name__)
 #: project owns, and an unprefixed key belongs to the cluster's own users.
 PREFIX = "apchi/"
 
-#: On a Trino Deployment's pod template: the checksum of the files its pods were started
-#: from. Pods copy the template's annotations when they are created, so a Deployment that has
-#: finished rolling out is one whose every pod carries it.
-ROLLED_OUT_CHECKSUM = f"{PREFIX}rolled-out-checksum"
 
 #: The mode for a Secret file that carries credentials.
 #:
@@ -47,12 +42,6 @@ CREDENTIAL_FILE_MODE = 0o640
 #: cannot read one at all.
 TRINO_GROUP = 1000
 
-#: Mode bits no credential file may have: world access in any form, plus group write and
-#: group execute. This is libpq's own rule for a root-owned key file, read from
-#: `fe-secure-openssl.c`, and group *read* is deliberately absent from it -- which is the
-#: only reason `CREDENTIAL_FILE_MODE` can be readable at all.
-FORBIDDEN_CREDENTIAL_BITS = 0o037
-
 
 class PodState(BaseModel):
     """Enough to decide whether to keep waiting, connect, or give up.
@@ -66,39 +55,6 @@ class PodState(BaseModel):
     host: str | None = None
     port: int = 8080
     problem: str | None = None
-
-
-class RolloutState(BaseModel):
-    """Where a Deployment is in adopting its current pod template.
-
-    `complete` is the question `kubectl rollout status` answers, asked through the API:
-    the controller has seen this template, every replica has been replaced by one running
-    it, and none is unavailable. Checking readiness alone would pass while old pods were
-    still serving.
-    """
-
-    generation: int = 0
-    observed_generation: int = 0
-    replicas: int = 0
-    updated: int = 0
-    ready: int = 0
-    unavailable: int = 0
-
-    @property
-    def complete(self) -> bool:
-        return (
-            self.observed_generation >= self.generation
-            and self.updated == self.replicas
-            and self.ready == self.replicas
-            and self.unavailable == 0
-        )
-
-    def summary(self) -> str:
-        return (
-            f"generation {self.observed_generation}/{self.generation}, "
-            f"updated {self.updated}/{self.replicas}, ready {self.ready}/{self.replicas}, "
-            f"unavailable {self.unavailable}"
-        )
 
 
 #: Container states that no amount of waiting resolves.
@@ -116,29 +72,9 @@ _HOPELESS = frozenset(
 
 @runtime_checkable
 class KubernetesAdapter(Protocol):
-    async def read_secret(self, name: str) -> dict[str, str]: ...
-
-    async def read_secret_if_present(self, name: str) -> dict[str, str] | None: ...
-
-    async def read_config_map(self, name: str) -> dict[str, str]: ...
-
-    async def write_config_map(self, name: str, data: dict[str, str]) -> None: ...
-
-    async def delete_config_map(self, name: str) -> None: ...
-
-    async def write_secret(self, name: str, data: dict[str, str]) -> None: ...
-
-    async def ready_replicas(self, deployment: str) -> int: ...
-
     async def deployment_image(self, deployment: str, container: str) -> str: ...
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]: ...
-
-    async def deployment_strategy(self, deployment: str) -> str: ...
-
-    async def deployment_pod_spec_if_present(self, deployment: str) -> dict[str, Any] | None: ...
-
-    async def admitted_fs_groups(self, deployment: str) -> list[int | None]: ...
 
     async def create_pod(self, manifest: dict[str, Any]) -> None: ...
 
@@ -157,22 +93,6 @@ class KubernetesAdapter(Protocol):
     async def delete_pod(self, name: str) -> None: ...
 
     async def delete_pods(self, label_selector: str) -> list[str]: ...
-
-    async def restart_deployment(self, deployment: str, reason: str, checksum: str) -> None: ...
-
-    async def rolled_out_checksum(self, deployment: str) -> str | None: ...
-
-    async def annotate_deployment(self, deployment: str, annotations: dict[str, str]) -> bool: ...
-
-    async def rollout_state(self, deployment: str) -> RolloutState: ...
-
-    async def mount_secret_file(
-        self, deployment: str, container: str, volume: str, secret: str, path: str, key: str
-    ) -> None: ...
-
-    async def unmount_secret_files(
-        self, deployment: str, container: str, volume: str, paths: Sequence[str], drop_volume: bool
-    ) -> None: ...
 
 
 class RealKubernetes:
@@ -245,65 +165,6 @@ class RealKubernetes:
         logger.debug("kubernetes: %s %s -> ok in %dms", method.__name__, target, _elapsed(started))
         return result
 
-    async def read_secret(self, name: str) -> dict[str, str]:
-        """A Secret's contents, or empty when there is no such Secret.
-
-        Absence is not an error here: a Section that has never had content may have no Secret
-        yet, and that is the same configuration as an empty one.
-        """
-        import base64
-
-        secret = await self._read(self._core.read_namespaced_secret, name)
-        if secret is None:
-            return {}
-        return {k: base64.b64decode(v).decode() for k, v in (secret.data or {}).items()}
-
-    async def read_secret_if_present(self, name: str) -> dict[str, str] | None:
-        """The same read, with absence distinguishable from emptiness.
-
-        `read_secret` folds the two together, which is right for almost every caller. A
-        Secret that does not exist cannot be mounted -- `MountVolume.SetUp failed ... secret
-        not found` leaves the coordinator stuck in Init -- so a caller deciding whether to
-        write one has to know which it is, and the distinction lives in the type.
-        """
-        import base64
-
-        secret = await self._read(self._core.read_namespaced_secret, name)
-        if secret is None:
-            return None
-        return {k: base64.b64decode(v).decode() for k, v in (secret.data or {}).items()}
-
-    async def read_config_map(self, name: str) -> dict[str, str]:
-        """A ConfigMap's contents, or empty when there is no such ConfigMap.
-
-        Read-only: Apchi reads an Admin's ConfigMaps to check a precondition it cannot check
-        any other way -- whether Trino was told to re-read the rules file.
-        """
-        config_map = await self._read(self._core.read_namespaced_config_map, name)
-        return {} if config_map is None else dict(config_map.data or {})
-
-    async def write_config_map(self, name: str, data: dict[str, str]) -> None:
-        """The ConfigMap's contents become exactly `data`, created if it does not exist."""
-        from kubernetes.client.exceptions import ApiException
-
-        body = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name}, "data": data}
-        try:
-            await self._call(self._core.replace_namespaced_config_map, name, self._namespace, body)
-        except ApiException as exc:
-            if exc.status != 404:
-                raise
-            await self._call(self._core.create_namespaced_config_map, self._namespace, body)
-
-    async def delete_config_map(self, name: str) -> None:
-        """Idempotent: one already gone is the outcome the caller wanted."""
-        from kubernetes.client.exceptions import ApiException
-
-        try:
-            await self._call(self._core.delete_namespaced_config_map, name, self._namespace)
-        except ApiException as exc:
-            if exc.status != 404:
-                raise
-
     async def _read(self, read: Any, name: str) -> Any:
         """One read, with "there is no such object" distinguished from a real failure.
 
@@ -319,54 +180,6 @@ class RealKubernetes:
             if exc.status == 404:
                 return None
             raise
-
-    async def write_secret(self, name: str, data: dict[str, str]) -> None:
-        """The Secret's contents become exactly `data`.
-
-        A merge patch merges the map key by key, so a key that should disappear has
-        to be sent explicitly as null. Without that a dropped Catalog would stay in
-        the durable copy and come back at the next pod restart.
-        """
-        existing = await self.read_secret(name)
-        body: dict[str, Any] = {"stringData": data}
-        stale = {key: None for key in existing if key not in data}
-        if stale:
-            body["data"] = stale
-        from kubernetes.client.exceptions import ApiException
-
-        try:
-            await self._call(
-                self._core.patch_namespaced_secret,
-                name,
-                self._namespace,
-                body,
-            )
-        except ApiException as exc:
-            if exc.status != 404:
-                raise
-            # A patch cannot create, and a Secret Apchi writes for the first time does not
-            # exist yet. Creating is the same operation from Apchi's side: the Secret's
-            # contents become exactly `data` either way.
-            await self._call(
-                self._core.create_namespaced_secret,
-                self._namespace,
-                {
-                    "apiVersion": "v1",
-                    "kind": "Secret",
-                    "metadata": {"name": name},
-                    "stringData": data,
-                },
-            )
-
-    async def ready_replicas(self, deployment: str) -> int:
-        dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
-        return int(dep.status.ready_replicas or 0)
-
-    async def deployment_strategy(self, deployment: str) -> str:
-        """`Recreate` or `RollingUpdate`, the Kubernetes default, as the installer chose."""
-        dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
-        strategy = dep.spec.strategy
-        return str(strategy.type) if strategy is not None and strategy.type else "RollingUpdate"
 
     async def deployment_image(self, deployment: str, container: str) -> str:
         """Read from the live Deployment rather than configured separately, so the
@@ -388,198 +201,6 @@ class RealKubernetes:
         dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
         serialised = client.ApiClient().sanitize_for_serialization(dep.spec.template.spec)
         return dict(serialised)
-
-    async def deployment_pod_spec_if_present(self, deployment: str) -> dict[str, Any] | None:
-        """The same, with "there is no such Deployment" as an answer rather than an error.
-
-        For the caller that is asking *about* a Deployment it does not require to exist, which
-        today is the credential precondition reading the worker (#184). Only a 404 is
-        swallowed, for the reason `_read` gives: a 403 means Apchi's Role is wrong and
-        reporting that as "no workers" would turn a permissions problem into a silently
-        skipped check.
-        """
-        from kubernetes.client.exceptions import ApiException
-
-        try:
-            return await self.deployment_pod_spec(deployment)
-        except ApiException as exc:
-            if exc.status != 404:
-                raise
-            return None
-
-    async def restart_deployment(self, deployment: str, reason: str, checksum: str) -> None:
-        """Patch the pod template's annotations, which is all a rollout restart is -- so it
-        works through the API with no kubectl dependency. Any change to the template makes
-        the controller replace every pod.
-
-        The time goes in alongside the checksum because a restart must happen even when the
-        checksum is unchanged: a Secret edited by hand and written back by Apchi renders the
-        same checksum the pods already carry, while the pods run the hand edit.
-        """
-        await self._patch_deployment(
-            deployment,
-            {
-                "spec": {
-                    "template": {
-                        "metadata": {
-                            "annotations": {
-                                ROLLED_OUT_CHECKSUM: checksum,
-                                f"{PREFIX}restarted-at": datetime.now(UTC).isoformat(),
-                                f"{PREFIX}restarted-because": reason,
-                            }
-                        }
-                    }
-                }
-            },
-        )
-
-    async def rolled_out_checksum(self, deployment: str) -> str | None:
-        """The checksum on the pod template, or None when Apchi never wrote one or the
-        Deployment does not exist -- a Cluster with no workers has no worker Deployment."""
-        from kubernetes.client.exceptions import ApiException
-
-        try:
-            dep = await self._call(
-                self._apps.read_namespaced_deployment, deployment, self._namespace
-            )
-        except ApiException as exc:
-            if exc.status != 404:
-                raise
-            return None
-        annotations = dep.spec.template.metadata.annotations or {}
-        value = annotations.get(ROLLED_OUT_CHECKSUM)
-        return None if value is None else str(value)
-
-    async def annotate_deployment(self, deployment: str, annotations: dict[str, str]) -> bool:
-        """Annotate the Deployment itself, never its pod template, so nothing restarts.
-        False when there is no such Deployment."""
-        from kubernetes.client.exceptions import ApiException
-
-        try:
-            await self._patch_deployment(deployment, {"metadata": {"annotations": annotations}})
-        except ApiException as exc:
-            if exc.status != 404:
-                raise
-            return False
-        return True
-
-    async def rollout_state(self, deployment: str) -> RolloutState:
-        dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
-        status = dep.status
-        return RolloutState(
-            generation=int(dep.metadata.generation or 0),
-            observed_generation=int(status.observed_generation or 0),
-            replicas=int(dep.spec.replicas or 0),
-            updated=int(status.updated_replicas or 0),
-            ready=int(status.ready_replicas or 0),
-            unavailable=int(status.unavailable_replicas or 0),
-        )
-
-    async def mount_secret_file(
-        self, deployment: str, container: str, volume: str, secret: str, path: str, key: str
-    ) -> None:
-        """Mount one key of a Secret at one path. Idempotent: volumes merge by name and
-        mounts by mountPath, so re-applying the same mount changes nothing -- and a
-        template that does not change triggers no rollout.
-
-        The file is restricted to the owning group **only where the pods have an `fsGroup`**,
-        and that condition is the whole care here. These files can carry credentials -- a raw
-        file can hold anything an Admin writes into it -- so a world-readable one is worth
-        closing. But a Secret file is root-owned, so 0640 without a group that Trino belongs to
-        is a file Trino cannot read, and a configuration file Trino cannot read is a
-        coordinator that will not start. Where no group is known the mode is left alone: Apchi
-        does not own that pod template, and hardening a file into an outage is worse than the
-        exposure.
-        """
-        secret_volume: dict[str, Any] = {"secretName": secret}
-        if await self._has_group(deployment):
-            secret_volume["defaultMode"] = CREDENTIAL_FILE_MODE
-        await self._patch_deployment(
-            deployment,
-            {
-                "spec": {
-                    "template": {
-                        "spec": {
-                            "volumes": [{"name": volume, "secret": secret_volume}],
-                            "containers": [
-                                {
-                                    "name": container,
-                                    "volumeMounts": [
-                                        {
-                                            "name": volume,
-                                            "mountPath": path,
-                                            "subPath": key,
-                                            "readOnly": True,
-                                        }
-                                    ],
-                                }
-                            ],
-                        }
-                    }
-                }
-            },
-        )
-
-    async def _fs_group(self, deployment: str) -> int | None:
-        """The pod template's `fsGroup`, or None when it declares none.
-
-        Read rather than configured: it is the Admin's pod template, and a setting Apchi
-        was told about could disagree with the one the pod actually has.
-        """
-        spec = await self.deployment_pod_spec(deployment)
-        group = (spec.get("securityContext") or {}).get("fsGroup")
-        return int(group) if group is not None else None
-
-    async def _has_group(self, deployment: str) -> bool:
-        """Whether the pods have an `fsGroup`, from their template or from admission.
-
-        OpenShift's restricted-v2 gives a pod whose template sets none the namespace's group
-        when it admits it (#337), so a template with no group is not a pod with none. Every
-        pod has to have one, because a pod without would be one that cannot read the file,
-        and no pods is no evidence.
-        """
-        if await self._fs_group(deployment) is not None:
-            return True
-        groups = await self.admitted_fs_groups(deployment)
-        return bool(groups) and all(group is not None for group in groups)
-
-    async def unmount_secret_files(
-        self, deployment: str, container: str, volume: str, paths: Sequence[str], drop_volume: bool
-    ) -> None:
-        """Remove these mounts, and the volume with them when nothing is left on it.
-
-        One patch for all of them, and `drop_volume` decided by the caller, because the two
-        cannot be separated safely: removing a volume while another mount still names it is
-        rejected by the API server ("volumeMounts[0].name ... not found"), and removing the
-        last mount while leaving the volume behind leaves a volume nothing uses.
-
-        Idempotent: deleting what is not there is the outcome the caller wanted.
-        """
-        await self._patch_deployment(
-            deployment,
-            {
-                "spec": {
-                    "template": {
-                        "spec": {
-                            "volumes": (
-                                [{"name": volume, "$patch": "delete"}] if drop_volume else []
-                            ),
-                            "containers": [
-                                {
-                                    "name": container,
-                                    "volumeMounts": [
-                                        {"mountPath": path, "$patch": "delete"} for path in paths
-                                    ],
-                                }
-                            ],
-                        }
-                    }
-                }
-            },
-        )
-
-    async def _patch_deployment(self, deployment: str, patch: dict[str, Any]) -> None:
-        await self._call(self._apps.patch_namespaced_deployment, deployment, self._namespace, patch)
 
     async def create_pod(self, manifest: dict[str, Any]) -> None:
         await self._call(self._core.create_namespaced_pod, self._namespace, manifest)
@@ -674,23 +295,6 @@ class RealKubernetes:
         except ApiException as exc:
             if exc.status != 404:
                 raise
-
-    async def admitted_fs_groups(self, deployment: str) -> list[int | None]:
-        """The fsGroup of each pod the Deployment has, as the API server admitted it.
-
-        Not the template's: OpenShift's restricted-v2 gives a pod that sets none the
-        namespace's group at admission, on the Pod and never on its Deployment, so the
-        template says nothing about whether a credential the pod mounts 0640 is readable.
-        """
-        dep = await self._call(self._apps.read_namespaced_deployment, deployment, self._namespace)
-        selector = ",".join(f"{k}={v}" for k, v in (dep.spec.selector.match_labels or {}).items())
-        pods = await self._call(
-            self._core.list_namespaced_pod, self._namespace, label_selector=selector
-        )
-        return [
-            pod.spec.security_context.fs_group if pod.spec.security_context else None
-            for pod in pods.items
-        ]
 
     async def delete_pods(self, label_selector: str) -> list[str]:
         pods = await self._call(

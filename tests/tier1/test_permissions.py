@@ -154,37 +154,12 @@ async def test_the_system_owned_rules_cannot_be_written(client: AsyncClient) -> 
     assert "generated" in refused.json()["message"]
 
 
-async def test_grants_appear_in_review_by_key_and_cost_no_restart(client: AsyncClient) -> None:
-    """Trino re-reads the rules on its own timer, so this is the first change an Operator
-    can make to a busy Cluster without destroying every running query."""
-    await client.post("/api/v1/permissions", json=READ_NATION)
-
-    review = (await client.get("/api/v1/review")).json()
-
-    permissions = next(s for s in review["sections"] if s["section"] == "permissions")
-    assert [(c["resource"], c["change"]) for c in permissions["changes"]] == [
-        ("acme_finance:iceberg:finance:transactions", "added")
-    ]
-    assert review["cost"]["restarts_coordinator"] is False
-    assert review["cost"]["warning"] is None
-
-
 async def test_reset_discards_staged_grants(client: AsyncClient) -> None:
     await client.post("/api/v1/permissions", json=READ_NATION)
 
     await client.post("/api/v1/candidate/reset")
 
     assert (await client.get("/api/v1/permissions")).json() == []
-
-
-async def test_grant_mutations_are_refused_under_maintenance_mode(client: AsyncClient) -> None:
-    await client.put(
-        "/api/v1/admin/maintenance-mode", json={"engaged": True, "reason": "Trino upgrade"}
-    )
-
-    refused = await client.post("/api/v1/permissions", json=READ_NATION)
-
-    assert refused.status_code == 409
 
 
 def test_the_names_an_operator_writes_are_anchored() -> None:

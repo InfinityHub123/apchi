@@ -7,8 +7,6 @@ is why the Catalog DDL that references a certificate is retried rather than issu
 """
 
 import logging
-from dataclasses import dataclass, field
-from typing import Any
 
 from app.adapters.trino import Trino
 from app.api.errors import NotFound, UnprocessablePayload
@@ -16,32 +14,17 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    Cluster,
     CoordinatorDirectory,
     Delivery,
     Resources,
-    SectionPlan,
-    SmokeQuery,
     ValidationFailure,
-    unreadable_each,
 )
 from app.sections.client_certificates import SECTION
 from app.sections.client_certificates.bundle import Bundle
 from app.sections.client_certificates.generator import MOUNT_DIR, render, rendered_size
-from app.sections.client_certificates.model import ClientCertificate, StoredBundle, describe
+from app.sections.client_certificates.model import ClientCertificate, describe
 
 logger = logging.getLogger(__name__)
-
-
-def _bundle_of(stored: Any) -> ClientCertificate:
-    """A stored resource read back as the pair it must be, with the PEM proved to parse.
-
-    Expiry is deliberately not a reason to refuse: an expired certificate is still a
-    certificate this Section stored, and whether to renew it is an Operator's call rather
-    than grounds for rejecting the file it arrived in.
-    """
-    bundle = StoredBundle.model_validate(stored)
-    return describe("imported", bundle.certificate, 0)
 
 
 def list_certificates(
@@ -96,35 +79,10 @@ def delete_certificate(stored: Resources, name: str) -> None:
     del stored[name]
 
 
-@dataclass
-class CertificatesPlan:
-    """Which certificates moved."""
-
-    added: list[str] = field(default_factory=list)
-    changed: list[str] = field(default_factory=list)
-    removed: list[str] = field(default_factory=list)
-
-    @property
-    def empty(self) -> bool:
-        return not (self.added or self.changed or self.removed)
-
-    def summary(self) -> str:
-        parts = []
-        if self.added:
-            parts.append(f"+{len(self.added)}")
-        if self.changed:
-            parts.append(f"~{len(self.changed)}")
-        if self.removed:
-            parts.append(f"-{len(self.removed)}")
-        return " ".join(parts) or "no changes"
-
-
 class ClientCertificatesSection:
     """The Client Certificates Section as the pipeline sees it."""
 
     name: SectionName = SECTION
-    #: A certificate is read when a connection is opened, from a directory already mounted.
-    requires_rollout = False
 
     def coordinator_files(self, settings: Settings) -> tuple[Delivery, ...]:
         """One directory, mounted by the Admin, holding two files per certificate.
@@ -147,39 +105,7 @@ class ClientCertificatesSection:
     ) -> dict[str, str]:
         return render(desired)
 
-    def read_back(self, resources: Resources) -> list[ValidationFailure]:
-        """Read as a stored bundle rather than as a `ClientCertificate`: describing one
-        parses the PEM, and a certificate that has expired is still a certificate this
-        Section stored. Expiry is an Operator's problem, not a reason to refuse a file."""
-        return unreadable_each(SECTION, resources, lambda name: _bundle_of(resources[name]))
-
-    def plan(self, desired: Resources, current: Resources) -> CertificatesPlan:
-        return CertificatesPlan(
-            added=[name for name in sorted(desired) if name not in current],
-            changed=[
-                name
-                for name in sorted(desired)
-                if name in current and desired[name] != current[name]
-            ],
-            removed=sorted(set(current) - set(desired)),
-        )
-
-    async def apply(self, cluster: Cluster, desired: Resources, plan: SectionPlan) -> None:
-        """Nothing beyond the files, which the pipeline has delivered."""
-
-    async def restore(self, cluster: Cluster, snapshot: Resources) -> bool:
-        """Rewriting the directory is the whole undo, and the pipeline has done it."""
-        return False
-
-    async def check(
-        self, cluster: Cluster, desired: Resources, plan: SectionPlan
-    ) -> list[ValidationFailure]:
-        """Nothing to check across the Candidate.
-
-        Everything about a certificate was judged when the archive was read: a bundle that is
-        not a pair never reached the Candidate. Whether a Catalog references one that exists
-        is the Catalogs side of the question, and belongs with the Catalog.
-        """
+    def problems(self, desired: Resources) -> list[ValidationFailure]:
         return []
 
     def needs_probe(self, desired: Resources) -> bool:
@@ -190,13 +116,4 @@ class ClientCertificatesSection:
     async def check_against_probe(
         self, probe: Trino, desired: Resources
     ) -> list[ValidationFailure]:
-        return []
-
-    async def verify(self, cluster: Cluster, desired: Resources, smoke: SmokeQuery) -> list[str]:
-        """Nothing Apchi can assert.
-
-        Whether a certificate works is whether the data source accepts it, which only a
-        Catalog using it can show -- and that is the Catalog's Verification, not this one's.
-        Apchi cannot see the pod's filesystem to check the file even arrived.
-        """
         return []

@@ -5,23 +5,19 @@ build-backend = "hatchling.build"
 [project]
 name = "apchi"
 version = "0.6.0"
-description = "Control plane for configuring one Trino cluster"
+description = "Control plane for configuring Trino, kept in Git"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.135.0",
     "uvicorn[standard]>=0.34",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
-    "pymongo>=4.13",
+    "pyyaml>=6.0",
     "httpx>=0.28",
     "trino>=0.330",
     "kubernetes>=31.0",
     "cryptography>=44",
     "python-multipart>=0.0.20",
-    # Argon2id, which is OWASP's first recommendation for password hashing. Not passlib,
-    # which most FastAPI material still suggests: unmaintained since 2020 and built on the
-    # `crypt` module Python 3.13 removed.
-    "argon2-cffi>=25.1",
     # JWS/JWK/JWT for OIDC ID tokens. The Authlib project's own JOSE library and what Authlib
     # itself depends on, with the algorithm registry that makes "RS256 only" enforceable.
     # Authlib's client is not used: its Starlette integration needs SessionMiddleware and a
@@ -37,6 +33,7 @@ dev = [
     "testcontainers>=4.9",
     "ruff>=0.8",
     "mypy>=1.13",
+    "types-pyyaml>=6.0",
 ]
 docs = [
     "mkdocs-material>=9.5",

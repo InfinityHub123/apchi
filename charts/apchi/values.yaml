@@ -26,26 +26,20 @@ replicaCount: 1
 # the cluster. Reach it only through something that authenticates, or set password or
 # sso.
 auth:
+  # none, password or sso. none resolves every caller to an Admin.
   mode: none
-  # The one Admin a new install starts with, in password mode. Applied only when Apchi's
-  # user collection is empty, so it can never resurrect a deleted account or reset a
-  # changed password on a restart.
-  #
-  # A password *hash*, never the password: values end up in the release, in `helm get
-  # values` and often in a git repository. Generate one with
-  #
-  #   python -c 'from argon2 import PasswordHasher as P; print(P().hash("your password"))'
-  #
-  # The hash is still worth protecting -- it is offline-crackable -- so point
-  # existingSecret at a Secret you manage instead of putting it here.
-  initialAdmin:
+  # password mode: one Admin, whose password is in a Secret you manage.
+  password:
     username: admin
-    passwordHash: ""
-    # A Secret holding the hash, used in preference to passwordHash above.
     existingSecret: ""
-    existingSecretKey: password-hash
-  # How long an untouched browser session lasts. Sessions are rows in MongoDB, so a
-  # logout or a disabled account takes effect at once rather than when this elapses.
+    existingSecretKey: password
+  # Signs the session cookie, so sessions need no storage. Required unless mode is none: a
+  # Secret holding a long random value. Changing it signs everybody out.
+  sessionKey:
+    existingSecret: ""
+    existingSecretKey: session-key
+  # How long a sign-in lasts. A session is a signed cookie, so signing out clears the
+  # browser's copy, and a copy somebody kept works until this elapses.
   sessionHours: 12
   # sso mode: Apchi as an OpenID Connect client against your identity provider. Apchi is
   # never an identity provider itself, so this works against Keycloak, Authentik, Zitadel,
@@ -77,9 +71,7 @@ auth:
     # stable, but it is routinely an opaque blob, and the audit trail records an actor
     # somebody has to be able to read.
     #
-    # The consequence, because it is not recoverable afterwards: this value *is* the Apchi
-    # username, so a provider that changes somebody's login name produces a new Apchi user.
-    # Any tokens they minted stay with the old name for an Admin to revoke.
+    # This value is the name a change's commit is attributed to.
     usernameClaim: preferred_username
     # Which claim carries group membership, and which of its values mean Admin. Comma
     # separated. Everyone who authenticates is an Operator; only a member of one of these
@@ -87,31 +79,34 @@ auth:
     #
     # Leaving adminGroups empty means nobody is an Admin -- which closes /admin/* to
     # everybody rather than opening it to everybody. That is the safe direction, but it does
-    # mean nobody can inject low-level configuration or release Maintenance Mode.
+    # mean nobody can set the Admin values.
     roleClaim: groups
     adminGroups: ""
 
-# §20's audit history: who changed what, and when. Always on -- it is the only record of
-# which operator staged which change into the shared Configuration Candidate, and the only
-# record of an admin change at all, since those never appear in a Snapshot.
-audit:
-  # How long to keep it. Empty means forever, and that is the default deliberately: an audit
-  # trail that silently deletes itself is worse than one that grows, because the first thing
-  # an incident asks is what happened before the window you kept.
-  #
-  # Setting this creates a TTL index on the collection, so history older than it is discarded
-  # by MongoDB without further warning. Choose it on purpose.
-  retentionDays: ""
 
-# The most the configuration candidate may occupy. It is one MongoDB document by design,
-# and MongoDB caps a document at 16MB -- so this is a ceiling on everything staged across all
-# six sections together, not a quota per section.
-#
-# Below 16MB deliberately: BSON overhead means the serialised size is not the document size,
-# and there has to be room for the snapshot an apply makes of the same content. Raise it only
-# if you know what the overhead is for your data; an edit that crosses it is refused with
-# `candidate_too_large` naming the section that grew.
-candidateMaxBytes: 15728640
+# Where the configuration is kept (ADR-0012): a repository Apchi alone writes. GitLab is the
+# target; forgejo also covers Gitea. The token is in a Secret you manage and needs to push
+# branches, open and merge merge requests, and post commit statuses.
+git:
+  provider: gitlab
+  url: ""
+  # group/name
+  repository: ""
+  existingSecret: ""
+  existingSecretKey: token
+  mainBranch: main
+  candidateBranch: apchi-candidate
+
+# Where secret values are kept: a KV version 2 mount, and the path under it. Apchi signs in
+# through Vault's Kubernetes auth as `role` with its service account, or with a token from
+# tokenSecret when that is set.
+vault:
+  url: ""
+  mount: kv
+  prefix: trino
+  role: apchi
+  tokenSecret: ""
+  tokenSecretKey: token
 
 service:
   type: ClusterIP
@@ -196,7 +191,7 @@ logging:
   level: null
   json: null
   # Debugging mode: DEBUG unless level says otherwise, every line naming the code it came
-  # from, and each call Apchi makes to Kubernetes, Trino and MongoDB logged by name and
+  # from, and each call Apchi makes to Kubernetes and Trino logged by name and
   # timing. Never a payload, so it is safe in production; Apchi logs a warning while it is on.
   debug: false
 
@@ -484,12 +479,12 @@ networkPolicy:
 # `lookup` finds nothing under `helm template`, `--dry-run` or Argo CD, so the same values
 # would render a different pod depending on how the chart was installed.
 #
-# A PEM bundle, in every pod -- Apchi, MongoDB, the Trino coordinator and workers, and the
+# A PEM bundle, in every pod -- Apchi, the Trino coordinator and workers, and the
 # Validation pod Apchi creates -- at /etc/pki/tls/certs/ca-bundle.crt, the path RHEL-based
 # images read their system trust from. That **replaces** an image's own bundle there, so it
 # has to hold the public roots too if anything should still trust them; OpenShift's injected
 # bundle does. Apchi itself adds it to the public store rather than replacing it, for every
-# connection it makes: Trino, MongoDB, the OIDC provider and the alert webhook.
+# connection it makes: the Git provider, Vault and the OIDC provider.
 #
 # On OpenShift it is a ConfigMap labelled `config.openshift.io/inject-trusted-cabundle: "true"`,
 # which the platform fills under the key `ca-bundle.crt`. A list of public certificates, so it
@@ -515,7 +510,7 @@ javaTruststore:
     existingSecret: ""
     key: ""
 
-# What Apchi's own pod runs as, and how it mounts its own credentials: `mongodb.tls`. A
+# What Apchi's own pod runs as, and how it mounts its own credentials: `https`. A
 # Secret volume's files are root-owned whatever their mode, so the group has to be one
 # Apchi's process belongs to.
 pod:
@@ -526,46 +521,6 @@ pod:
   # 0640 and not 0600: the kubelet ORs 0440 into every file's mode in a readOnly volume, so
   # 0600 cannot be produced. 0644 would leave a private key world-readable.
   credentialFileMode: 0640
-
-mongodb:
-  # Apchi's own storage: every Snapshot and all in-flight state.
-  #
-  # With `tls` below set this may carry `?authMechanism=MONGODB-X509`, which is worth
-  # preferring where MongoDB offers it: the URI then holds no secret at all, where a SCRAM
-  # password in it sits in `helm get values` and in the pod spec.
-  uri: ""
-  database: apchi
-  # Reaching a MongoDB that requires TLS, and authenticating to it with a certificate.
-  tls:
-    # A Secret holding the PEM files below, mounted read-only at mountPath.
-    existingSecret: ""
-    # The Secret key holding one PEM with Apchi's certificate **and its key** -- hence the
-    # doubled word, not a typo: the `...Key` suffix names a Secret key, as above, and the
-    # file itself is PyMongo's `tlsCertificateKeyFile`.
-    #
-    # A client certificate turns TLS on by itself. Without one, put tls=true in the URI: the
-    # CA bundle alone does not, because it is what every pod trusts.
-    certificateKeyKey: ""
-    # Or the certificate and its key as two keys of the same Secret, which is how most
-    # issuers write them (`tls.crt` and `tls.key` from cert-manager). Apchi joins the two
-    # itself as it starts, so nothing has to concatenate them first. Both or neither, and
-    # not alongside certificateKeyKey.
-    certificateKey: ""
-    keyKey: ""
-    mountPath: /etc/apchi/mongo-tls
-  # true deploys a single-replica MongoDB on an emptyDir alongside Apchi, for trying
-  # Apchi out. It loses every Snapshot when its pod restarts. Point `uri` at a real
-  # MongoDB for anything else.
-  deploy: false
-  image: mongo:7
-  resources:
-    requests:
-      memory: 256Mi
-      cpu: 50m
-
-# The Secrets Apchi generates configuration into. These must be the names the Trino
-# deployment mounts -- Apchi writes them, Trino reads them, and nothing reconciles a
-# disagreement.
 
 secrets:
   catalogSeed: trino-catalog-seed
@@ -578,8 +533,7 @@ secrets:
   # touches it once it exists: a different secret on each role splits the Cluster.
   sharedSecret: trino-internal-shared-secret
   # Apchi writes it on its first start and on every Apply: the coordinator's own files
-  # (ADR-0010). Created by Apchi, not by this chart -- its content is rendered from the Admin
-  # values in MongoDB, which a chart cannot read.
+  # (ADR-0010).
   serverConfiguration: trino-server-config-coordinator
   # The workers' own files, the same way.
   workerServerConfiguration: trino-server-config-worker
@@ -616,12 +570,6 @@ validation:
   resources: {}
 
 timeouts:
-  # How long a Rollout may take before the Apply fails. A coordinator that never comes
-  # back must not hang the pipeline.
-  rolloutSeconds: 600
-  # The same for the workers, which are replaced one at a time and each drains first: allow
-  # roughly (workers x (startup + terminationGracePeriodSeconds)).
-  workerRolloutSeconds: 1800
   # The hard limit on Validation. A coordinator that never starts serving fails
   # Validation rather than hanging it.
   validationSeconds: 300
@@ -633,11 +581,6 @@ certificates:
   # What a Kubernetes Secret may hold. An upload that would exceed it is refused with
   # that reason rather than as a rejected write from the API server.
   maxBytes: 1048576
-
-# Where a failed Auto Rollback is reported -- a Mattermost or Slack incoming webhook.
-# Empty means log only: an alert that cannot be delivered must never stop Maintenance
-# Mode engaging.
-alertWebhookUrl: ""
 
 # Trino Gateway in front of the clusters. Apchi uses it only when this Secret exists, with a
 # `url` key and, unless the Gateway has no authentication, either `token` (sent as a bearer
@@ -662,21 +605,6 @@ gateway:
   # How long a cluster out of routing is given to finish its queries before it restarts
   # anyway.
   drainTimeoutSeconds: 3600
-
-# Trino refuses to boot without the access-control rules and the user-mapping file, so a
-# Cluster cannot wait for Apchi to write them. This chart creates all six Secrets Apchi
-# writes into, **once, on install only**, and never touches them again -- Apchi owns their
-# content from its first Apply, and a `helm upgrade` must not revert a permission change.
-#
-# They are pre-install hooks, so they exist before the coordinator this chart also runs:
-# Trino mounts these and will not start without two of them.
-#
-# Set create: false when the Secrets already exist -- a second Apchi release against a Cluster
-# that is already configured.
-# No `bootstrap` any more. The chart creates none of the Secrets Apchi writes into: Apchi
-# writes each one that is missing when it starts, from the latest Snapshot and the Admin values,
-# and Trino's pods wait for them. Created by the chart, Argo CD recreated them on every sync --
-# wiping the catalogs and permissions Apchi had applied (measured on kind).
 
 # Anything not covered above, as APCHI_-prefixed names. An escape hatch for a setting
 # newer than this chart.

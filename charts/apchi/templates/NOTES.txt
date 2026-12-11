@@ -25,12 +25,7 @@ Trino's pods wait in ContainerCreating until Apchi has started once: Apchi write
 they read -- its rules, its catalogs, Trino's own files -- and this chart creates none of them.
 Apchi writes a Secret only when it is missing, so after an upgrade that changes Trino's wiring
 -- trino.https.*, a port, a mount -- an Admin Apply delivers it: POST /api/v1/admin/applies.
-{{- if .Values.mongodb.deploy }}
 
-NOTE: mongodb.deploy is on, so this release includes a single-replica MongoDB on an
-emptyDir. It loses every Snapshot when its pod restarts. Set mongodb.uri to a real
-MongoDB for anything you intend to keep.
-{{- end }}
 {{- if not .Values.rbac.create }}
 
 NOTE: rbac.create is off, so nothing granted this release access to Secrets, pods or the

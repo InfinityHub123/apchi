@@ -23,9 +23,8 @@ library, which is what Authlib itself now depends on. What Authlib adds on top i
 integration Apchi cannot use as it stands:
 
 * Its Starlette client keeps `state`, `nonce` and the PKCE verifier in `request.session`, so
-  it requires Starlette's `SessionMiddleware`: a signed client-side cookie and a signing key
-  shared across replicas. Apchi keeps that data in MongoDB instead (`logins.py`), which also
-  makes a replayed `state` refusable by construction.
+  it requires Starlette's `SessionMiddleware`. Apchi signs that data into a cookie of its own
+  (`signed.py`) with the key it already signs sessions with.
 * `authlib.integrations.httpx_client`, which the Starlette client imports, is deprecated in
   Authlib 1.8 in favour of a separate `httpx2` distribution. Apchi already uses `httpx` for
   Trino and would be carrying two HTTP libraries to borrow one redirect helper.
@@ -47,7 +46,7 @@ from joserfc.errors import JoseError
 from joserfc.jwk import KeySet, KeySetSerialization
 
 from app.auth.identity import Role
-from app.auth.logins import PendingLogin
+from app.auth.signed import PendingLogin
 from app.config import Settings
 from app.trust import verification
 

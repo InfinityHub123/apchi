@@ -14,7 +14,6 @@ What it cannot prove is that Trino reads any of it, or refuses a bad property: t
 is a container started before the test. That is tier 2's, against a real cluster.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -26,10 +25,6 @@ from app.api.deps import caller
 from app.auth.identity import Identity
 from app.config import AuthMode, Settings
 from app.main import create_app
-from app.pipeline.applies import TERMINAL
-from app.pipeline.configuration import FORMAT
-from app.sections.admin import AdminValues
-from app.sections.registry import SECTIONS
 from app.sections.server_configuration import (
     ACCESS_CONTROL_PATH,
     CATALOG_STORE_PROPERTIES,
@@ -42,10 +37,10 @@ from app.sections.server_configuration import (
     USER_MAPPING_PATH,
     WIRING,
     ServerConfiguration,
-    coordinator_secret,
     render_coordinator,
 )
-from tests.conftest import SERVER_CONFIG_SECRET, FakeKubernetes
+from tests.conftest import FakeKubernetes
+from tests.conftest import apply_record as _apply
 
 SERVER_CONFIGURATION = "/api/v1/admin/server-configuration"
 RENDERED = f"{SERVER_CONFIGURATION}/files"
@@ -72,18 +67,6 @@ def _body(coordinator: dict[str, dict[str, str]]) -> dict[str, Any]:
 
 async def _put(http: AsyncClient, coordinator: dict[str, dict[str, str]]) -> Any:
     return await http.put(SERVER_CONFIGURATION, json=_body(coordinator))
-
-
-async def _apply(http: AsyncClient, path: str = ADMIN_APPLIES, timeout: float = 180.0) -> dict:
-    started = await http.post(path, json={})
-    assert started.status_code == 202, started.text
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await http.get(f"{APPLIES}/{started.json()['id']}")).json()
-        if record["stage"] in TERMINAL:
-            return dict(record)
-        await asyncio.sleep(0.05)
-    raise AssertionError("the Apply never settled")
 
 
 async def _serving(
@@ -259,25 +242,13 @@ async def test_an_operator_cannot_read_or_write_it(
     assert response.status_code == 403, response.text
 
 
-async def test_the_audit_records_that_it_changed_and_never_a_value(as_admin: AsyncClient) -> None:
-    """A value may be a credential -- the shared secret here is one."""
-    await _put(as_admin, PROPERTIES)
-
-    page = (await as_admin.get("/api/v1/audit", params={"category": "admin", "limit": 50})).json()
-
-    events = [event for event in page["items"] if event["resource"] == "server_configuration"]
-    assert len(events) == 1
-    assert SHARED_SECRET not in str(page)
-    assert "2h" not in str(events)
-
-
 async def test_a_value_is_never_logged(
     as_admin: AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     await _put(as_admin, PROPERTIES)
 
     assert SHARED_SECRET not in caplog.text
-    assert "server configuration" in caplog.text
+    assert "server_configuration" in caplog.text
 
 
 # --- the rendering ----------------------------------------------------------------------------
@@ -456,99 +427,6 @@ def test_the_paths_agree_with_the_sections_that_own_them() -> None:
 # --- the pipeline -----------------------------------------------------------------------------
 
 
-async def test_an_admin_apply_delivers_it_and_restarts_the_coordinator(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes, settings: Settings
-) -> None:
-    await _put(applying_client, PROPERTIES)
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    assert record["snapshot"] is None, "an Admin Apply creates no Snapshot (§14)"
-    expected = coordinator_secret(
-        AdminValues.model_validate(
-            {"server_configuration": _body(PROPERTIES)}
-        ).server_configuration,
-        settings,
-    )
-    assert fake_kubernetes.secrets[SERVER_CONFIG_SECRET] == expected
-    assert len(fake_kubernetes.restarts) == 1
-    assert "server configuration" in fake_kubernetes.restarts[0]
-
-
-async def test_applying_it_again_restarts_nothing(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Every Apply renders these files, so a restart has to be decided by whether they
-    differ from what the coordinator holds -- or every Apply would end every query."""
-    await _put(applying_client, PROPERTIES)
-    await _apply(applying_client)
-
-    second = await _apply(applying_client)
-
-    assert second["stage"] == "succeeded", second
-    assert len(fake_kubernetes.restarts) == 1
-
-
-async def test_an_operator_apply_of_an_unrelated_change_restarts_nothing(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    record = await _apply(applying_client, APPLIES)
-
-    assert record["stage"] == "succeeded", record
-    assert fake_kubernetes.restarts == []
-
-
-async def test_an_unapplied_admin_change_is_delivered_by_the_next_apply_whoever_starts_it(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Every Apply renders Trino's files from the Admin values in force -- the same rule Raw
-    Files follow -- so Review has to say so before an Operator commits to the restart."""
-    await _put(applying_client, PROPERTIES)
-
-    review = (await applying_client.get("/api/v1/review")).json()
-    assert review["cost"]["restarts_coordinator"] is True
-    assert review["cost"]["rewired"] is False, "the Admin moved these files, not the chart"
-
-    record = await _apply(applying_client, APPLIES)
-
-    assert record["stage"] == "succeeded", record
-    assert len(fake_kubernetes.restarts) == 1
-    assert (
-        "query.max-execution-time=2h"
-        in (fake_kubernetes.secrets[SERVER_CONFIG_SECRET]["config.properties"])
-    )
-    after = (await applying_client.get("/api/v1/review")).json()
-    assert after["cost"]["restarts_coordinator"] is False
-
-
-async def test_wiring_the_chart_changed_shows_as_a_restart_and_the_next_apply_delivers_it(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """What the coordinator holds was rendered with the chart's old wiring -- here, by hand.
-    Apchi never rewrites it at startup, so Review is where the difference shows, and it says
-    why: no Admin value moved, so the files did (#308). After an Apply, which is what records
-    the values the Cluster has."""
-    assert (await _apply(applying_client))["stage"] == "succeeded"
-    stale = dict(fake_kubernetes.secrets[SERVER_CONFIG_SECRET])
-    stale["node.properties"] = "node.environment=old\nnode.data-dir=/data/trino\n"
-    fake_kubernetes.secrets[SERVER_CONFIG_SECRET] = stale
-
-    cost = (await applying_client.get("/api/v1/review")).json()["cost"]
-    assert cost["restarts_coordinator"] is True
-    assert cost["rewired"] is True
-
-    await _apply(applying_client, APPLIES)
-
-    assert (await applying_client.get("/api/v1/review")).json()["cost"]["rewired"] is False
-
-    assert (
-        "node.environment=production"
-        in (fake_kubernetes.secrets[SERVER_CONFIG_SECRET]["node.properties"])
-    )
-    assert len(fake_kubernetes.restarts) == 1
-
-
 # --- the probe --------------------------------------------------------------------------------
 
 
@@ -609,206 +487,10 @@ async def test_the_probes_own_wiring_wins_over_the_admins(
     )
 
 
-async def test_nothing_changed_means_no_probe(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    await _put(applying_client, PROPERTIES)
-    await _apply(applying_client)
-    probes = len(fake_kubernetes.pod_history)
-
-    await _apply(applying_client)
-
-    assert len(fake_kubernetes.pod_history) == probes
-
-
-async def test_a_failed_admin_apply_puts_the_previous_properties_back_and_restarts_again(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """There is no Snapshot to restore Admin values from (invariant 9); the pre-image is the
-    record. And the coordinator reads these files once at start, so putting them back without
-    a second restart would leave it running what failed."""
-    await _put(applying_client, {"config.properties": {"query.max-run-time": "4h"}})
-    await _apply(applying_client)
-    good = dict(fake_kubernetes.secrets[SERVER_CONFIG_SECRET])
-    await _put(applying_client, {"config.properties": {"query.max-run-time": "1ms"}})
-    fake_kubernetes.report_a_missing_worker_once = True
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "failed", record
-    assert fake_kubernetes.secrets[SERVER_CONFIG_SECRET] == good
-    stored = (await applying_client.get(SERVER_CONFIGURATION)).json()["coordinator"]
-    assert stored["config.properties"] == {"query.max-run-time": "4h"}
-    assert len(fake_kubernetes.restarts) == 3, fake_kubernetes.restarts
-    assert "auto rollback" in fake_kubernetes.restarts[-1]
-
-
-async def test_a_mount_under_the_config_directory_that_is_not_apchis_refuses_the_apply(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """The foreign-mount precondition, through the API: a chart that mounts a file of its own under
-    /etc/trino again is refused before anything is written."""
-    fake_kubernetes.pod_spec["containers"][0]["volumeMounts"].append(
-        {"name": "chart", "mountPath": "/etc/trino/exchange-manager.properties", "subPath": "x"}
-    )
-    fake_kubernetes.pod_spec["volumes"].append({"name": "chart", "configMap": {"name": "c"}})
-
-    record = await _apply(applying_client, APPLIES)
-
-    assert record["stage"] == "failed", record
-    assert "/etc/trino/exchange-manager.properties" in record["failure_reason"]
-    assert "ConfigMap 'c'" in record["failure_reason"]
-    assert fake_kubernetes.restarts == []
-
-
-async def test_a_server_configuration_mounted_world_readable_refuses_the_apply(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """The Admin's properties can be credentials, so the seventh precondition holds this
-    Secret to the mode it holds every other credential to."""
-    for volume in fake_kubernetes.pod_spec["volumes"]:
-        if volume["name"] == "server-config":
-            volume["secret"]["defaultMode"] = 0o644
-
-    record = await _apply(applying_client, APPLIES)
-
-    assert record["stage"] == "failed", record
-    assert "'server-config' volume holds credentials" in record["failure_reason"]
-
-
 # --- the first write --------------------------------------------------------------------------
 
 
-async def _settled_write(fake: FakeKubernetes, timeout: float = 5.0) -> dict[str, str]:
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        if SERVER_CONFIG_SECRET in fake.secrets:
-            return fake.secrets[SERVER_CONFIG_SECRET]
-        await asyncio.sleep(0.02)
-    raise AssertionError("the server configuration was never written")
-
-
-async def test_apchi_writes_it_on_start_when_it_does_not_exist(
-    settings: Settings, fake_kubernetes: FakeKubernetes
-) -> None:
-    """A new install: the coordinator waits in ContainerCreating for this Secret."""
-    del fake_kubernetes.secrets[SERVER_CONFIG_SECRET]
-
-    async for _ in _serving(settings, fake_kubernetes, ADMIN):
-        written = await _settled_write(fake_kubernetes)
-
-    assert written == coordinator_secret(AdminValues().server_configuration, settings)
-
-
-async def test_the_first_write_carries_the_admin_values_already_stored(
-    settings: Settings, fake_kubernetes: FakeKubernetes
-) -> None:
-    """A Secret deleted on a Cluster that already has Admin values comes back with them, not
-    with the defaults."""
-    async for http in _serving(settings, fake_kubernetes, ADMIN):
-        await _put(http, PROPERTIES)
-    del fake_kubernetes.secrets[SERVER_CONFIG_SECRET]
-
-    async for _ in _serving(settings, fake_kubernetes, ADMIN):
-        written = await _settled_write(fake_kubernetes)
-
-    assert "query.max-execution-time=2h\n" in written["config.properties"]
-
-
-async def test_apchi_never_rewrites_it_on_start(
-    settings: Settings, fake_kubernetes: FakeKubernetes
-) -> None:
-    """What is there is what the running coordinator started with. Restarting Apchi must never
-    end a query, so a difference waits for the next Apply."""
-    held = {**fake_kubernetes.secrets[SERVER_CONFIG_SECRET], "node.properties": "held\n"}
-    fake_kubernetes.secrets[SERVER_CONFIG_SECRET] = held
-
-    async for http in _serving(settings, fake_kubernetes, ADMIN):
-        await asyncio.sleep(0.3)
-        assert (await http.get("/api/v1/health/live")).status_code in (200, 404)
-
-    assert fake_kubernetes.secrets[SERVER_CONFIG_SECRET] == held
-
-
-async def test_the_first_write_is_retried_until_it_lands(
-    settings: Settings, fake_kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On a new install MongoDB or the API server may not answer yet, and a coordinator waiting
-    on a write that was tried once and given up on would wait until somebody restarted Apchi."""
-    del fake_kubernetes.secrets[SERVER_CONFIG_SECRET]
-    monkeypatch.setattr("app.main._FIRST_WRITE_RETRY_SECONDS", 0.01)
-    real = fake_kubernetes.read_secret_if_present
-    failures = {"left": 3}
-
-    async def flaky(name: str) -> dict[str, str] | None:
-        if name == SERVER_CONFIG_SECRET and failures["left"]:
-            failures["left"] -= 1
-            raise ConnectionError("the API server is not answering yet")
-        return await real(name)
-
-    monkeypatch.setattr(fake_kubernetes, "read_secret_if_present", flaky)
-
-    async for _ in _serving(settings, fake_kubernetes, ADMIN):
-        written = await _settled_write(fake_kubernetes)
-
-    assert failures["left"] == 0
-    assert written == coordinator_secret(AdminValues().server_configuration, settings)
-
-
 # --- export and import ------------------------------------------------------------------------
-
-
-def _admin_document(admin: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "format": FORMAT,
-        "sections": {name: {} for name in SECTIONS},
-        "admin": admin,
-    }
-
-
-async def test_the_full_export_carries_it_and_imports_unedited(as_admin: AsyncClient) -> None:
-    await _put(as_admin, PROPERTIES)
-    exported = (await as_admin.get("/api/v1/admin/configuration/export")).json()
-
-    assert (
-        exported["admin"]["server_configuration"]["coordinator"]["config.properties"]
-        == (PROPERTIES["config.properties"])
-    )
-    await _put(as_admin, {})
-    response = await as_admin.put("/api/v1/admin/configuration", json=exported)
-
-    assert response.status_code == 200, response.text
-    assert (await as_admin.get(SERVER_CONFIGURATION)).json()["coordinator"][
-        "config.properties"
-    ] == PROPERTIES["config.properties"]
-
-
-async def test_an_import_with_wiring_in_it_is_refused(as_admin: AsyncClient) -> None:
-    document = _admin_document(
-        {"server_configuration": {"coordinator": {"config.properties": {"discovery.uri": "x"}}}}
-    )
-
-    response = await as_admin.put("/api/v1/admin/configuration", json=document)
-
-    assert response.status_code == 422, response.text
-    assert "discovery.uri is wiring" in response.text
-
-
-@pytest.mark.parametrize(
-    "path", [CONFIG_PROPERTIES, JVM_CONFIG, "/etc/trino/./log.properties", ACCESS_CONTROL_PATH]
-)
-async def test_an_import_with_a_raw_file_apchi_renders_is_refused(
-    as_admin: AsyncClient, path: str
-) -> None:
-    """The same rule writing one through /admin/files follows, so an import cannot store what
-    no Apply would run."""
-    document = _admin_document({"raw_files": {path: "x=y\n"}})
-
-    response = await as_admin.put("/api/v1/admin/configuration", json=document)
-
-    assert response.status_code == 422, response.text
-    assert "renders itself" in response.text
-    assert (await as_admin.get(FILES)).json() == []
 
 
 @pytest.mark.parametrize(
@@ -835,33 +517,3 @@ def test_the_probe_quotes_the_line_trino_gives_its_reason_on(log: str, reason: s
     from app.pipeline.validation import _why
 
     assert reason in _why(log)
-
-
-async def test_an_import_whose_raw_files_outgrow_their_secret_is_refused(
-    as_admin: AsyncClient,
-) -> None:
-    """The write-path limit holds on the import too, which replaces every raw file at once."""
-    from app.sections.raw_files import MAX_CONTENT_BYTES
-
-    files = {f"/etc/trino/big_{index}.properties": "x" * MAX_CONTENT_BYTES for index in range(5)}
-    response = await as_admin.put(
-        "/api/v1/admin/configuration", json=_admin_document({"raw_files": files})
-    )
-
-    assert response.status_code == 422, response.text
-    assert "1048576" in response.text
-    assert (await as_admin.get("/api/v1/admin/files")).json() == []
-
-
-async def test_before_any_apply_review_claims_no_rewiring(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Nothing records what the Cluster has until an Apply succeeds, and the values before the
-    last edit are not that -- two unapplied edits would read as the chart's doing."""
-    await _put(applying_client, PROPERTIES)
-    await _put(applying_client, {"config.properties": {"query.max-execution-time": "3h"}})
-
-    cost = (await applying_client.get("/api/v1/review")).json()["cost"]
-
-    assert cost["restarts_coordinator"] is True
-    assert cost["rewired"] is False

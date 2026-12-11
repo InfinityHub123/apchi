@@ -1,139 +1,6 @@
 {
   "components": {
     "schemas": {
-      "AdminConfiguration": {
-        "description": "What an Admin import left behind, both halves of it.",
-        "properties": {
-          "admin": {
-            "$ref": "#/components/schemas/AdminValues",
-            "description": "Every Admin value as it now stands, including the ones left unmentioned."
-          },
-          "base_snapshot": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "This Cluster's latest Snapshot, which is what Review now diffs against -- never the Snapshot named in the imported document's provenance.",
-            "title": "Base Snapshot"
-          },
-          "sections": {
-            "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "propertyNames": {
-              "enum": [
-                "catalogs",
-                "client_certificates",
-                "certificate_mapping",
-                "permissions",
-                "resource_groups"
-              ]
-            },
-            "title": "Sections",
-            "type": "object"
-          }
-        },
-        "required": [
-          "base_snapshot",
-          "sections",
-          "admin"
-        ],
-        "title": "AdminConfiguration",
-        "type": "object"
-      },
-      "AdminImport": {
-        "additionalProperties": false,
-        "description": "The Admin scope: the same document, plus the Admin values.\n\n`admin` is required rather than defaulted. Defaulting it would mean an Operator\ndocument PUT here silently turned permission enforcement off and dropped an onboarded\nCluster's preserved rules -- a reset nobody asked for, arriving through an omission.",
-        "properties": {
-          "admin": {
-            "$ref": "#/components/schemas/AdminValues"
-          },
-          "format": {
-            "const": "apchi.configuration/v1",
-            "title": "Format",
-            "type": "string"
-          },
-          "provenance": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Provenance"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Ignored. Kept in the model so an exported document imports unedited."
-          },
-          "sections": {
-            "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "description": "Every Section, each one whole. A replacement says what the configuration *is*, so an omitted Section is an error rather than an instruction to empty it.",
-            "title": "Sections",
-            "type": "object"
-          }
-        },
-        "required": [
-          "format",
-          "sections",
-          "admin"
-        ],
-        "title": "AdminImport",
-        "type": "object"
-      },
-      "AdminValues": {
-        "additionalProperties": false,
-        "description": "Everything Admins configure outside the Candidate. One document, so an Apply reads\nthe Admin side of the Cluster in one go and holds it frozen for its whole run.",
-        "properties": {
-          "enforce_permissions": {
-            "default": false,
-            "description": "Whether a Trino Identity may reach only what it has been granted. False -- the default -- leaves the generated rules ending in a catch-all that allows everything to everyone, which is what a Cluster did before Apchi was installed.",
-            "title": "Enforce Permissions",
-            "type": "boolean"
-          },
-          "preserved_access_control": {
-            "additionalProperties": {
-              "items": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "description": "Access-control rules a Cluster already ran before it was onboarded, kept working beneath the Operator's grants while the grants catch up. Keyed by the block they belong to -- the blocks Apchi generates, and the ones it does not model at all. An Admin removes them when the migration is done.",
-            "title": "Preserved Access Control",
-            "type": "object"
-          },
-          "preserved_certificate_mappings": {
-            "description": "Mapping patterns a Cluster already ran before it was onboarded, kept working while its clients migrate to the single Operator pattern. Evaluated in the order given, beneath the Operator's pattern.",
-            "items": {
-              "$ref": "#/components/schemas/CertificateMappingWrite"
-            },
-            "maxItems": 20,
-            "title": "Preserved Certificate Mappings",
-            "type": "array"
-          },
-          "raw_files": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Raw Trino configuration files, by path. Delivered as written; Apchi does not parse or validate the contents. Never returned with their content.",
-            "title": "Raw Files",
-            "type": "object"
-          },
-          "server_configuration": {
-            "$ref": "#/components/schemas/ServerConfiguration",
-            "description": "The Admin's properties for Trino's own files, by role and file. Apchi renders each file as wiring first, then these. Wiring and sizing come from the chart and are refused here."
-          }
-        },
-        "title": "AdminValues",
-        "type": "object"
-      },
       "ApiError": {
         "examples": [
           {
@@ -183,121 +50,22 @@
         "title": "ApiError",
         "type": "object"
       },
-      "ApplyCost": {
-        "description": "What an Operator is agreeing to when they Apply.",
+      "ApplyStatus": {
         "properties": {
-          "queries_at_risk": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Queries running or queued on the Cluster right now, every one of which a Rollout terminates. A live reading and not a promise: it is already stale, and it is null when the Cluster could not be asked or when no restart is coming.",
-            "title": "Queries At Risk"
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
           },
-          "restarts_coordinator": {
-            "description": "Whether applying the Candidate as it stands requires a Rollout.",
-            "title": "Restarts Coordinator",
-            "type": "boolean"
-          },
-          "restarts_workers": {
-            "default": false,
-            "description": "Whether it restarts the workers, which happens only when their own server configuration changes. They drain first, so this costs no query.",
-            "title": "Restarts Workers",
-            "type": "boolean"
-          },
-          "rewired": {
-            "default": false,
-            "description": "Whether Trino's own files on the Cluster differ from what the Admin values last applied render to. Nothing an Operator or an Admin staged moved them: the chart changed what it wires -- `trino.https.*`, a port, a mount -- or someone edited the Secret by hand. The pods run the old files until an Apply delivers, and an Admin Apply does that without the Candidate (POST /api/v1/admin/applies).",
-            "title": "Rewired",
-            "type": "boolean"
-          },
-          "warning": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "What to show an Operator before they Apply.",
-            "title": "Warning"
-          }
-        },
-        "required": [
-          "restarts_coordinator"
-        ],
-        "title": "ApplyCost",
-        "type": "object"
-      },
-      "ApplyRecord": {
-        "properties": {
-          "base_snapshot": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Snapshot"
-          },
-          "failure_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Failure Reason"
-          },
-          "finished_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Finished At"
-          },
-          "history": {
+          "failures": {
+            "default": [],
             "items": {
-              "$ref": "#/components/schemas/StageEvent"
+              "$ref": "#/components/schemas/ValidationFailure"
             },
-            "title": "History",
+            "title": "Failures",
             "type": "array"
           },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "interrupted": {
-            "default": false,
-            "description": "True when an Apchi restart ended this Apply rather than a failure in it. The Cluster was still put back; what differs is why.",
-            "title": "Interrupted",
-            "type": "boolean"
-          },
-          "kind": {
-            "default": "apply",
-            "description": "Which of the two pipelines ran. Both walk the same stages, so without this an Admin Apply reads as an Operator's Apply that never committed a Snapshot -- the same record a failure leaves. Applies recorded before this field existed read as `apply`.",
-            "enum": [
-              "apply",
-              "admin_apply"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "operator_message": {
+          "head": {
             "anyOf": [
               {
                 "type": "string"
@@ -306,48 +74,31 @@
                 "type": "null"
               }
             ],
-            "description": "What to show an Operator. Set when an Apply ends in an incident.",
-            "title": "Operator Message"
+            "title": "Head"
           },
-          "rollback": {
+          "merge_request": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Rollback"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The outcome of Auto Rollback. Absent when none was attempted, which means nothing reached the Cluster."
+            "title": "Merge Request"
           },
-          "rolled_out": {
-            "description": "Whether this Apply restarted Trino to make its changes live.\n\nDerived from the history rather than recorded beside it, so the two cannot\ndisagree. It is about the Apply's own Rollout: an Apply that failed before\nreaching one may still have been restarted by its Auto Rollback, which the\nrollback outcome is what reports.",
-            "readOnly": true,
-            "title": "Rolled Out",
-            "type": "boolean"
-          },
-          "snapshot": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+          "state": {
+            "enum": [
+              "none",
+              "pending",
+              "success",
+              "failure"
             ],
-            "description": "The Snapshot this Apply committed, when it succeeded.",
-            "title": "Snapshot"
-          },
-          "stage": {
-            "$ref": "#/components/schemas/Stage"
-          },
-          "started_at": {
-            "format": "date-time",
-            "title": "Started At",
+            "title": "State",
             "type": "string"
           },
           "warnings": {
-            "description": "What Validation found worth saying and not worth refusing over. An Apply that succeeded with warnings succeeded: these are reported so an Operator can see them next to the Apply that carried them, rather than having to run a separate Validation to find out. A Catalog the probe could not connect to is the one case today (\u00a76).",
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/ValidationFailure"
             },
@@ -356,165 +107,11 @@
           }
         },
         "required": [
-          "id",
-          "stage",
-          "started_at",
-          "rolled_out"
+          "merge_request",
+          "head",
+          "state"
         ],
-        "title": "ApplyRecord",
-        "type": "object"
-      },
-      "AuditEvent": {
-        "additionalProperties": false,
-        "description": "One thing that happened, attributed to whoever caused it.",
-        "properties": {
-          "action": {
-            "enum": [
-              "attempted",
-              "created",
-              "updated",
-              "removed",
-              "reset",
-              "imported",
-              "reverted",
-              "applied",
-              "rolled_back",
-              "engaged",
-              "released",
-              "minted",
-              "revoked"
-            ],
-            "title": "Action",
-            "type": "string"
-          },
-          "actor": {
-            "description": "An Identity's subject, or 'apchi' when Apchi itself acted.",
-            "title": "Actor",
-            "type": "string"
-          },
-          "apply_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The Apply this belongs to, so the trail joins to the logs for the same Apply rather than being matched up by timestamp.",
-            "title": "Apply Id"
-          },
-          "at": {
-            "format": "date-time",
-            "title": "At",
-            "type": "string"
-          },
-          "category": {
-            "anyOf": [
-              {
-                "enum": [
-                  "catalogs",
-                  "client_certificates",
-                  "certificate_mapping",
-                  "permissions",
-                  "resource_groups"
-                ],
-                "type": "string"
-              },
-              {
-                "enum": [
-                  "admin",
-                  "pipeline"
-                ],
-                "type": "string"
-              }
-            ],
-            "title": "Category"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Why it was refused, or how it failed. Never a configuration value.",
-            "title": "Detail"
-          },
-          "id": {
-            "description": "Opaque and stable. Also the sort key within one instant.",
-            "title": "Id",
-            "type": "string"
-          },
-          "outcome": {
-            "default": "succeeded",
-            "enum": [
-              "succeeded",
-              "refused",
-              "failed"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "resource": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "What changed. Null for an act on a whole Section or Cluster.",
-            "title": "Resource"
-          },
-          "snapshot": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The Snapshot this produced, when it produced one. Null for a staged edit, and null for every Admin change: an Admin Apply creates no Snapshot (\u00a714).",
-            "title": "Snapshot"
-          },
-          "token_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Which token acted, when `via` is 'token'. Kept because a revoked token in the trail still has to resolve -- revocation is exactly when somebody reads this.",
-            "title": "Token Id"
-          },
-          "via": {
-            "description": "How the actor authenticated. On the record rather than derivable, because 'jo did this' and 'an automation jo minted did this' are different answers.",
-            "enum": [
-              "none",
-              "password",
-              "sso",
-              "token"
-            ],
-            "title": "Via",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "at",
-          "actor",
-          "via",
-          "category",
-          "action"
-        ],
-        "title": "AuditEvent",
+        "title": "ApplyStatus",
         "type": "object"
       },
       "Body_upload_certificate_api_v1_certificates_post": {
@@ -794,6 +391,34 @@
         "title": "CertificateMappingWrite",
         "type": "object"
       },
+      "Change": {
+        "properties": {
+          "action": {
+            "enum": [
+              "created",
+              "updated",
+              "removed"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "resource": {
+            "title": "Resource",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "resource",
+          "action"
+        ],
+        "title": "Change",
+        "type": "object"
+      },
       "ClientCertificate": {
         "additionalProperties": false,
         "description": "A certificate as it is listed and returned.",
@@ -879,55 +504,6 @@
         "title": "ClientCertificate",
         "type": "object"
       },
-      "Configuration": {
-        "additionalProperties": false,
-        "description": "The six Sections, and the Admin values when an Admin exported it.",
-        "properties": {
-          "admin": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AdminValues"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Present only in an Admin export. The Sections above are everything an Operator owns; these are what makes the document the whole of what the Cluster runs."
-          },
-          "format": {
-            "const": "apchi.configuration/v1",
-            "default": "apchi.configuration/v1",
-            "title": "Format",
-            "type": "string"
-          },
-          "provenance": {
-            "$ref": "#/components/schemas/Provenance"
-          },
-          "sections": {
-            "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "propertyNames": {
-              "enum": [
-                "catalogs",
-                "client_certificates",
-                "certificate_mapping",
-                "permissions",
-                "resource_groups"
-              ]
-            },
-            "title": "Sections",
-            "type": "object"
-          }
-        },
-        "required": [
-          "provenance",
-          "sections"
-        ],
-        "title": "Configuration",
-        "type": "object"
-      },
       "CoordinatorFiles": {
         "additionalProperties": false,
         "description": "The Admin's properties for the coordinator.",
@@ -972,8 +548,8 @@
         "additionalProperties": false,
         "examples": [
           {
-            "password": "the-password-goes-here",
-            "username": "jo"
+            "password": "the-password",
+            "username": "admin"
           }
         ],
         "properties": {
@@ -996,14 +572,6 @@
         ],
         "title": "Credentials",
         "type": "object"
-      },
-      "EngagedBy": {
-        "enum": [
-          "admin",
-          "auto_rollback_failure"
-        ],
-        "title": "EngagedBy",
-        "type": "string"
       },
       "Grant": {
         "additionalProperties": false,
@@ -1199,20 +767,43 @@
       },
       "Health": {
         "properties": {
-          "mongo": {
-            "title": "Mongo",
-            "type": "string"
-          },
           "status": {
             "title": "Status",
             "type": "string"
           }
         },
         "required": [
-          "status",
-          "mongo"
+          "status"
         ],
         "title": "Health",
+        "type": "object"
+      },
+      "HistoryEntry": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "message",
+          "author",
+          "date"
+        ],
+        "title": "HistoryEntry",
         "type": "object"
       },
       "Identity": {
@@ -1230,23 +821,11 @@
             "title": "Subject",
             "type": "string"
           },
-          "token_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Token Id"
-          },
           "via": {
             "enum": [
               "none",
               "password",
-              "sso",
-              "token"
+              "sso"
             ],
             "title": "Via",
             "type": "string"
@@ -1258,260 +837,6 @@
           "via"
         ],
         "title": "Identity",
-        "type": "object"
-      },
-      "Import": {
-        "additionalProperties": false,
-        "description": "The Operator scope: the six Sections and nothing else.\n\n`admin` is typed as `None` rather than forbidden outright, and the difference matters:\nan Operator export serialises the field as null, so forbidding the key would make Apchi\nrefuse its own output. A document carrying actual values is still rejected -- imported\nwith them quietly dropped, an Operator would have no way to know values they cannot set\nhad been lost.",
-        "properties": {
-          "admin": {
-            "description": "Absent or null. An Operator export writes null here; an Admin document carries values, and this route must not apply values an Operator cannot set.",
-            "title": "Admin",
-            "type": "null"
-          },
-          "format": {
-            "const": "apchi.configuration/v1",
-            "title": "Format",
-            "type": "string"
-          },
-          "provenance": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Provenance"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Ignored. Kept in the model so an exported document imports unedited."
-          },
-          "sections": {
-            "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "description": "Every Section, each one whole. A replacement says what the configuration *is*, so an omitted Section is an error rather than an instruction to empty it.",
-            "title": "Sections",
-            "type": "object"
-          }
-        },
-        "required": [
-          "format",
-          "sections"
-        ],
-        "title": "Import",
-        "type": "object"
-      },
-      "MaintenanceState": {
-        "properties": {
-          "engaged": {
-            "default": false,
-            "title": "Engaged",
-            "type": "boolean"
-          },
-          "engaged_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Engaged At"
-          },
-          "engaged_by": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EngagedBy"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "title": "MaintenanceState",
-        "type": "object"
-      },
-      "Minted": {
-        "description": "What minting answers: the metadata, and the secret, this once.",
-        "properties": {
-          "secret": {
-            "description": "Shown here and never again. Apchi stores a digest, so this cannot be recovered -- a lost token is replaced rather than looked up.",
-            "title": "Secret",
-            "type": "string"
-          },
-          "token": {
-            "$ref": "#/components/schemas/Token"
-          }
-        },
-        "required": [
-          "token",
-          "secret"
-        ],
-        "title": "Minted",
-        "type": "object"
-      },
-      "Outcome": {
-        "enum": [
-          "running",
-          "passed",
-          "failed"
-        ],
-        "title": "Outcome",
-        "type": "string"
-      },
-      "Page_ApplyRecord_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ApplyRecord"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pass as `before` for the following page. Null when this is the last one. A cursor rather than an offset: these collections grow at the head, and an offset pager repeats or skips rows while they are being appended to.",
-            "title": "Next"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "Page[ApplyRecord]",
-        "type": "object"
-      },
-      "Page_AuditEvent_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/AuditEvent"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pass as `before` for the following page. Null when this is the last one. A cursor rather than an offset: these collections grow at the head, and an offset pager repeats or skips rows while they are being appended to.",
-            "title": "Next"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "Page[AuditEvent]",
-        "type": "object"
-      },
-      "Page_Snapshot_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Snapshot"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pass as `before` for the following page. Null when this is the last one. A cursor rather than an offset: these collections grow at the head, and an offset pager repeats or skips rows while they are being appended to.",
-            "title": "Next"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "Page[Snapshot]",
-        "type": "object"
-      },
-      "Page_Token_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Token"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pass as `before` for the following page. Null when this is the last one. A cursor rather than an offset: these collections grow at the head, and an offset pager repeats or skips rows while they are being appended to.",
-            "title": "Next"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "Page[Token]",
-        "type": "object"
-      },
-      "Page_ValidationRecord_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationRecord"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "next": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Pass as `before` for the following page. Null when this is the last one. A cursor rather than an offset: these collections grow at the head, and an offset pager repeats or skips rows while they are being appended to.",
-            "title": "Next"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "Page[ValidationRecord]",
         "type": "object"
       },
       "PermissionEnforcement": {
@@ -1597,49 +922,6 @@
         "title": "PrivilegesWrite",
         "type": "object"
       },
-      "Provenance": {
-        "description": "Where a document came from. Informational, and it never gates an import.\n\nImporting another Cluster's configuration is the point of the feature, so a document\nwhose provenance does not match this Cluster is the normal case rather than an error.\n#113 carried a cluster id for the opposite purpose -- refusing a foreign file -- and it\nhas already been removed.",
-        "properties": {
-          "apchi_version": {
-            "description": "The Apchi that wrote this document.",
-            "title": "Apchi Version",
-            "type": "string"
-          },
-          "exported_at": {
-            "format": "date-time",
-            "title": "Exported At",
-            "type": "string"
-          },
-          "snapshot": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The Snapshot this came from, when it came from one.",
-            "title": "Snapshot"
-          },
-          "source": {
-            "description": "Whether this was exported from a committed Snapshot or from staged work.",
-            "enum": [
-              "snapshot",
-              "candidate"
-            ],
-            "title": "Source",
-            "type": "string"
-          }
-        },
-        "required": [
-          "exported_at",
-          "apchi_version",
-          "source"
-        ],
-        "title": "Provenance",
-        "type": "object"
-      },
       "RawFile": {
         "additionalProperties": false,
         "description": "A raw file as it is listed back. **Without its content.**\n\nDeliberately not a round trip. Apchi cannot tell which part of an arbitrary file is a\ncredential, so it treats all of it as one and does not hand it back -- an Admin who needs\nto know what is in a file reads it from the Cluster, where it is a file. What a listing\nanswers is which paths exist and how big they are, which is what the question \"what have\nwe injected here\" actually means.",
@@ -1685,13 +967,12 @@
       },
       "RenderedFiles": {
         "additionalProperties": false,
-        "description": "The files Apchi would write for each role, as the next Apply would write them.",
+        "description": "The files rendered for each role from the Candidate.",
         "properties": {
           "coordinator": {
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Each file Apchi renders under /etc/trino on the coordinator, by path: wiring first, then the Admin's properties. Holds whatever credentials those hold.",
             "title": "Coordinator",
             "type": "object"
           },
@@ -1699,7 +980,6 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "The same for every worker, its drain rule included.",
             "title": "Worker",
             "type": "object"
           }
@@ -1709,61 +989,6 @@
           "worker"
         ],
         "title": "RenderedFiles",
-        "type": "object"
-      },
-      "ResourceChange": {
-        "properties": {
-          "after": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "items": {},
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "After"
-          },
-          "before": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "items": {},
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Before"
-          },
-          "change": {
-            "enum": [
-              "added",
-              "changed",
-              "removed"
-            ],
-            "title": "Change",
-            "type": "string"
-          },
-          "resource": {
-            "title": "Resource",
-            "type": "string"
-          }
-        },
-        "required": [
-          "resource",
-          "change"
-        ],
-        "title": "ResourceChange",
         "type": "object"
       },
       "ResourceGroup": {
@@ -2217,194 +1442,33 @@
         "title": "ResourceGroupWrite",
         "type": "object"
       },
-      "RevertEffect": {
-        "description": "What was staged, and what an Apply would then do to the Cluster.\n\nThe catalog lists are the point of this model. A revert is not a paper change:\napplying it issues real DROP CATALOG statements, and \"3 catalogs will be dropped\"\nis a materially different warning from \"the configuration will be rewritten\".",
-        "examples": [
-          {
-            "catalogs_created": [],
-            "catalogs_dropped": [
-              "events_clickhouse"
-            ],
-            "catalogs_replaced": [
-              "finance_pg"
-            ],
-            "cost": {
-              "restarts_coordinator": false
-            },
-            "from_snapshot": 12,
-            "other_sections_stay_at": 17,
-            "sections": [
-              "catalogs"
-            ],
-            "summary": "catalogs will be restored to Snapshot 12; every other Section stays at Snapshot 17. That combination has never run. Applying this will drop 1 catalog: events_clickhouse. Snapshot 12 is not modified; applying this produces a new Snapshot."
-          }
-        ],
-        "properties": {
-          "catalogs_created": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Catalogs Created",
-            "type": "array"
-          },
-          "catalogs_dropped": {
-            "description": "Catalogs an Apply will DROP. Destructive.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Catalogs Dropped",
-            "type": "array"
-          },
-          "catalogs_replaced": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Catalogs Replaced",
-            "type": "array"
-          },
-          "cost": {
-            "$ref": "#/components/schemas/ApplyCost",
-            "description": "What applying this would cost the Cluster. A recovery action that restarts Trino must say so as loudly as the change that made it necessary."
-          },
-          "from_snapshot": {
-            "title": "From Snapshot",
-            "type": "integer"
-          },
-          "other_sections_stay_at": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The Snapshot every other Section remains at. Null for a Full Rollback.",
-            "title": "Other Sections Stay At"
-          },
-          "sections": {
-            "description": "The Sections replaced in the Candidate.",
-            "items": {
-              "enum": [
-                "catalogs",
-                "client_certificates",
-                "certificate_mapping",
-                "permissions",
-                "resource_groups"
-              ],
-              "type": "string"
-            },
-            "title": "Sections",
-            "type": "array"
-          },
-          "summary": {
-            "description": "What this does, in words, for an Operator to read.",
-            "title": "Summary",
-            "type": "string"
-          }
-        },
-        "required": [
-          "from_snapshot",
-          "sections",
-          "cost",
-          "summary"
-        ],
-        "title": "RevertEffect",
-        "type": "object"
-      },
-      "RevertRequest": {
-        "additionalProperties": false,
-        "description": "Which Snapshot to go back to. Shared by both recovery actions so the two cannot\ndrift into different shapes for the same question.",
-        "examples": [
-          {
-            "snapshot": 12
-          }
-        ],
-        "properties": {
-          "snapshot": {
-            "title": "Snapshot",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "snapshot"
-        ],
-        "title": "RevertRequest",
-        "type": "object"
-      },
       "Review": {
-        "description": "The diff between the Configuration Candidate and the latest Snapshot.\n\nEvery Section is reported, not only the caller's changes: the Candidate is\nshared, and an Apply promotes everything in it.",
-        "properties": {
-          "base_snapshot": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The Snapshot this Candidate was derived from; null before the first.",
-            "title": "Base Snapshot"
-          },
-          "cost": {
-            "$ref": "#/components/schemas/ApplyCost",
-            "description": "What applying the Candidate as it stands would cost the Cluster."
-          },
-          "has_changes": {
-            "title": "Has Changes",
-            "type": "boolean"
-          },
-          "sections": {
-            "items": {
-              "$ref": "#/components/schemas/SectionDiff"
-            },
-            "title": "Sections",
-            "type": "array"
-          }
-        },
-        "required": [
-          "base_snapshot",
-          "has_changes",
-          "sections",
-          "cost"
-        ],
-        "title": "Review",
-        "type": "object"
-      },
-      "Rollback": {
-        "enum": [
-          "succeeded",
-          "failed"
-        ],
-        "title": "Rollback",
-        "type": "string"
-      },
-      "SectionDiff": {
+        "description": "What merging the Candidate would change, and where to review it in the Git provider.",
         "properties": {
           "changes": {
             "items": {
-              "$ref": "#/components/schemas/ResourceChange"
+              "$ref": "#/components/schemas/Change"
             },
             "title": "Changes",
             "type": "array"
           },
-          "section": {
-            "enum": [
-              "catalogs",
-              "client_certificates",
-              "certificate_mapping",
-              "permissions",
-              "resource_groups"
+          "merge_request": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Section",
-            "type": "string"
+            "title": "Merge Request"
           }
         },
         "required": [
-          "section"
+          "merge_request",
+          "changes"
         ],
-        "title": "SectionDiff",
+        "title": "Review",
         "type": "object"
       },
       "Selector": {
@@ -2594,94 +1658,6 @@
         "title": "ServerConfiguration",
         "type": "object"
       },
-      "Snapshot": {
-        "properties": {
-          "apply_id": {
-            "description": "The Apply that produced this Snapshot.",
-            "title": "Apply Id",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "number": {
-            "description": "Sequential within this Cluster.",
-            "title": "Number",
-            "type": "integer"
-          },
-          "sections": {
-            "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "propertyNames": {
-              "enum": [
-                "catalogs",
-                "client_certificates",
-                "certificate_mapping",
-                "permissions",
-                "resource_groups"
-              ]
-            },
-            "title": "Sections",
-            "type": "object"
-          }
-        },
-        "required": [
-          "number",
-          "sections",
-          "created_at",
-          "apply_id"
-        ],
-        "title": "Snapshot",
-        "type": "object"
-      },
-      "Stage": {
-        "enum": [
-          "validating",
-          "applying",
-          "rolling_out",
-          "verifying",
-          "committing",
-          "rolling_back",
-          "succeeded",
-          "failed",
-          "incident"
-        ],
-        "title": "Stage",
-        "type": "string"
-      },
-      "StageEvent": {
-        "properties": {
-          "at": {
-            "format": "date-time",
-            "title": "At",
-            "type": "string"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail"
-          },
-          "stage": {
-            "$ref": "#/components/schemas/Stage"
-          }
-        },
-        "required": [
-          "stage",
-          "at"
-        ],
-        "title": "StageEvent",
-        "type": "object"
-      },
       "SystemRule": {
         "description": "One rule Apchi owns, shown to Operators and editable by nobody.",
         "examples": [
@@ -2736,110 +1712,6 @@
         "title": "SystemRules",
         "type": "object"
       },
-      "Token": {
-        "description": "One token's metadata. The secret is not here, and cannot be recovered from here.",
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "last_used_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Used At"
-          },
-          "name": {
-            "description": "What an Operator called it, so they can tell theirs apart.",
-            "title": "Name",
-            "type": "string"
-          },
-          "owner": {
-            "title": "Owner",
-            "type": "string"
-          },
-          "revoked_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revoked At"
-          }
-        },
-        "required": [
-          "id",
-          "owner",
-          "name",
-          "created_at"
-        ],
-        "title": "Token",
-        "type": "object"
-      },
-      "TokenRequest": {
-        "additionalProperties": false,
-        "examples": [
-          {
-            "expires_in_days": 90,
-            "name": "ci-pipeline"
-          }
-        ],
-        "properties": {
-          "expires_in_days": {
-            "anyOf": [
-              {
-                "maximum": 3650.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Omit for a token that does not expire, which is a real choice for a pipeline rather than an oversight -- revoking it is one request.",
-            "title": "Expires In Days"
-          },
-          "name": {
-            "description": "What this token is for, so its owner can tell theirs apart later.",
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "TokenRequest",
-        "type": "object"
-      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -2881,7 +1753,7 @@
         "type": "object"
       },
       "ValidationFailure": {
-        "description": "One reason a Candidate should not be applied, named well enough for an\nOperator to know what to fix.",
+        "description": "One reason a configuration should not be applied, named well enough to fix.",
         "properties": {
           "reason": {
             "title": "Reason",
@@ -2923,68 +1795,6 @@
         "title": "ValidationFailure",
         "type": "object"
       },
-      "ValidationRecord": {
-        "properties": {
-          "base_snapshot": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Snapshot"
-          },
-          "failures": {
-            "description": "Every reason the Candidate should not be applied, not just the first.",
-            "items": {
-              "$ref": "#/components/schemas/ValidationFailure"
-            },
-            "title": "Failures",
-            "type": "array"
-          },
-          "finished_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Finished At"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "outcome": {
-            "$ref": "#/components/schemas/Outcome"
-          },
-          "started_at": {
-            "format": "date-time",
-            "title": "Started At",
-            "type": "string"
-          },
-          "warnings": {
-            "description": "Things worth knowing that did not stop the Apply. A Catalog the validation coordinator could not connect to is the one case today: `CREATE CATALOG` succeeds against a host that does not resolve, so this is the only stage that would notice -- and the probe's network is not the coordinator's, so it reports rather than refuses. `catalog_connectivity_blocks_apply` moves these into `failures` on a deployment where the two are known to match.",
-            "items": {
-              "$ref": "#/components/schemas/ValidationFailure"
-            },
-            "title": "Warnings",
-            "type": "array"
-          }
-        },
-        "required": [
-          "id",
-          "outcome",
-          "started_at"
-        ],
-        "title": "ValidationRecord",
-        "type": "object"
-      },
       "WorkerFiles": {
         "additionalProperties": false,
         "description": "The Admin's properties for every worker: one set, because the workers are one\nDeployment and Trino expects them alike.",
@@ -3020,54 +1830,12 @@
     }
   },
   "info": {
-    "summary": "Control plane for configuring one Trino cluster",
+    "summary": "Control plane for configuring Trino, kept in Git",
     "title": "Apchi",
     "version": "0.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/v1/admin/applies": {
-      "post": {
-        "description": "The same pipeline, over the latest Snapshot merged with today's Admin values.\n\nNot the Candidate: an Admin Apply must not push an Operator's staged, unreviewed\nchanges to the Cluster. And no Snapshot at the end, because nothing an Operator owns\nchanged -- what this Apply did is recorded as an Apply and nowhere else (section 14).\n\nIt freezes the Candidate exactly as an Operator Apply does. Both mutate one Cluster,\nand the pipeline's guarantees depend on nothing else changing underneath.",
-        "operationId": "start_admin_apply_api_v1_admin_applies_post",
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApplyRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          }
-        },
-        "summary": "Apply an Admin change without creating a Snapshot",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/api/v1/admin/certificate-mapping/preserved": {
       "get": {
         "operationId": "get_preserved_mappings_api_v1_admin_certificate_mapping_preserved_get",
@@ -3109,7 +1877,6 @@
         ]
       },
       "put": {
-        "description": "Stages nothing and reaches nothing. The Cluster gets this at the next Apply --\nan Admin Apply if the Admin wants it now, an Operator Apply otherwise.\n\nApchi does not time the migration. It schedules no removal, counts nothing down and\nnever warns that a preserved pattern is overdue: only the Admin knows whether their\nclients have moved, and a deadline Apchi invented would be a deadline it could enforce\nby accident.",
         "operationId": "set_preserved_mappings_api_v1_admin_certificate_mapping_preserved_put",
         "requestBody": {
           "content": {
@@ -3169,113 +1936,9 @@
         ]
       }
     },
-    "/api/v1/admin/configuration": {
-      "put": {
-        "description": "The Admin scope's import: the six Sections, and the Admin values with them.\n\n**It replaces every Admin value**, including the ones the document does not mention,\nbecause that is what replacing means. A document with `enforce_permissions` absent\nturns enforcement off across the Cluster, and one with no preserved patterns drops the\nrules an onboarded Cluster was relying on. That is why `admin` is required rather than\ndefaulted -- an omission that large should not be expressible -- and why the response\nsays what the Admin values now are instead of leaving a caller to assume only what they\nsent changed.\n\nNothing reaches the Cluster. The next Apply is what delivers it, as with every other\nAdmin value (`PUT /admin/permissions/enforcement` and the preserved patterns are the\nsame shape).",
-        "operationId": "import_configuration_api_v1_admin_configuration_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminImport"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminConfiguration"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Replace the Sections and the Admin values together",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
-    "/api/v1/admin/configuration/export": {
-      "get": {
-        "description": "What makes this the *full* configuration is the Admin values.\n\nAdmin values are applied through the pipeline and never recorded in a Snapshot\n(invariant 9, \u00a714), so a Snapshot export is less than what the Cluster is running. This\nis the pair. It is the only difference between the two scopes, and it explains itself:\nan Operator cannot set them, so an Operator's export must not carry them.\n\nOne configuration, not every Snapshot. History lives in MongoDB, whose durability is\nthe platform's concern rather than Apchi's (#110).\n\n**The response holds real credentials**, for the same reason a Snapshot export does.",
-        "operationId": "export_configuration_api_v1_admin_configuration_export_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Configuration"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          }
-        },
-        "summary": "The full configuration: the Sections and the Admin values",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/api/v1/admin/files": {
       "get": {
-        "description": "Which paths exist and how big they are. **Not their content.**\n\nDeliberately not a round trip. Apchi cannot tell which part of an arbitrary file an Admin\nwrote is a credential, so it treats all of it as one -- and a listing that handed it back\nwould make every reader of this endpoint a reader of those secrets. What \"what have we\ninjected here\" actually asks is which paths exist, and that is answerable.",
+        "description": "Which paths exist and how big they are, never their content: any of it may be a\ncredential.",
         "operationId": "list_raw_files_api_v1_admin_files_get",
         "responses": {
           "200": {
@@ -3321,7 +1984,6 @@
     },
     "/api/v1/admin/files/{path}": {
       "delete": {
-        "description": "Removes it from the Admin document. The next Admin Apply removes the file.\n\nRemoving the mount matters as much as removing the content: Trino refuses to start when a\nfile it was told to read is missing, and a subPath mount of an absent Secret key becomes a\ndirectory it dies on (\u00a713.6). That is the next slice's job; this one stops Apchi\ndelivering it.",
         "operationId": "delete_raw_file_api_v1_admin_files__path__delete",
         "parameters": [
           {
@@ -3375,7 +2037,7 @@
         ]
       },
       "put": {
-        "description": "Delivered as written. Apchi does not parse, validate or merge the contents.\n\nIf Trino accepts it, it works; if not, Validation refuses it at the next Admin Apply; if\nthe Cluster fails anyway, Auto Rollback puts it back (\u00a714). What *is* checked here is the\npath, because three things about a path are Apchi's business and all three are cheaper to\nrefuse now than to discover during an Apply -- see `pipeline/raw_files.py`.\n\nNothing reaches the Cluster until an Admin Apply, exactly as with every other Admin value.",
+        "description": "Delivered as written: Apchi does not parse the content, and the probe judges it at\nApply. The whole of it is a secret, kept in Vault.",
         "operationId": "write_raw_file_api_v1_admin_files__path__put",
         "parameters": [
           {
@@ -3446,107 +2108,6 @@
         ]
       }
     },
-    "/api/v1/admin/maintenance-mode": {
-      "get": {
-        "operationId": "get_maintenance_mode_api_v1_admin_maintenance_mode_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MaintenanceState"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          }
-        },
-        "summary": "Whether Operator changes are currently disabled",
-        "tags": [
-          "admin"
-        ]
-      },
-      "put": {
-        "description": "Releasing is how an incident is closed: an Admin has looked at the Cluster and\nis satisfied it is in a state Operators can safely edit again.",
-        "operationId": "set_maintenance_mode_api_v1_admin_maintenance_mode_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MaintenanceState"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MaintenanceState"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Disable or re-enable Operator changes",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/api/v1/admin/permissions/enforcement": {
       "get": {
         "operationId": "get_enforcement_api_v1_admin_permissions_enforcement_get",
@@ -3588,7 +2149,7 @@
         ]
       },
       "put": {
-        "description": "An Admin's decision, and an Admin's timing.\n\nTurning this on is what makes a grant mean something, and on a Cluster already serving\nusers it denies every identity without a grant everything it had. An Operator cannot do\nit -- they would be closing a Cluster by editing configuration -- and Apchi will not do\nit on their behalf. It stages nothing by itself: the Cluster gets it at the next Apply,\nwhich Review reports as costing no restart because Trino re-reads the rules on a timer.",
+        "description": "On a Cluster already serving users, turning this on denies every identity without a\ngrant everything it had, so it is an Admin's decision.",
         "operationId": "set_enforcement_api_v1_admin_permissions_enforcement_put",
         "requestBody": {
           "content": {
@@ -3650,7 +2211,6 @@
     },
     "/api/v1/admin/server-configuration": {
       "get": {
-        "description": "Returned with their values, unlike a Raw File's content: these are named properties an\nAdmin edits one at a time, and this surface is the Admin's alone. They can still be\ncredentials, which is why they are never logged.",
         "operationId": "get_server_configuration_api_v1_admin_server_configuration_get",
         "responses": {
           "200": {
@@ -3690,7 +2250,7 @@
         ]
       },
       "put": {
-        "description": "Replaces every property of every file, as a PUT does.\n\nRefused here, before anything is stored: wiring and sizing, which are the chart's, and\nany key or value Trino would read differently from how it is written -- a line break adds\na hidden line, a trailing backslash joins the next one. Everything else Trino judges: on\nthe validation probe at the next Apply, and on the Cluster after it, where Auto Rollback\nputs the previous properties back if the coordinator does not come up.\n\nNothing reaches the Cluster until an Apply, and that Apply restarts the coordinator,\nbecause Trino reads each of these files once at start.",
+        "description": "Wiring and sizing are the chart's and are refused by the model. Everything else Trino\njudges, on the validation probe at Apply.",
         "operationId": "set_server_configuration_api_v1_admin_server_configuration_put",
         "requestBody": {
           "content": {
@@ -3752,7 +2312,6 @@
     },
     "/api/v1/admin/server-configuration/files": {
       "get": {
-        "description": "What the next Apply writes, wiring included -- the only place the wiring can be read\nwhole, because it comes from the chart's settings rather than from anything stored.",
         "operationId": "get_rendered_files_api_v1_admin_server_configuration_files_get",
         "responses": {
           "200": {
@@ -3786,56 +2345,22 @@
             "description": "Authenticated, but not an Admin."
           }
         },
-        "summary": "The files Apchi renders for the coordinator",
+        "summary": "The files Apchi renders for Trino",
         "tags": [
           "admin"
         ]
       }
     },
-    "/api/v1/applies": {
+    "/api/v1/apply": {
       "get": {
-        "description": "Newest first, by when it started.",
-        "operationId": "list_applies_api_v1_applies_get",
-        "parameters": [
-          {
-            "description": "How many to return, at most 500.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "How many to return, at most 500.",
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "A `next` from a previous page. Omit for the newest page. Opaque: it names a position in this collection's order and should be passed back unmodified.",
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "A `next` from a previous page. Omit for the newest page. Opaque: it names a position in this collection's order and should be passed back unmodified.",
-              "title": "Before"
-            }
-          }
-        ],
+        "description": "The verdict on the merge request's head, read from the Git provider.",
+        "operationId": "apply_status_api_v1_apply_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_ApplyRecord_"
+                  "$ref": "#/components/schemas/ApplyStatus"
                 }
               }
             },
@@ -3850,31 +2375,22 @@
               }
             },
             "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Past and current Applies",
+        "summary": "The Candidate's validation",
         "tags": [
-          "applies"
+          "candidate"
         ]
       },
       "post": {
-        "operationId": "start_apply_api_v1_applies_post",
+        "description": "Validates in the background; poll `GET /apply`. On success the merge request merges\ninto the main branch, and Argo CD delivers it.",
+        "operationId": "apply_api_v1_apply_post",
         "responses": {
           "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApplyRecord"
+                  "$ref": "#/components/schemas/ApplyStatus"
                 }
               }
             },
@@ -3891,288 +2407,15 @@
             "description": "No usable credential."
           }
         },
-        "summary": "Promote the Configuration Candidate",
+        "summary": "Validate the Candidate and merge it",
         "tags": [
-          "applies"
-        ]
-      }
-    },
-    "/api/v1/applies/{apply_id}": {
-      "get": {
-        "operationId": "get_apply_api_v1_applies__apply_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "apply_id",
-            "required": true,
-            "schema": {
-              "title": "Apply Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApplyRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "One Apply's progress",
-        "tags": [
-          "applies"
-        ]
-      }
-    },
-    "/api/v1/applies/{apply_id}/events": {
-      "get": {
-        "description": "Streams every stage transition, replaying the ones already past.\n\nA client that reconnects sends Last-Event-ID; everything after it is replayed,\nso a dropped connection does not leave a blank timeline.",
-        "operationId": "stream_apply_api_v1_applies__apply_id__events_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "apply_id",
-            "required": true,
-            "schema": {
-              "title": "Apply Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "Last-Event-ID",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Last-Event-Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Stream stage transitions",
-        "tags": [
-          "applies"
-        ]
-      }
-    },
-    "/api/v1/audit": {
-      "get": {
-        "description": "Answers *who changed what, and when*, which is a different question from what\n`GET /snapshots` answers.\n\nEvents never carry configuration *values* -- only which resource changed. Snapshots hold\nthe contents, and hold real credentials to do it (\u00a712), so a second copy here would be a\nsecond thing to protect.",
-        "operationId": "list_events_api_v1_audit_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "category",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "catalogs",
-                    "client_certificates",
-                    "certificate_mapping",
-                    "permissions",
-                    "resource_groups"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "enum": [
-                    "admin",
-                    "pipeline"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Category"
-            }
-          },
-          {
-            "in": "query",
-            "name": "actor",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Actor"
-            }
-          },
-          {
-            "in": "query",
-            "name": "since",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Since"
-            }
-          },
-          {
-            "in": "query",
-            "name": "until",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date-time",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Until"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "A `next` from a previous page. Omit for the newest page.",
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "A `next` from a previous page. Omit for the newest page.",
-              "title": "Before"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_AuditEvent_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Who changed what, newest first",
-        "tags": [
-          "audit"
+          "candidate"
         ]
       }
     },
     "/api/v1/auth/login": {
       "post": {
-        "description": "Sets a session cookie, and says who you now are.\n\nOne refusal for every reason. \"No such user\", \"wrong password\" and \"that account is\ndisabled\" are the same 401 with the same message, because telling them apart is how\nsomebody enumerates the platform staff who have accounts here. The verification is paid\neven when the username is unknown, so the *timing* does not tell them either.",
+        "description": "One refusal for every reason, so a wrong username and a wrong password look alike.",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -4216,7 +2459,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Sign in with a password",
+        "summary": "Sign in with the password",
         "tags": [
           "auth"
         ]
@@ -4224,7 +2467,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Deletes the session row, so it stops working on the next request rather than at expiry.\n\nThat immediacy is the whole reason sessions are rows rather than signed cookies: clearing\nthe browser's copy alone would leave a credential that still works to whoever kept it.",
+        "description": "Clears the session cookie. Signed sessions are not stored, so a copy somebody kept\nworks until it expires.",
         "operationId": "logout_api_v1_auth_logout_post",
         "responses": {
           "204": {
@@ -4241,7 +2484,7 @@
             "description": "No usable credential."
           }
         },
-        "summary": "End this session",
+        "summary": "Sign out",
         "tags": [
           "auth"
         ]
@@ -4249,7 +2492,7 @@
     },
     "/api/v1/auth/me": {
       "get": {
-        "description": "Answers in every mode, `none` included, where it reports the anonymous Admin.\n\nA UI asks this once instead of branching on the configured mode, and an Operator reading\nit can tell a 403 they expected from one they did not.",
+        "description": "Answers in every mode, `none` included, where it reports the anonymous Admin.",
         "operationId": "me_api_v1_auth_me_get",
         "responses": {
           "200": {
@@ -4281,7 +2524,7 @@
     },
     "/api/v1/auth/sso/callback": {
       "get": {
-        "description": "Verifies the provider's answer and turns it into a session.\n\nEvery refusal here is the same 401 with the same message, for the same reason as a\npassword login: the detail goes to the log, where an Operator can read it, and not to\nwhoever is driving the callback.",
+        "description": "Verifies the provider's answer and starts a session. Every refusal is the same 401;\nthe reason goes to the log.",
         "operationId": "sso_callback_api_v1_auth_sso_callback_get",
         "parameters": [
           {
@@ -4373,7 +2616,7 @@
     },
     "/api/v1/auth/sso/login": {
       "get": {
-        "description": "Sends the browser to the provider, having first written down what the callback needs.\n\nThe `state`, the `nonce` and the PKCE verifier are stored server-side and handed to the\nbrowser as one opaque cookie (`logins.py`). Nothing the browser carries can be read or\naltered by whoever holds it, and the row is deleted on the way back, which is what makes\na replayed callback refusable.",
+        "description": "Sends the browser to the provider, carrying the attempt's state, nonce and PKCE\nverifier in a signed cookie for the callback.",
         "operationId": "sso_login_api_v1_auth_sso_login_get",
         "responses": {
           "307": {
@@ -4396,93 +2639,9 @@
         ]
       }
     },
-    "/api/v1/candidate": {
-      "put": {
-        "description": "PUT because it replaces the whole resource, which is what an import is.\n\nAn import is not a Reset. `POST /candidate/reset` re-derives from a Snapshot and so\nalways leaves an empty diff; this replaces from a file and is expected to leave a large\none. Both discard staged edits, so both take the same gate.\n\nRejected whole, naming every problem, before anything is stored: the Candidate is\nshared, so one invalid resource in it would block everyone's Apply and not just the\nimporter's (ADR-0002).\n\nNothing reaches the Cluster. The response is the Review of what an Apply would now\nchange -- diffed against this Cluster's latest Snapshot, because that is the change\nanyone here is about to make.",
-        "operationId": "import_candidate_api_v1_candidate_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Import"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Review"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Replace everything staged with an imported configuration",
-        "tags": [
-          "candidate"
-        ]
-      }
-    },
-    "/api/v1/candidate/export": {
-      "get": {
-        "description": "Staged work, which is in no Snapshot.\n\nExported as well as Snapshots because this is the case \"I was working on this and want\nit elsewhere\" actually needs: an edit that has not been applied has never been\ncommitted, so no Snapshot holds it.\n\n**The response holds real credentials**, for the same reason a Snapshot export does.",
-        "operationId": "export_candidate_api_v1_candidate_export_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Configuration"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          }
-        },
-        "summary": "What is staged, as a portable configuration",
-        "tags": [
-          "candidate"
-        ]
-      }
-    },
     "/api/v1/candidate/reset": {
       "post": {
-        "description": "Re-derives the Candidate from the latest Snapshot.\n\nBecause nothing reaches the Cluster before Apply, this cannot affect production.",
+        "description": "Closes the merge request and deletes its branch. Nothing that runs is touched.",
         "operationId": "reset_api_v1_candidate_reset_post",
         "responses": {
           "204": {
@@ -4499,59 +2658,7 @@
             "description": "No usable credential."
           }
         },
-        "summary": "Discard everything staged",
-        "tags": [
-          "candidate"
-        ]
-      }
-    },
-    "/api/v1/candidate/rollback": {
-      "post": {
-        "description": "Full Rollback: for a serious mistake, and never implicit.\n\nReplaces **all six Sections** at once, which is what distinguishes this from the\nper-Section `POST /{section}/revert`: those leave the other Sections where they are, and\nthe result is a combination that has never run anywhere.\n\nLike a Section Revert this only stages -- an ordinary `POST /applies` follows. The\nSnapshot being restored from is not modified; applying this produces a new one, so\nhistory is never rewritten.\n\n**Admin values are not included.** Raw files, permission enforcement and the preserved\nmapping patterns are the Admin's and never enter a Snapshot (invariant 9), so a Full\nRollback does not restore them. Nor does it reach outside Apchi: a Snapshot naming a\ndatabase that has since moved restores the configuration, not the world it described.",
-        "operationId": "rollback_api_v1_candidate_rollback_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevertRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevertEffect"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Full Rollback: revert every Section to one Snapshot",
+        "summary": "Discard every change",
         "tags": [
           "candidate"
         ]
@@ -4676,58 +2783,6 @@
           }
         },
         "summary": "Stage a new Catalog",
-        "tags": [
-          "catalogs"
-        ]
-      }
-    },
-    "/api/v1/catalogs/revert": {
-      "post": {
-        "description": "Stages into the Candidate; it does not apply. An ordinary POST /applies follows,\nlike any other edit.\n\nThe response says which catalogs an Apply would drop, and that reverting one Section\nwhile the others stay put produces a configuration that has never run.\n\nTo take **every** Section back to one Snapshot instead of just this one, use\n`POST /candidate/rollback` -- a Full Rollback.",
-        "operationId": "revert_api_v1_catalogs_revert_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevertRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevertEffect"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Revert one Section to an earlier Snapshot",
         "tags": [
           "catalogs"
         ]
@@ -5043,57 +3098,6 @@
         ]
       }
     },
-    "/api/v1/certificate-mapping/revert": {
-      "post": {
-        "operationId": "revert_api_v1_certificate_mapping_revert_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevertRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevertEffect"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Revert one Section to an earlier Snapshot",
-        "tags": [
-          "certificate mapping"
-        ]
-      }
-    },
     "/api/v1/certificates": {
       "get": {
         "description": "Expiry is first-class: `?status=expiring` is how an Operator finds what to renew\nbefore a Catalog stops connecting.",
@@ -5215,57 +3219,6 @@
         ]
       }
     },
-    "/api/v1/certificates/revert": {
-      "post": {
-        "operationId": "revert_api_v1_certificates_revert_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevertRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevertEffect"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Revert one Section to an earlier Snapshot",
-        "tags": [
-          "client certificates"
-        ]
-      }
-    },
     "/api/v1/certificates/{name}": {
       "delete": {
         "description": "Refused while a Catalog still presents it. Removing it would leave that Catalog\npointing at a file that is about to disappear, and the failure would surface as a\nconnection error with nothing pointing back at this request.\nTo take **every** Section back to one Snapshot instead of just this one, use\n`POST /candidate/rollback` -- a Full Rollback.",
@@ -5364,7 +3317,6 @@
     },
     "/api/v1/health": {
       "get": {
-        "description": "Reports 503 while MongoDB is unreachable.\n\nThis endpoint is the chart's readiness *and* liveness probe, so a 503 here is how\nKubernetes is told to stop sending traffic and then to kill the pod. Nothing else\nbelongs in it for that reason: a condition reported here that an Operator has to log in\nand fix would crashloop the pod they need to reach.",
         "operationId": "health_api_v1_health_get",
         "responses": {
           "200": {
@@ -5381,6 +3333,65 @@
         "summary": "Apchi's own liveness",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/history": {
+      "get": {
+        "operationId": "history_api_v1_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryEntry"
+                  },
+                  "title": "Response History Api V1 History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "No usable credential."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What was applied, newest first",
+        "tags": [
+          "candidate"
         ]
       }
     },
@@ -5502,57 +3513,6 @@
           }
         },
         "summary": "Grant an identity privileges",
-        "tags": [
-          "permissions"
-        ]
-      }
-    },
-    "/api/v1/permissions/revert": {
-      "post": {
-        "operationId": "revert_api_v1_permissions_revert_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevertRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevertEffect"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Revert one Section to an earlier Snapshot",
         "tags": [
           "permissions"
         ]
@@ -5893,57 +3853,6 @@
           }
         },
         "summary": "Add a resource group",
-        "tags": [
-          "resource groups"
-        ]
-      }
-    },
-    "/api/v1/resource-groups/revert": {
-      "post": {
-        "operationId": "revert_api_v1_resource_groups_revert_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RevertRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevertEffect"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Revert one Section to an earlier Snapshot",
         "tags": [
           "resource groups"
         ]
@@ -6370,519 +4279,9 @@
             "description": "No usable credential."
           }
         },
-        "summary": "What an Apply would change",
+        "summary": "What applying would change",
         "tags": [
           "candidate"
-        ]
-      }
-    },
-    "/api/v1/snapshots": {
-      "get": {
-        "description": "Newest first, by Snapshot number.",
-        "operationId": "list_snapshots_api_v1_snapshots_get",
-        "parameters": [
-          {
-            "description": "How many to return, at most 500.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "How many to return, at most 500.",
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "A `next` from a previous page. Omit for the newest page. Opaque: it names a position in this collection's order and should be passed back unmodified.",
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "A `next` from a previous page. Omit for the newest page. Opaque: it names a position in this collection's order and should be passed back unmodified.",
-              "title": "Before"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Snapshot_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Committed Snapshots, newest first",
-        "tags": [
-          "snapshots"
-        ]
-      }
-    },
-    "/api/v1/snapshots/{number}": {
-      "get": {
-        "operationId": "get_snapshot_api_v1_snapshots__number__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "number",
-            "required": true,
-            "schema": {
-              "title": "Number",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Snapshot"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "One Snapshot's configuration",
-        "tags": [
-          "snapshots"
-        ]
-      }
-    },
-    "/api/v1/snapshots/{number}/export": {
-      "get": {
-        "description": "For taking a configuration somewhere else, or bringing one here to edit.\n\n**The response holds real credentials.** Snapshots store actual secret values rather\nthan references (\u00a712), so every connection password in this configuration is in the\nbody in the clear. That is what makes an import work rather than need re-entering.\n\nThe same content as `GET /snapshots/{number}`, framed as a document: a `format` a reader\ncan refuse on, and provenance a human can judge. Nothing here gates an import.",
-        "operationId": "export_snapshot_api_v1_snapshots__number__export_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "number",
-            "required": true,
-            "schema": {
-              "title": "Number",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Configuration"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "One Snapshot as a portable configuration",
-        "tags": [
-          "snapshots"
-        ]
-      }
-    },
-    "/api/v1/tokens": {
-      "get": {
-        "description": "Metadata only, and only yours. Newest first.\n\nRevoked and expired ones are listed too: \"what has been running as me, and what stopped\"\nis the question this answers, and hiding the dead ones would leave an Operator unable to\ntell a token they revoked from one that never existed.",
-        "operationId": "list_tokens_api_v1_tokens_get",
-        "parameters": [
-          {
-            "description": "How many to return, at most 500.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "How many to return, at most 500.",
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "A `next` from a previous page. Omit for the newest page. Opaque: it names a position in this collection's order and should be passed back unmodified.",
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "A `next` from a previous page. Omit for the newest page. Opaque: it names a position in this collection's order and should be passed back unmodified.",
-              "title": "Before"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Token_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Your tokens",
-        "tags": [
-          "tokens"
-        ]
-      },
-      "post": {
-        "description": "The response carries the secret, and nothing ever will again.\n\nApchi stores a digest of it, so a token that is lost is replaced rather than looked up.\nThe token acts as **you**: it takes your role on every request it makes, so it loses\naccess when you do.",
-        "operationId": "create_token_api_v1_tokens_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TokenRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Minted"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Mint a token for an automation",
-        "tags": [
-          "tokens"
-        ]
-      }
-    },
-    "/api/v1/tokens/{token_id}": {
-      "delete": {
-        "description": "Immediate: the next request carrying it is refused.\n\nA token somebody else owns is reported as **not found** rather than forbidden. Saying\n\"that is not yours\" would confirm the id exists, which is the one thing an id is worth\nknowing.",
-        "operationId": "revoke_token_api_v1_tokens__token_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "token_id",
-            "required": true,
-            "schema": {
-              "title": "Token Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Revoke one of your tokens",
-        "tags": [
-          "tokens"
-        ]
-      }
-    },
-    "/api/v1/validations": {
-      "get": {
-        "description": "Newest first, by when it started.",
-        "operationId": "list_validations_api_v1_validations_get",
-        "parameters": [
-          {
-            "description": "How many to return, at most 500.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "description": "How many to return, at most 500.",
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "A `next` from a previous page. Omit for the newest page. Opaque: it names a position in this collection's order and should be passed back unmodified.",
-            "in": "query",
-            "name": "before",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "A `next` from a previous page. Omit for the newest page. Opaque: it names a position in this collection's order and should be passed back unmodified.",
-              "title": "Before"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_ValidationRecord_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Past and current Validations",
-        "tags": [
-          "validations"
-        ]
-      },
-      "post": {
-        "operationId": "start_validation_api_v1_validations_post",
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          }
-        },
-        "summary": "Validate the Configuration Candidate without applying it",
-        "tags": [
-          "validations"
-        ]
-      }
-    },
-    "/api/v1/validations/{validation_id}": {
-      "get": {
-        "operationId": "get_validation_api_v1_validations__validation_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "validation_id",
-            "required": true,
-            "schema": {
-              "title": "Validation Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationRecord"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "One Validation's verdict",
-        "tags": [
-          "validations"
         ]
       }
     }

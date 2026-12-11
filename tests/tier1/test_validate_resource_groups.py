@@ -10,13 +10,8 @@ same session, so "does this group exist" is a question about the whole Candidate
 at Validate rather than at request time.
 """
 
-import asyncio
-import json
-
 from httpx import AsyncClient
 
-from app.pipeline.applies import TERMINAL
-from app.pipeline.impact import RESTART_WARNING
 from app.sections.resource_groups.generator import (
     MANAGER_KEY,
     MANAGER_PATH,
@@ -24,38 +19,12 @@ from app.sections.resource_groups.generator import (
     RULES_PATH,
 )
 from tests.conftest import FakeKubernetes
+from tests.conftest import validated as _validation
 
 SECRET = "trino-resource-groups"
 VOLUME = "apchi-resource-groups"
 GLOBAL = {"path": "global", "hard_concurrency_limit": 100, "max_queued": 1000}
 ETL = {"path": "global.etl", "hard_concurrency_limit": 10}
-
-
-async def _validation(client: AsyncClient, timeout: float = 90.0) -> dict:
-    started = await client.post("/api/v1/validations")
-    assert started.status_code == 202
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/validations/{started.json()['id']}")).json()
-        if record["outcome"] != "running":
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Validation never finished")
-
-
-async def _apply(client: AsyncClient, timeout: float = 180.0) -> dict:
-    started = await client.post("/api/v1/applies")
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/applies/{started.json()['id']}")).json()
-        if record["stage"] in TERMINAL:
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Apply never settled")
-
-
-def _rules(kubernetes: FakeKubernetes) -> dict:
-    return json.loads(kubernetes.secrets[SECRET][RULES_KEY])
 
 
 async def test_a_selector_naming_a_group_that_does_not_exist_fails_validation(
@@ -155,68 +124,3 @@ async def test_the_probe_is_started_with_both_files_in_place(
     assert mounts[MANAGER_PATH] == MANAGER_KEY
     delivered = fake_kubernetes.secret_history[fake_kubernetes.pod_history[-1]]
     assert RULES_PATH in delivered[MANAGER_KEY], "the properties file points at the rules"
-
-
-async def test_an_empty_section_needs_no_probe(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    verdict = await _validation(applying_client)
-
-    assert verdict["outcome"] == "passed"
-    assert fake_kubernetes.pod_history == []
-
-
-async def test_applying_delivers_both_files_and_restarts_the_coordinator(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    await applying_client.post("/api/v1/resource-groups", json=GLOBAL)
-    await applying_client.post("/api/v1/resource-groups", json=ETL)
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    rules = _rules(fake_kubernetes)
-    assert [group["name"] for group in rules["rootGroups"]] == ["global"]
-    assert [group["name"] for group in rules["rootGroups"][0]["subGroups"]] == ["etl"]
-    assert rules["selectors"] == []
-    assert set(fake_kubernetes.secrets[SECRET]) == {RULES_KEY, MANAGER_KEY}
-    assert {RULES_PATH, MANAGER_PATH} <= set(fake_kubernetes.mounts)
-    assert fake_kubernetes.mounts[RULES_PATH]["volume"] == VOLUME
-    assert len(fake_kubernetes.restarts) == 1
-    assert "resource_groups" in fake_kubernetes.restarts[0]
-
-
-async def test_emptying_the_section_takes_both_files_away(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Unmounting only the rules would leave Trino pointed at a file that is not there, and
-    it refuses to start on that."""
-    await applying_client.post("/api/v1/resource-groups", json=GLOBAL)
-    await _apply(applying_client)
-    await applying_client.delete("/api/v1/resource-groups/global")
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    assert fake_kubernetes.secrets[SECRET] == {}
-    assert not {RULES_PATH, MANAGER_PATH} & set(fake_kubernetes.mounts)
-
-
-async def test_reverting_the_groups_carries_the_restart_warning(
-    applying_client: AsyncClient,
-) -> None:
-    await applying_client.post("/api/v1/resource-groups", json=GLOBAL)
-    await _apply(applying_client)
-    await applying_client.post("/api/v1/resource-groups", json=ETL)
-    await _apply(applying_client)
-
-    effect = (
-        await applying_client.post("/api/v1/resource-groups/revert", json={"snapshot": 1})
-    ).json()
-
-    assert effect["sections"] == ["resource_groups"]
-    assert effect["cost"]["restarts_coordinator"] is True
-    assert RESTART_WARNING in effect["summary"]
-    assert [g["path"] for g in (await applying_client.get("/api/v1/resource-groups")).json()] == [
-        "global"
-    ]

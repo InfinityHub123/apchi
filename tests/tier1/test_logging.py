@@ -205,10 +205,7 @@ import json  # noqa: E402
 import re  # noqa: E402
 from typing import Any  # noqa: E402
 
-from testcontainers.community.mongodb import MongoDbContainer  # noqa: E402
-
 from app.adapters.kubernetes import RealKubernetes  # noqa: E402
-from app.adapters.mongo import Mongo  # noqa: E402
 from app.adapters.trino import Query, Trino  # noqa: E402
 from app.logging import ConsoleFormatter, JsonFormatter  # noqa: E402
 
@@ -360,18 +357,3 @@ async def test_create_catalog_is_logged_without_its_values(
     )
     assert "hunter2" not in caplog.text
     assert "(q_1)" in caplog.text
-
-
-async def test_mongo_commands_are_logged_by_collection_never_by_document(
-    caplog: pytest.LogCaptureFixture, mongo_container: MongoDbContainer
-) -> None:
-    """`pymongo.command` would print the document -- a Snapshot, with real credentials."""
-    mongo = Mongo(Settings(mongo_uri=mongo_container.get_connection_url()))
-    try:
-        with caplog.at_level(logging.DEBUG, logger="app.adapters.mongo"):
-            await mongo.database["debug_log"].insert_one({"password": "hunter2"})
-    finally:
-        await mongo.close()
-
-    assert re.search(r"mongo: insert \w+\.debug_log -> ok in \d+ms", caplog.text)
-    assert "hunter2" not in caplog.text

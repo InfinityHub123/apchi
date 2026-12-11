@@ -1,9 +1,13 @@
 # The smallest install of the default shape, HTTPS beside in-namespace HTTP: the server
-# certificate's Secret, by name. What the chart's own checks and tests render as "a default
-# install", since a default install without it refuses to render. The Secret is the
+# certificate's Secret, by name, and where the configuration and its secrets are kept. What
+# the chart's own checks and tests render as "a default install". The Secrets are the
 # installer's.
-mongodb:
-  deploy: true
+git:
+  url: https://gitlab.example.com
+  repository: platform/trino-configuration
+  existingSecret: apchi-git
+vault:
+  url: https://vault.example.com
 trino:
   https:
     existingSecret: trino-server-tls

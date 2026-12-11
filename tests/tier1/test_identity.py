@@ -262,6 +262,6 @@ async def test_an_operator_reaches_the_operator_surface(as_operator: AsyncClient
 async def test_an_admin_reaches_the_admin_surface(client: AsyncClient) -> None:
     """`none` mode, the default, resolves to an Admin -- so the existing suite exercising
     /admin/* is itself the proof this slice changed no behaviour."""
-    response = await client.get("/api/v1/admin/maintenance-mode")
+    response = await client.get("/api/v1/admin/permissions/enforcement")
 
     assert response.status_code == 200, response.text

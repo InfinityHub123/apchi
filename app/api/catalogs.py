@@ -5,14 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, status
 
-from app.api.deps import (
-    CandidateStoreDep,
-    ClustersDep,
-    OperatorMutationAllowed,
-    SnapshotStoreDep,
-    TrinoDep,
-)
-from app.pipeline.recovery import RevertEffect, RevertRequest, section_revert
+from app.api.deps import OperatorMutationAllowed, StoreDep
 from app.sections.catalogs import SECTION as CATALOGS
 from app.sections.catalogs import section
 from app.sections.catalogs.model import Catalog, CatalogUpdate, CatalogWrite
@@ -123,32 +116,8 @@ UPDATE_EXAMPLES = {
 }
 
 
-@router.post(
-    "/revert",
-    response_model=RevertEffect,
-    summary="Revert one Section to an earlier Snapshot",
-    dependencies=[OperatorMutationAllowed],
-)
-async def revert(
-    request: RevertRequest,
-    store: CandidateStoreDep,
-    snapshots: SnapshotStoreDep,
-    clusters: ClustersDep,
-) -> RevertEffect:
-    """Stages into the Candidate; it does not apply. An ordinary POST /applies follows,
-    like any other edit.
-
-    The response says which catalogs an Apply would drop, and that reverting one Section
-    while the others stay put produces a configuration that has never run.
-
-    To take **every** Section back to one Snapshot instead of just this one, use
-    `POST /candidate/rollback` -- a Full Rollback.
-    """
-    return await section_revert(store, snapshots, clusters, CATALOGS, request.snapshot)
-
-
 @router.get("", response_model=list[Catalog], summary="List staged Catalogs")
-async def list_catalogs(store: CandidateStoreDep) -> list[Catalog]:
+async def list_catalogs(store: StoreDep) -> list[Catalog]:
     return section.list_catalogs((await store.load()).resources(CATALOGS))
 
 
@@ -161,10 +130,8 @@ async def list_catalogs(store: CandidateStoreDep) -> list[Catalog]:
 )
 async def create_catalog(
     write: Annotated[CatalogWrite, Body(openapi_examples=CREATE_EXAMPLES)],
-    store: CandidateStoreDep,
-    trino: TrinoDep,
+    store: StoreDep,
 ) -> Catalog:
-    await section.refuse_unknown_connector(trino, write.connector)
     candidate = await store.load()
     created = section.create_catalog(candidate.resources(CATALOGS), write)
     await store.save(candidate)
@@ -172,7 +139,7 @@ async def create_catalog(
 
 
 @router.get("/{name}", response_model=Catalog, summary="Fetch a staged Catalog")
-async def get_catalog(name: str, store: CandidateStoreDep) -> Catalog:
+async def get_catalog(name: str, store: StoreDep) -> Catalog:
     return section.get_catalog((await store.load()).resources(CATALOGS), name)
 
 
@@ -185,14 +152,8 @@ async def get_catalog(name: str, store: CandidateStoreDep) -> Catalog:
 async def update_catalog(
     name: str,
     update: Annotated[CatalogUpdate, Body(openapi_examples=UPDATE_EXAMPLES)],
-    store: CandidateStoreDep,
-    trino: TrinoDep,
+    store: StoreDep,
 ) -> Catalog:
-    # Only when the request actually sends one. An omitted connector keeps whatever is
-    # staged, and re-checking that would refuse an edit to the properties of a Catalog whose
-    # connector came from a Trino image the Cluster no longer runs.
-    if update.connector is not None:
-        await section.refuse_unknown_connector(trino, update.connector)
     candidate = await store.load()
     updated = section.update_catalog(candidate.resources(CATALOGS), name, update)
     await store.save(candidate)
@@ -205,7 +166,7 @@ async def update_catalog(
     summary="Remove a staged Catalog",
     dependencies=[OperatorMutationAllowed],
 )
-async def delete_catalog(name: str, store: CandidateStoreDep) -> None:
+async def delete_catalog(name: str, store: StoreDep) -> None:
     candidate = await store.load()
     section.delete_catalog(candidate.resources(CATALOGS), name)
     await store.save(candidate)

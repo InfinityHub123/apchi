@@ -6,19 +6,17 @@ these tests care about is that a configuration Trino rejects never reaches the
 Cluster, and that the pod standing in for it always goes away.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from httpx import ASGITransport, AsyncClient
-from testcontainers.core.container import DockerContainer
 
-from app.adapters.trino import Trino
 from app.config import MountedFile, Settings, Truststore
 from app.main import create_app
-from app.pipeline.applies import TERMINAL
 from app.pipeline.validation import ROLE_LABEL, VALIDATION_ROLE, validation_manifest
-from tests.conftest import FakeKubernetes, container_url
+from tests.conftest import FakeKubernetes
+from tests.conftest import apply_record as _apply
+from tests.conftest import validated as _validation
 
 MEMORY = {"name": "scratch", "connector": "memory", "properties": {}}
 #: Passes static validation and is then rejected by a real Trino, which is exactly the gap
@@ -38,44 +36,12 @@ IMAGINARY = {
 SECRET = "trino-catalog-seed"
 
 
-async def _settled(client: AsyncClient, apply_id: str, timeout: float = 60.0) -> dict:
-    deadline = asyncio.get_running_loop().time() + timeout
-    record: dict = {}
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/applies/{apply_id}")).json()
-        if record["stage"] in TERMINAL:
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"Apply never settled; last={record.get('stage')}")
-
-
-async def _apply(client: AsyncClient) -> dict:
-    started = await client.post("/api/v1/applies")
-    return await _settled(client, started.json()["id"])
-
-
-async def _validation(client: AsyncClient, timeout: float = 60.0) -> dict:
-    started = await client.post("/api/v1/validations")
-    assert started.status_code == 202
-    deadline = asyncio.get_running_loop().time() + timeout
-    record: dict = {}
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/validations/{started.json()['id']}")).json()
-        if record["outcome"] != "running":
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Validation never finished")
-
-
 @asynccontextmanager
-async def _running(
-    settings: Settings, kubernetes: FakeKubernetes, cluster: DockerContainer
-) -> AsyncIterator[AsyncClient]:
+async def _running(settings: Settings, kubernetes: FakeKubernetes) -> AsyncIterator[AsyncClient]:
     """An app with settings of the test's choosing, for the cases that need a
     different validation timeout than production would use."""
     app = create_app(settings)
     app.state.kubernetes = kubernetes
-    app.state.trinos = [Trino(url=container_url(cluster), user=settings.trino_user)]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
         app.router.lifespan_context(app),
@@ -92,21 +58,6 @@ async def test_a_catalog_trino_rejects_fails_the_apply(
 
     assert record["stage"] == "failed"
     assert "imaginary" in record["failure_reason"]
-
-
-async def test_a_validation_failure_leaves_the_cluster_untouched(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
-) -> None:
-    """Validation runs before anything is touched, so a failure costs the Operator
-    nothing: no catalog on the Cluster, and no Secret written."""
-    await applying_client.post("/api/v1/catalogs", json=IMAGINARY)
-
-    await _apply(applying_client)
-
-    cluster = Trino(url=container_url(trino_cluster))
-    assert "imaginary" not in await cluster.catalogs()
-    # Exists, empty, from Apchi's start: nothing here may have written a catalog into it.
-    assert fake_kubernetes.secrets[SECRET] == {}
 
 
 async def test_the_failure_names_the_resource_and_the_reason(
@@ -163,26 +114,15 @@ async def test_the_validation_pod_is_deleted_when_validation_fails(
     assert fake_kubernetes.pods == {}
 
 
-async def test_a_candidate_with_no_catalogs_needs_no_pod(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """The pod is the expensive part. An empty Candidate is a real case: the first
-    Apply of a fresh Cluster."""
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record.get("failure_reason")
-    assert fake_kubernetes.pod_history == []
-
-
 async def test_a_coordinator_that_never_serves_fails_validation(
-    settings: Settings, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
+    settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> None:
     """The hard timeout. A pod that never becomes ready must fail Validation rather
     than hang the pipeline."""
     fake_kubernetes.pod_never_serves = True
     quick = settings.model_copy(update={"validation_timeout_seconds": 1.0})
 
-    async with _running(quick, fake_kubernetes, trino_cluster) as client:
+    async with _running(quick, fake_kubernetes) as client:
         await client.post("/api/v1/catalogs", json=MEMORY)
 
         verdict = await _validation(client)
@@ -193,66 +133,18 @@ async def test_a_coordinator_that_never_serves_fails_validation(
 
 
 async def test_a_pod_that_cannot_start_fails_without_waiting_for_the_timeout(
-    settings: Settings, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
+    settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> None:
     fake_kubernetes.pod_problem = "ImagePullBackOff: manifest unknown"
     patient = settings.model_copy(update={"validation_timeout_seconds": 600.0})
 
-    async with _running(patient, fake_kubernetes, trino_cluster) as client:
+    async with _running(patient, fake_kubernetes) as client:
         await client.post("/api/v1/catalogs", json=MEMORY)
 
         verdict = await _validation(client)
 
     assert verdict["outcome"] == "failed"
     assert "ImagePullBackOff" in verdict["failures"][0]["reason"]
-
-
-async def test_the_validate_action_does_not_apply(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
-) -> None:
-    """The whole point of the separate action: an Operator can test a Candidate
-    without promoting it."""
-    await applying_client.post("/api/v1/catalogs", json=MEMORY)
-
-    verdict = await _validation(applying_client)
-
-    assert verdict["outcome"] == "passed"
-    assert verdict["failures"] == []
-    cluster = Trino(url=container_url(trino_cluster))
-    assert "scratch" not in await cluster.catalogs()
-    # Exists, empty, from Apchi's start: nothing here may have written a catalog into it.
-    assert fake_kubernetes.secrets[SECRET] == {}
-    assert (await applying_client.get("/api/v1/snapshots")).json()["items"] == []
-
-
-async def test_validating_does_not_freeze_the_candidate(applying_client: AsyncClient) -> None:
-    """A Validation changes nothing, so there is nothing for a concurrent edit to
-    corrupt."""
-    await applying_client.post("/api/v1/catalogs", json=MEMORY)
-    await applying_client.post("/api/v1/validations")
-
-    added = await applying_client.post("/api/v1/catalogs", json={**MEMORY, "name": "during"})
-
-    assert added.status_code == 201
-
-
-async def test_validations_are_listed_newest_first(applying_client: AsyncClient) -> None:
-    first = await _validation(applying_client)
-    second = await _validation(applying_client)
-
-    listed = [
-        record["id"]
-        for record in (await applying_client.get("/api/v1/validations")).json()["items"]
-    ]
-
-    assert listed[:2] == [second["id"], first["id"]]
-
-
-async def test_an_unknown_validation_is_not_found(applying_client: AsyncClient) -> None:
-    missing = await applying_client.get("/api/v1/validations/val_nope")
-
-    assert missing.status_code == 404
-    assert missing.json()["code"] == "not_found"
 
 
 async def test_a_catalog_named_after_an_example_catalog_still_validates(
@@ -269,38 +161,22 @@ async def test_a_catalog_named_after_an_example_catalog_still_validates(
     assert verdict["outcome"] == "passed", verdict["failures"]
 
 
-async def test_a_name_already_on_the_cluster_fails_validation(
-    applying_client: AsyncClient,
-) -> None:
-    """The ephemeral pod cannot catch this one: it starts empty, so the collision
-    exists only on the Cluster. Caught before Apply writes anything."""
-    trino = applying_client._transport.app.state.trinos[0]  # type: ignore[attr-defined]
-    await trino.query('CREATE CATALOG "outside" USING memory')
-    await applying_client.post("/api/v1/catalogs", json={**MEMORY, "name": "outside"})
-
-    verdict = await _validation(applying_client)
-
-    assert verdict["outcome"] == "failed"
-    assert verdict["failures"][0]["resource"] == "outside"
-    assert "already exists on the Cluster" in verdict["failures"][0]["reason"]
-
-
 async def test_orphaned_validation_pods_are_swept_at_startup(
-    settings: Settings, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
+    settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> None:
     """A crash mid-validation leaks a pod, and leaked Trino pods are not cheap."""
     await fake_kubernetes.create_pod(
         {"metadata": {"name": "apchi-validate-orphan", "labels": {ROLE_LABEL: VALIDATION_ROLE}}}
     )
 
-    async with _running(settings, fake_kubernetes, trino_cluster):
+    async with _running(settings, fake_kubernetes):
         pass
 
     assert fake_kubernetes.pods == {}
 
 
 async def test_the_probe_is_built_the_way_the_settings_say(
-    settings: Settings, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
+    settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> None:
     """End to end from Settings, as the chart sets them: no fsGroup under restricted pod
     security, and the configured resources, on the pod Apchi actually creates."""
@@ -313,7 +189,7 @@ async def test_the_probe_is_built_the_way_the_settings_say(
         }
     )
 
-    async with _running(restricted, fake_kubernetes, trino_cluster) as client:
+    async with _running(restricted, fake_kubernetes) as client:
         await client.post("/api/v1/catalogs", json=MEMORY)
         await _validation(client)
 
@@ -323,7 +199,7 @@ async def test_the_probe_is_built_the_way_the_settings_say(
 
 
 async def test_the_probe_pulls_with_the_coordinators_pull_secrets(
-    settings: Settings, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
+    settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> None:
     """The probe runs the coordinator's image, so a registry that requires authentication
     lets it pull only with the coordinator's credentials (#340); and a coordinator with none
@@ -335,7 +211,7 @@ async def test_the_probe_pulls_with_the_coordinators_pull_secrets(
         "imagePullSecrets": [{"name": "docker-credentials"}],
     }
 
-    async with _running(quick, fake_kubernetes, trino_cluster) as client:
+    async with _running(quick, fake_kubernetes) as client:
         await client.post("/api/v1/catalogs", json=MEMORY)
         await _validation(client)
 
@@ -345,7 +221,7 @@ async def test_the_probe_pulls_with_the_coordinators_pull_secrets(
 
 
 async def test_the_probe_trusts_what_the_settings_name(
-    settings: Settings, fake_kubernetes: FakeKubernetes, trino_cluster: DockerContainer
+    settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> None:
     """End to end from Settings, which the chart sets as JSON: the probe Apchi creates carries
     the CA bundle and the Java truststore the Cluster's own Trino pods do."""
@@ -358,7 +234,7 @@ async def test_the_probe_trusts_what_the_settings_name(
         }
     )
 
-    async with _running(trusting, fake_kubernetes, trino_cluster) as client:
+    async with _running(trusting, fake_kubernetes) as client:
         await client.post("/api/v1/catalogs", json=MEMORY)
         await _validation(client)
 

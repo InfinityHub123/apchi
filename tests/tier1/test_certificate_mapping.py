@@ -86,32 +86,9 @@ async def test_removing_a_pattern_that_is_not_there_is_not_found(client: AsyncCl
     assert missing.status_code == 404
 
 
-async def test_the_pattern_appears_in_review_and_restarts_the_coordinator(
-    client: AsyncClient,
-) -> None:
-    await client.put("/api/v1/certificate-mapping", json=PATTERN)
-
-    review = (await client.get("/api/v1/review")).json()
-
-    mapping = next(s for s in review["sections"] if s["section"] == "certificate_mapping")
-    assert [(c["resource"], c["change"]) for c in mapping["changes"]] == [("pattern", "added")]
-    assert review["cost"]["restarts_coordinator"] is True
-
-
 async def test_reset_discards_a_staged_pattern(client: AsyncClient) -> None:
     await client.put("/api/v1/certificate-mapping", json=PATTERN)
 
     await client.post("/api/v1/candidate/reset")
 
-    assert (await client.get("/api/v1/certificate-mapping")).status_code == 404
-
-
-async def test_pattern_mutations_are_refused_under_maintenance_mode(client: AsyncClient) -> None:
-    await client.put(
-        "/api/v1/admin/maintenance-mode", json={"engaged": True, "reason": "Trino upgrade"}
-    )
-
-    refused = await client.put("/api/v1/certificate-mapping", json=PATTERN)
-
-    assert refused.status_code == 409
     assert (await client.get("/api/v1/certificate-mapping")).status_code == 404
