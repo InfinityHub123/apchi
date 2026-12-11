@@ -56,7 +56,7 @@ _INLINE = re.compile(
 )
 
 
-def _is_secret_name(name: str) -> bool:
+def is_secret_name(name: str) -> bool:
     lowered = name.lower()
     return any(s in lowered for s in _SECRET_NAMES)
 
@@ -65,7 +65,7 @@ def redact(value: Any) -> Any:
     """Recursively replace secret-bearing values. Used by the filter and by callers
     building structured log payloads."""
     if isinstance(value, dict):
-        return {k: (REDACTED if _is_secret_name(str(k)) else redact(v)) for k, v in value.items()}
+        return {k: (REDACTED if is_secret_name(str(k)) else redact(v)) for k, v in value.items()}
     if isinstance(value, list):
         return [redact(v) for v in value]
     if isinstance(value, str):
@@ -97,7 +97,7 @@ class RedactionFilter(logging.Filter):
         for key, value in list(record.__dict__.items()):
             if key in _RESERVED:
                 continue
-            record.__dict__[key] = REDACTED if _is_secret_name(key) else redact(value)
+            record.__dict__[key] = REDACTED if is_secret_name(key) else redact(value)
         return True
 
 

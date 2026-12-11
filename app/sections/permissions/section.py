@@ -11,7 +11,6 @@ is not immediate.
 """
 
 import logging
-from dataclasses import dataclass, field
 
 from app.adapters.trino import Trino
 from app.api.errors import Conflict, NotFound
@@ -19,14 +18,10 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    Cluster,
     CoordinatorDirectory,
     Delivery,
     Resources,
-    SectionPlan,
-    SmokeQuery,
     ValidationFailure,
-    unreadable_each,
 )
 from app.sections.permissions import SECTION
 from app.sections.permissions.generator import (
@@ -174,35 +169,10 @@ def delete_grant(stored: Resources, key: str) -> None:
     del stored[key]
 
 
-@dataclass
-class PermissionsPlan:
-    """Which grants moved."""
-
-    added: list[str] = field(default_factory=list)
-    changed: list[str] = field(default_factory=list)
-    removed: list[str] = field(default_factory=list)
-
-    @property
-    def empty(self) -> bool:
-        return not (self.added or self.changed or self.removed)
-
-    def summary(self) -> str:
-        parts = []
-        if self.added:
-            parts.append(f"+{len(self.added)}")
-        if self.changed:
-            parts.append(f"~{len(self.changed)}")
-        if self.removed:
-            parts.append(f"-{len(self.removed)}")
-        return " ".join(parts) or "no changes"
-
-
 class PermissionsSection:
     """The Permissions Section as the pipeline sees it."""
 
     name: SectionName = SECTION
-    #: Trino re-reads the rules file on a timer. Section 7.2.
-    requires_rollout = False
 
     def coordinator_files(self, settings: Settings) -> tuple[Delivery, ...]:
         """One file, and the Admin mounts it.
@@ -244,28 +214,7 @@ class PermissionsSection:
             )
         }
 
-    def read_back(self, resources: Resources) -> list[ValidationFailure]:
-        return unreadable_each(SECTION, resources, lambda key: Grant(key=key, **resources[key]))
-
-    def plan(self, desired: Resources, current: Resources) -> PermissionsPlan:
-        return PermissionsPlan(
-            added=[key for key in sorted(desired) if key not in current],
-            changed=[
-                key for key in sorted(desired) if key in current and desired[key] != current[key]
-            ],
-            removed=sorted(set(current) - set(desired)),
-        )
-
-    async def apply(self, cluster: Cluster, desired: Resources, plan: SectionPlan) -> None:
-        """Nothing beyond the file, which the pipeline has delivered."""
-
-    async def restore(self, cluster: Cluster, snapshot: Resources) -> bool:
-        """Rewriting the file is the whole undo, and the pipeline has done it."""
-        return False
-
-    async def check(
-        self, cluster: Cluster, desired: Resources, plan: SectionPlan
-    ) -> list[ValidationFailure]:
+    def problems(self, desired: Resources) -> list[ValidationFailure]:
         return []
 
     def needs_probe(self, desired: Resources) -> bool:
@@ -289,12 +238,4 @@ class PermissionsSection:
     ) -> list[ValidationFailure]:
         """Starting is the check: a rules file Trino will not parse is a pod that will not
         start, which the pipeline turns into a failure."""
-        return []
-
-    async def verify(self, cluster: Cluster, desired: Resources, smoke: SmokeQuery) -> list[str]:
-        """Nothing to assert yet.
-
-        Proving the rules are in force means asking the Cluster what an identity can do,
-        which is a later ticket. Until then this says nothing rather than something weak.
-        """
         return []

@@ -189,31 +189,9 @@ async def test_a_name_that_is_not_safe_as_a_filename_is_refused(client: AsyncCli
     assert refused.status_code == 422
 
 
-async def test_certificates_appear_in_review_and_cost_no_restart(client: AsyncClient) -> None:
-    """The directory is already mounted, so a certificate is a new file in it -- no pod spec
-    change, and nobody's query dies because somebody uploaded a certificate."""
-    await _upload(client, "finance", bundle())
-
-    review = (await client.get("/api/v1/review")).json()
-
-    certificates = next(s for s in review["sections"] if s["section"] == "client_certificates")
-    assert [(c["resource"], c["change"]) for c in certificates["changes"]] == [("finance", "added")]
-    assert review["cost"]["restarts_coordinator"] is False
-
-
 async def test_reset_discards_staged_certificates(client: AsyncClient) -> None:
     await _upload(client, "finance", bundle())
 
     await client.post("/api/v1/candidate/reset")
 
     assert (await client.get("/api/v1/certificates")).json() == []
-
-
-async def test_uploads_are_refused_under_maintenance_mode(client: AsyncClient) -> None:
-    await client.put(
-        "/api/v1/admin/maintenance-mode", json={"engaged": True, "reason": "Trino upgrade"}
-    )
-
-    refused = await _upload(client, "finance", bundle())
-
-    assert refused.status_code == 409

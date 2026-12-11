@@ -10,7 +10,6 @@ the configuration is wrong. Both halves are tested here, because the setting is 
 design and a feature whose default path is untested is a feature with one tested path.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -18,11 +17,11 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from testcontainers.core.container import DockerContainer
 
-from app.adapters.trino import Trino
 from app.config import Settings
 from app.main import create_app
-from app.pipeline.applies import TERMINAL
-from tests.conftest import FakeKubernetes, container_url
+from tests.conftest import FakeKubernetes
+from tests.conftest import apply_record as _apply
+from tests.conftest import validated as _validation
 
 CATALOGS = "/api/v1/catalogs"
 
@@ -48,58 +47,17 @@ REACHABLE: dict[str, Any] = {"name": "scratch", "connector": "memory", "properti
 async def blocking_client(
     settings: Settings,
     fake_kubernetes: FakeKubernetes,
-    trino_cluster: DockerContainer,
     trino_validation: DockerContainer,
 ) -> AsyncIterator[AsyncClient]:
-    """`applying_client`, with `catalog_connectivity_blocks_apply` on.
-
-    Built here rather than parametrising the shared fixture: the setting changes what a
-    failed connection *means*, so the two belong in separate tests with separate names
-    rather than one test reading a flag.
-    """
+    """`applying_client`, with `catalog_connectivity_blocks_apply` on."""
     fake_kubernetes.attach_validation(trino_validation)
-    fake_kubernetes.attach_cluster(trino_cluster)
     app = create_app(settings.model_copy(update={"catalog_connectivity_blocks_apply": True}))
     app.state.kubernetes = fake_kubernetes
-    app.state.trinos = [Trino(url=container_url(trino_cluster), user=settings.trino_user)]
-    baseline = await app.state.trinos[0].catalogs()
-    try:
-        async with (
-            AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
-            app.router.lifespan_context(app),
-        ):
-            yield client
-    finally:
-        # The coordinator outlives the test but its MongoDB does not, so a Catalog left
-        # behind would collide with the next test's Apply.
-        for name in await app.state.trinos[0].catalogs() - baseline:
-            await app.state.trinos[0].drop_catalog(name)
-
-
-async def _validation(client: AsyncClient, timeout: float = 90.0) -> dict:
-    started = await client.post("/api/v1/validations")
-    assert started.status_code == 202, started.text
-    deadline = asyncio.get_running_loop().time() + timeout
-    record: dict = {}
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/validations/{started.json()['id']}")).json()
-        if record["outcome"] != "running":
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Validation never finished")
-
-
-async def _apply(client: AsyncClient, timeout: float = 120.0) -> dict:
-    started = await client.post("/api/v1/applies")
-    assert started.status_code == 202, started.text
-    deadline = asyncio.get_running_loop().time() + timeout
-    record: dict = {}
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/applies/{started.json()['id']}")).json()
-        if record["stage"] in TERMINAL:
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"Apply never settled; last={record.get('stage')}")
+    async with (
+        AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as client,
+        app.router.lifespan_context(app),
+    ):
+        yield client
 
 
 async def test_an_unreachable_catalog_is_a_warning_not_a_failure(
@@ -165,14 +123,3 @@ async def test_the_setting_makes_it_block(blocking_client: AsyncClient) -> None:
     assert [(f["section"], f["resource"]) for f in verdict["failures"]] == [
         ("catalogs", "finance_pg")
     ]
-
-
-async def test_blocking_leaves_the_cluster_untouched(blocking_client: AsyncClient) -> None:
-    """Validation runs before anything is written, so the refusal costs nothing: no catalog
-    on the Cluster and no Snapshot."""
-    await blocking_client.post(CATALOGS, json=UNREACHABLE)
-
-    record = await _apply(blocking_client)
-
-    assert record["stage"] == "failed", record
-    assert (await blocking_client.get("/api/v1/snapshots")).json()["items"] == []

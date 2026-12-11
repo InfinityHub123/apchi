@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from enum import StrEnum
 from functools import lru_cache
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -115,16 +115,16 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix=_PREFIX, env_file=".env", extra="ignore")
 
     #: Defaults to `none`, which resolves every caller to an Admin, so a new install answers
-    #: with no users or provider to set up first (see `AuthMode`).
+    #: with nothing to set up first (see `AuthMode`).
     auth_mode: AuthMode = AuthMode.NONE
-    #: The one Admin a new install starts with, in `password` mode. A *hash* rather than a
-    #: password, so the plaintext is never in values, a Helm release, or `helm get values`.
-    #: Applied only when the user collection is empty, so it cannot resurrect a deleted
-    #: account or reset a changed password on a restart.
-    auth_initial_admin_username: str = "admin"
-    auth_initial_admin_password_hash: str | None = None
-    #: How long a browser session lasts. Sessions are rows, so logging out or disabling a
-    #: user takes effect at once; this is only how long an untouched one survives.
+    #: The one password `password` mode accepts, set when the chart is installed. Whoever
+    #: signs in with it is an Admin named `auth_username`.
+    auth_password: str | None = None
+    auth_username: str = "admin"
+    #: Signs the session cookie, so a session needs no storage. Required unless the mode is
+    #: `none`; changing it signs everybody out.
+    auth_session_key: str | None = None
+    #: How long a sign-in lasts.
     auth_session_hours: float = 12.0
 
     #: The identity provider, in `sso` mode. Every endpoint Apchi uses is discovered from
@@ -159,22 +159,6 @@ class Settings(BaseSettings):
     #: refusable.
     oidc_login_seconds: float = 300.0
 
-    #: How long §20's audit history is kept. **Unset means forever, and that is the default
-    #: on purpose**: an audit trail that silently deletes itself is worse than one that grows,
-    #: because the first question an incident asks is what happened before the window you
-    #: kept. Setting this creates a TTL index, so choosing to discard history is a decision
-    #: somebody made rather than one they inherited.
-    audit_retention_days: float | None = None
-
-    #: The most the Configuration Candidate may occupy. It is **one** MongoDB document by
-    #: design (ADR-0002, §4), and MongoDB caps a document at 16MB -- so this is a property of
-    #: that decision rather than an arbitrary number.
-    #:
-    #: Below 16MB on purpose. BSON overhead means the serialised size is not the document
-    #: size, and a guard that only just fits is a guard that sometimes does not. The headroom
-    #: also leaves room for the Snapshot an Apply makes of the same content.
-    candidate_max_bytes: int = 15 * 1024 * 1024
-
     #: Holds every raw file an Admin wrote (§14). One Secret for all of them, mounted one
     #: file at a time: the paths are arbitrary under /etc/trino, so a directory mount would
     #: cover files Apchi and the Admin own between them.
@@ -194,7 +178,7 @@ class Settings(BaseSettings):
     catalog_connectivity_blocks_apply: bool = False
 
     #: A CA to trust **in addition to** the public store, for every outbound TLS connection
-    #: Apchi makes: the Trino coordinator, MongoDB, the OIDC provider and the alert webhook.
+    #: Apchi makes: the Git provider, Vault and the OIDC provider.
     #:
     #: One setting and not one per destination, because a CA bundle is conventionally one
     #: thing and an organisation with an internal PKI has one root for all four. Passed to
@@ -203,32 +187,31 @@ class Settings(BaseSettings):
     #: `SSL_CERT_FILE`, so one destination could need two variables set. See `app.trust`.
     ca_file: str | None = None
 
-    mongo_uri: str = "mongodb://localhost:27017"
-    mongo_database: str = "apchi"
-    #: One PEM holding the certificate Apchi authenticates with **and its key**, which is the
-    #: shape PyMongo's `tlsCertificateKeyFile` takes -- unlike the Trino client, which wants
-    #: the two apart (#188). It turns TLS on by itself: PyMongo builds an SSL context from it
-    #: and does not also need `tls=true`, verified against a mongod
-    #: running `--tlsMode requireTLS`.
-    #:
-    #: How to authenticate stays in `mongo_uri` -- `?authMechanism=MONGODB-X509` -- because
-    #: that is where PyMongo already reads it, and because an x509 URI carries no secret at
-    #: all, unlike the SCRAM password that otherwise sits in `helm get values`.
-    mongo_certificate_key_file: str | None = None
-    #: The same certificate and key as two files, which is how most issuers write them: one
-    #: Secret, two keys. Apchi joins them into one private file of its own as it loads them
-    #: (`app.trust.combined`), so nothing between the Secret and the pod has to concatenate
-    #: PEMs in a shell -- which a real deployment did, and lost hours to a certificate with no
-    #: trailing newline. Both or neither, and not alongside `mongo_certificate_key_file`.
-    mongo_certificate_file: str | None = None
-    mongo_key_file: str | None = None
-
     #: Apchi's own HTTPS, beside its HTTP port, for a router that passes TLS through or
     #: re-encrypts. The certificate and its key as two files, as an issuer writes them. Read
     #: once, at startup, like every certificate Apchi holds: a rotation is a pod restart.
     https_port: int | None = None
     https_certificate_file: str | None = None
     https_key_file: str | None = None
+
+    #: Where the configuration is kept (ADR-0012). `gitlab` is the target; `forgejo` also
+    #: covers Gitea. The repository is `group/name` on either.
+    git_provider: Literal["gitlab", "forgejo"] = "gitlab"
+    git_url: str | None = None
+    git_repository: str | None = None
+    git_token: str | None = None
+    #: The branch that runs, and the working branch whose merge request is the Candidate.
+    git_main_branch: str = "main"
+    git_candidate_branch: str = "apchi-candidate"
+
+    #: Where secret values are kept: a KV version 2 mount, and the path under it. Apchi signs
+    #: in with `vault_token`, or else with its service account through Vault's Kubernetes
+    #: auth as `vault_role`.
+    vault_url: str | None = None
+    vault_mount: str = "kv"
+    vault_prefix: str = "trino"
+    vault_token: str | None = None
+    vault_role: str = "apchi"
 
     #: The namespace Apchi reads and writes: the Cluster's own.
     kubernetes_namespace: str = "default"
@@ -324,21 +307,13 @@ class Settings(BaseSettings):
     resource_groups_secret_name: str = "trino-resource-groups"
     resource_groups_volume_name: str = "apchi-resource-groups"
 
-    #: How long a rollout may take before the Apply fails. A coordinator that never comes
-    #: back must not hang the pipeline.
-    rollout_timeout_seconds: float = 600.0
-    #: The same for the workers, which are replaced one at a time and each drains its running
-    #: tasks first -- so the bound grows with the worker count and the longest task, and the
-    #: coordinator's would be wrong for it.
-    worker_rollout_timeout_seconds: float = 1800.0
-
     #: Where Trino keeps its dynamic catalog store. Nothing read-only may be mounted
     #: here or above it, or every CREATE CATALOG fails.
     catalog_store_dir: str = "/data/trino/catalogs"
 
-    #: The catalog the Verification smoke query runs against.
+    #: The catalog the reserved access-control rules let Apchi's Trino identity read, for the
+    #: test query a sync's verify step runs.
     verification_catalog: str = "system"
-
     trino_container_name: str = "trino"
     #: The hard timeout on Validation. A coordinator that never starts serving fails
     #: Validation; it must never hang the pipeline.
@@ -365,39 +340,6 @@ class Settings(BaseSettings):
     #: it adds itself. §13.2.
     restricted_pod_security: bool = False
 
-    #: Where a failed Auto Rollback is reported -- a Mattermost or Slack incoming
-    #: webhook. Unset means log only: an alert that cannot be delivered must never
-    #: stop Maintenance Mode engaging.
-    alert_webhook_url: str | None = None
-
-    #: Trino Gateway, when one routes clients to the clusters. Set, Apchi registers each
-    #: cluster with it at startup and takes a cluster out of its routing while restarting
-    #: that cluster's coordinator, so the queries on it finish instead of being ended. Unset,
-    #: a restart ends whatever is running.
-    gateway_url: str | None = None
-    #: Sent as `Authorization: Bearer`. A Gateway in `jwt` mode accepts a signed token for a
-    #: user that holds its `API` role. It requires no expiry, so the token can live in a Secret.
-    gateway_token: str | None = None
-    #: Sent as HTTP Basic, which a Gateway in `form` mode checks against its preset users
-    #: or LDAP.
-    gateway_username: str | None = None
-    gateway_password: str | None = None
-    #: The routing group Apchi adds its clusters' backends to: the clusters' hosts without
-    #: the replica suffix.
-    gateway_routing_group: str = "trino"
-    #: The ConfigMap naming the backends a rollout took out of routing, from before the first
-    #: one is turned off until every one is back. It outlives an Apchi restart.
-    gateway_drain_config_map: str = "apchi-gateway-drain"
-    #: How long a coordinator taken out of routing is given to finish its queries before it
-    #: is restarted anyway.
-    gateway_drain_timeout_seconds: float = 3600.0
-    gateway_drain_poll_seconds: float = 5.0
-    #: How often a drain that is still waiting says in the Apply's history what it waits on.
-    gateway_drain_report_seconds: float = 60.0
-    #: How long a cluster turned back on may take to pass the Gateway's own health check, which
-    #: the next cluster waits for: two out of routing at once leaves nothing to route to.
-    gateway_healthy_timeout_seconds: float = 300.0
-
     # None means INFO and console lines; an explicit value always wins, so the level can be
     # raised during a production incident without a rebuild.
     log_level: str | None = None
@@ -423,6 +365,14 @@ class Settings(BaseSettings):
                 "https_port, https_certificate_file and https_key_file go together: "
                 "an HTTPS port serves the certificate and key the other two name"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _signed_sessions(self) -> Self:
+        if self.auth_mode != AuthMode.NONE and not self.auth_session_key:
+            raise ValueError("auth_session_key is required to sign sessions in this auth mode")
+        if self.auth_mode == AuthMode.PASSWORD and not self.auth_password:
+            raise ValueError("auth_password is required in password mode")
         return self
 
     @model_validator(mode="after")
@@ -463,34 +413,6 @@ class Settings(BaseSettings):
             values = [value for value in values if value is not None]
             if len(set(values)) != len(values):
                 raise ValueError(f"two clusters share a {field}: {values}")
-        return self
-
-    @model_validator(mode="after")
-    def _one_gateway_credential(self) -> Self:
-        # A Secret key that is present but empty arrives as an empty string, and means unset.
-        for field in ("gateway_url", "gateway_token", "gateway_username", "gateway_password"):
-            if getattr(self, field) == "":
-                object.__setattr__(self, field, None)
-        if (self.gateway_username is None) != (self.gateway_password is None):
-            raise ValueError("gateway_username and gateway_password go together")
-        if self.gateway_token is not None and self.gateway_username is not None:
-            raise ValueError("set gateway_token or gateway_username and gateway_password, not both")
-        return self
-
-    @model_validator(mode="after")
-    def _one_shape_of_mongo_certificate(self) -> Self:
-        pair = (self.mongo_certificate_file, self.mongo_key_file)
-        if (pair[0] is None) != (pair[1] is None):
-            raise ValueError(
-                "mongo_certificate_file and mongo_key_file go together: a certificate "
-                "without its key cannot be presented, and a key without its certificate names "
-                "nobody"
-            )
-        if pair[0] is not None and self.mongo_certificate_key_file is not None:
-            raise ValueError(
-                "set either mongo_certificate_key_file, one file holding both, or "
-                "mongo_certificate_file and mongo_key_file -- not both shapes at once"
-            )
         return self
 
     @property

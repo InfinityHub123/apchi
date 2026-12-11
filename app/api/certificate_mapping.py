@@ -9,13 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, status
 
-from app.api.deps import (
-    CandidateStoreDep,
-    ClustersDep,
-    OperatorMutationAllowed,
-    SnapshotStoreDep,
-)
-from app.pipeline.recovery import RevertEffect, RevertRequest, section_revert
+from app.api.deps import OperatorMutationAllowed, StoreDep
 from app.sections.certificate_mapping import SECTION as MAPPING
 from app.sections.certificate_mapping import section
 from app.sections.certificate_mapping.model import CertificateMapping, CertificateMappingWrite
@@ -69,7 +63,7 @@ SET_EXAMPLES = {
 
 
 @router.get("", response_model=CertificateMapping, summary="The staged Certificate Mapping Pattern")
-async def get_certificate_mapping(store: CandidateStoreDep) -> CertificateMapping:
+async def get_certificate_mapping(store: StoreDep) -> CertificateMapping:
     return section.get_mapping((await store.load()).resources(MAPPING))
 
 
@@ -81,7 +75,7 @@ async def get_certificate_mapping(store: CandidateStoreDep) -> CertificateMappin
 )
 async def set_certificate_mapping(
     write: Annotated[CertificateMappingWrite, Body(openapi_examples=SET_EXAMPLES)],
-    store: CandidateStoreDep,
+    store: StoreDep,
 ) -> CertificateMapping:
     candidate = await store.load()
     saved = section.set_mapping(candidate.resources(MAPPING), write)
@@ -95,7 +89,7 @@ async def set_certificate_mapping(
     summary="Remove the Certificate Mapping Pattern",
     dependencies=[OperatorMutationAllowed],
 )
-async def clear_certificate_mapping(store: CandidateStoreDep) -> None:
+async def clear_certificate_mapping(store: StoreDep) -> None:
     """Removing it does not remove the file. Trino's authenticator refuses to start without
     one, so what Apchi writes instead is the rule that leaves every name as presented --
     which is how Trino behaves with no mapping configured at all.
@@ -105,18 +99,3 @@ async def clear_certificate_mapping(store: CandidateStoreDep) -> None:
     candidate = await store.load()
     section.clear_mapping(candidate.resources(MAPPING))
     await store.save(candidate)
-
-
-@router.post(
-    "/revert",
-    response_model=RevertEffect,
-    summary="Revert one Section to an earlier Snapshot",
-    dependencies=[OperatorMutationAllowed],
-)
-async def revert(
-    request: RevertRequest,
-    store: CandidateStoreDep,
-    snapshots: SnapshotStoreDep,
-    clusters: ClustersDep,
-) -> RevertEffect:
-    return await section_revert(store, snapshots, clusters, MAPPING, request.snapshot)

@@ -6,7 +6,6 @@ the probe is configured to *read* the file, which the image is not: the probe's
 config.properties is generated for exactly this reason.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -16,36 +15,11 @@ from testcontainers.core.container import DockerContainer
 from app.adapters.trino import Trino
 from app.config import Settings
 from app.main import create_app
-from app.pipeline.applies import TERMINAL
-from app.pipeline.impact import RESTART_WARNING
 from app.sections.certificate_mapping.generator import FILE_KEY, MOUNT_PATH
-from app.sections.resource_groups.generator import RULES_PATH as GROUPS_PATH
-from tests.conftest import FakeKubernetes, container_url, stage_a_restart
+from tests.conftest import FakeKubernetes, container_url
+from tests.conftest import validated as _validation
 
 PATTERN = {"pattern": "(.*)@example\\.com", "user": "$1", "case": "lower"}
-
-
-async def _validation(client: AsyncClient, timeout: float = 90.0) -> dict:
-    started = await client.post("/api/v1/validations")
-    assert started.status_code == 202
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/validations/{started.json()['id']}")).json()
-        if record["outcome"] != "running":
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Validation never finished")
-
-
-async def _apply(client: AsyncClient, timeout: float = 90.0) -> dict:
-    started = await client.post("/api/v1/applies")
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/applies/{started.json()['id']}")).json()
-        if record["stage"] in TERMINAL:
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Apply never settled")
 
 
 @asynccontextmanager
@@ -120,138 +94,3 @@ async def test_the_probe_file_puts_apchis_own_rule_first(
     delivered = _probe_files(fake_kubernetes)[FILE_KEY]
     assert delivered.index('"^apchi$"') < delivered.index('"(.*)@example')
     assert '"case": "lower"' in delivered
-
-
-async def test_no_pattern_needs_no_probe(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """The file Apchi writes for an empty Section is the behaviour Trino has anyway, so
-    there is nothing for a coordinator to reject."""
-    verdict = await _validation(applying_client)
-
-    assert verdict["outcome"] == "passed"
-    assert fake_kubernetes.pod_history == []
-
-
-async def test_a_pattern_trino_will_not_parse_fails_validation_before_the_cluster_is_touched(
-    settings: Settings,
-    fake_kubernetes: FakeKubernetes,
-    trino_cluster: DockerContainer,
-    trino_validation: DockerContainer,
-) -> None:
-    """Java's regex engine is the authority, and it rejects things Python accepts. The
-    reason exists only in the probe's log."""
-    fake_kubernetes.pod_problem = "the pod failed"
-    fake_kubernetes.pod_log = (
-        "2026-09-29T00:00:00Z\tINFO\tmain\tio.trino.server.Server\tstarting\n"
-        "2026-09-29T00:00:01Z\tERROR\tmain\tio.trino.server.Server\t"
-        f"Invalid JSON file '{MOUNT_PATH}' for 'class UserMapping$UserMappingRules'\n"
-    )
-
-    async with _running(settings, fake_kubernetes, trino_cluster, trino_validation) as client:
-        await client.put("/api/v1/certificate-mapping", json=PATTERN)
-
-        verdict = await _validation(client)
-        record = await _apply(client)
-
-    failure = verdict["failures"][0]
-    assert failure["resource"] == "pattern"
-    assert "Invalid JSON file" in failure["reason"]
-    assert record["stage"] == "failed"
-    assert fake_kubernetes.restarts == [], "nothing was applied, so nothing was restarted"
-    assert fake_kubernetes.mounts == {}
-
-
-async def test_the_section_blamed_is_the_one_whose_file_trino_named(
-    settings: Settings,
-    fake_kubernetes: FakeKubernetes,
-    trino_cluster: DockerContainer,
-    trino_validation: DockerContainer,
-) -> None:
-    """Two Sections now put files in front of the probe, so "the first one" is no longer
-    an answer -- Trino names the file it choked on and that is what decides."""
-    fake_kubernetes.pod_problem = "the pod failed"
-    fake_kubernetes.pod_log = (
-        "2026-09-29T00:00:01Z\tERROR\tmain\tio.trino.server.Server\t"
-        f"Invalid resource groups file {GROUPS_PATH}: unknown property\n"
-    )
-
-    async with _running(settings, fake_kubernetes, trino_cluster, trino_validation) as client:
-        await client.put("/api/v1/certificate-mapping", json=PATTERN)
-        await stage_a_restart(client)
-
-        verdict = await _validation(client)
-
-    assert verdict["outcome"] == "failed"
-    # A Resource Groups resource -- the Section stages its selectors beside its groups -- and
-    # not the certificate mapping pattern staged with it.
-    assert verdict["failures"][0]["resource"] in {"global", "#selectors"}
-
-
-async def test_applying_a_pattern_delivers_the_file_and_restarts_the_coordinator(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """UserMapping parses its rules when the authenticator is built, so the Rollout is the
-    only way a pattern takes effect."""
-    await applying_client.put("/api/v1/certificate-mapping", json=PATTERN)
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    delivered = fake_kubernetes.secrets["trino-user-mapping"][FILE_KEY]
-    assert '"(.*)@example\\\\.com"' in delivered
-    # Apchi fills the Secret and nothing else. The mount is the Admin's, because this is a
-    # directory now rather than a single file Apchi places (#93) -- so a mount appearing
-    # here would mean Apchi had started writing a pod template it does not own.
-    assert MOUNT_PATH not in fake_kubernetes.mounts
-    assert len(fake_kubernetes.restarts) == 1
-    assert "certificate_mapping" in fake_kubernetes.restarts[0]
-
-
-async def test_clearing_a_pattern_leaves_the_pass_through_rule_behind(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Unmounting is not an option here the way it is for resource groups: the authenticator is
-    configured to read the file, so "no pattern" has to be spelled out as a rule."""
-    await applying_client.put("/api/v1/certificate-mapping", json=PATTERN)
-    await _apply(applying_client)
-    await applying_client.delete("/api/v1/certificate-mapping")
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    delivered = fake_kubernetes.secrets["trino-user-mapping"][FILE_KEY]
-    assert '"@example' not in delivered
-    assert '"pattern": "(.*)"' in delivered
-    # Still exactly one file in the Secret, and still no mount of Apchi's: "no pattern" is
-    # spelled out as a rule, so there is never a moment where the file is absent.
-    assert set(fake_kubernetes.secrets["trino-user-mapping"]) == {FILE_KEY}
-    assert MOUNT_PATH not in fake_kubernetes.mounts
-
-
-async def test_reverting_the_pattern_leaves_the_catalogs_alone_and_warns(
-    applying_client: AsyncClient,
-) -> None:
-    """Recovery for this Section costs a restart, and a Section Revert must not be quieter
-    about that than the change that made it necessary."""
-    await applying_client.post(
-        "/api/v1/catalogs", json={"name": "kept", "connector": "memory", "properties": {}}
-    )
-    await applying_client.put("/api/v1/certificate-mapping", json=PATTERN)
-    await _apply(applying_client)
-    await applying_client.put(
-        "/api/v1/certificate-mapping", json={"pattern": "CN=(.*?),.*", "user": "$1"}
-    )
-    await _apply(applying_client)
-
-    effect = (
-        await applying_client.post("/api/v1/certificate-mapping/revert", json={"snapshot": 1})
-    ).json()
-
-    assert effect["sections"] == ["certificate_mapping"]
-    assert effect["cost"]["restarts_coordinator"] is True
-    assert RESTART_WARNING in effect["summary"]
-    assert (await applying_client.get("/api/v1/certificate-mapping")).json()["pattern"] == (
-        "(.*)@example\\.com"
-    )
-    assert [c["name"] for c in (await applying_client.get("/api/v1/catalogs")).json()] == ["kept"]

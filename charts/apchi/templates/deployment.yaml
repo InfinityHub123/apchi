@@ -26,7 +26,7 @@ spec:
       # own Service is called apchi -- so every pod gets APCHI_PORT, APCHI_SERVICE_HOST and
       # sixteen more that are not settings. Apchi tolerates them; it is simply noise.
       enableServiceLinks: false
-      {{- if and (or .Values.mongodb.tls.existingSecret .Values.https.enabled) (not .Values.restrictedPodSecurity) }}
+      {{- if and .Values.https.enabled (not .Values.restrictedPodSecurity) }}
       # A Secret volume's files are root-owned whatever their mode, so a key restricted to
       # 0640 is unreadable to uid 10001 without this. Only rendered when something is
       # mounted: an fsGroup on a pod with no volumes changes nothing and would still cost
@@ -53,19 +53,23 @@ spec:
           env:
             - name: APCHI_AUTH_MODE
               value: {{ .Values.auth.mode | quote }}
-            - name: APCHI_AUTH_INITIAL_ADMIN_USERNAME
-              value: {{ .Values.auth.initialAdmin.username | quote }}
-            {{- if .Values.auth.initialAdmin.existingSecret }}
-            # From a Secret rather than from values: the hash is offline-crackable, so it is
-            # worth keeping out of the release and out of `helm get values`.
-            - name: APCHI_AUTH_INITIAL_ADMIN_PASSWORD_HASH
+            {{- if eq .Values.auth.mode "password" }}
+            - name: APCHI_AUTH_USERNAME
+              value: {{ .Values.auth.password.username | quote }}
+            - name: APCHI_AUTH_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.auth.initialAdmin.existingSecret | quote }}
-                  key: {{ .Values.auth.initialAdmin.existingSecretKey | quote }}
-            {{- else if .Values.auth.initialAdmin.passwordHash }}
-            - name: APCHI_AUTH_INITIAL_ADMIN_PASSWORD_HASH
-              value: {{ .Values.auth.initialAdmin.passwordHash | quote }}
+                  name: {{ required "auth.password.existingSecret is required in password mode" .Values.auth.password.existingSecret | quote }}
+                  key: {{ .Values.auth.password.existingSecretKey | quote }}
+            {{- end }}
+            {{- if ne .Values.auth.mode "none" }}
+            # Signs the session cookie, so a session needs no storage. Changing it signs
+            # everybody out.
+            - name: APCHI_AUTH_SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "auth.sessionKey.existingSecret is required unless auth.mode is none" .Values.auth.sessionKey.existingSecret | quote }}
+                  key: {{ .Values.auth.sessionKey.existingSecretKey | quote }}
             {{- end }}
             - name: APCHI_AUTH_SESSION_HOURS
               value: {{ .Values.auth.sessionHours | quote }}
@@ -101,20 +105,9 @@ spec:
             - name: APCHI_OIDC_ADMIN_GROUPS
               value: {{ .Values.auth.oidc.adminGroups | quote }}
             {{- end }}
-            {{- if .Values.audit.retentionDays }}
-            # Only when set: unset means no TTL index and history kept forever, which is the
-            # default on purpose.
-            - name: APCHI_AUDIT_RETENTION_DAYS
-              value: {{ .Values.audit.retentionDays | quote }}
-            {{- end }}
-            # `int` before quoting: YAML parses a large plain number as a float, and
-            # `quote` alone renders it as 1.572864e+07, which the settings parser rejects.
-            - name: APCHI_CANDIDATE_MAX_BYTES
-              value: {{ .Values.candidateMaxBytes | int | quote }}
             {{- if include "apchi.hasCaBundle" . }}
-            # One CA for every destination below -- MongoDB, the coordinator, the OIDC
-            # provider and the alert webhook -- so it is set before any of them. Apchi adds
-            # it to the public store; it also reaches the Validation pod, mounted the same way.
+            # One CA for every destination -- the Git provider, Vault and the OIDC provider.
+            # Apchi adds it to the public store; it also reaches the Validation pod.
             - name: APCHI_CA_FILE
               value: "/etc/pki/tls/certs/ca-bundle.crt"
             - name: APCHI_VALIDATION_CA_BUNDLE
@@ -128,25 +121,37 @@ spec:
             - name: APCHI_HTTPS_KEY_FILE
               value: /etc/apchi-https/key.pem
             {{- end }}
-            - name: APCHI_MONGO_URI
-              value: {{ include "apchi.mongoUri" . | quote }}
-            - name: APCHI_MONGO_DATABASE
-              value: {{ .Values.mongodb.database | quote }}
-            {{- $mongoTls := .Values.mongodb.tls }}
-            {{- if $mongoTls.existingSecret }}
-            {{- if and $mongoTls.certificateKeyKey (or $mongoTls.certificateKey $mongoTls.keyKey) }}
-            {{- fail "mongodb.tls: set certificateKeyKey, one file holding both, or certificateKey and keyKey -- not both shapes" }}
-            {{- end }}
-            {{- if $mongoTls.certificateKeyKey }}
-            - name: APCHI_MONGO_CERTIFICATE_KEY_FILE
-              value: {{ printf "%s/%s" $mongoTls.mountPath $mongoTls.certificateKeyKey | quote }}
-            {{- end }}
-            {{- if $mongoTls.certificateKey }}
-            - name: APCHI_MONGO_CERTIFICATE_FILE
-              value: {{ printf "%s/%s" $mongoTls.mountPath $mongoTls.certificateKey | quote }}
-            - name: APCHI_MONGO_KEY_FILE
-              value: {{ printf "%s/%s" $mongoTls.mountPath (required "mongodb.tls.keyKey is required when mongodb.tls.certificateKey is set" $mongoTls.keyKey) | quote }}
-            {{- end }}
+            # Where the configuration is kept (ADR-0012).
+            - name: APCHI_GIT_PROVIDER
+              value: {{ .Values.git.provider | quote }}
+            - name: APCHI_GIT_URL
+              value: {{ required "git.url is required" .Values.git.url | quote }}
+            - name: APCHI_GIT_REPOSITORY
+              value: {{ required "git.repository is required" .Values.git.repository | quote }}
+            - name: APCHI_GIT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "git.existingSecret is required" .Values.git.existingSecret | quote }}
+                  key: {{ .Values.git.existingSecretKey | quote }}
+            - name: APCHI_GIT_MAIN_BRANCH
+              value: {{ .Values.git.mainBranch | quote }}
+            - name: APCHI_GIT_CANDIDATE_BRANCH
+              value: {{ .Values.git.candidateBranch | quote }}
+            # Where secret values are kept.
+            - name: APCHI_VAULT_URL
+              value: {{ required "vault.url is required" .Values.vault.url | quote }}
+            - name: APCHI_VAULT_MOUNT
+              value: {{ .Values.vault.mount | quote }}
+            - name: APCHI_VAULT_PREFIX
+              value: {{ .Values.vault.prefix | quote }}
+            - name: APCHI_VAULT_ROLE
+              value: {{ .Values.vault.role | quote }}
+            {{- with .Values.vault.tokenSecret }}
+            - name: APCHI_VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ $.Values.vault.tokenSecretKey | quote }}
             {{- end }}
             # Apchi reads and writes only this namespace: the Cluster's own. Taken from
             # the pod rather than a value, so it cannot disagree with where it runs.
@@ -211,10 +216,6 @@ spec:
               value: {{ .Values.volumes.resourceGroups | quote }}
             - name: APCHI_CATALOG_CONNECTIVITY_BLOCKS_APPLY
               value: {{ .Values.validation.catalogConnectivityBlocksApply | quote }}
-            - name: APCHI_ROLLOUT_TIMEOUT_SECONDS
-              value: {{ .Values.timeouts.rolloutSeconds | int64 | quote }}
-            - name: APCHI_WORKER_ROLLOUT_TIMEOUT_SECONDS
-              value: {{ .Values.timeouts.workerRolloutSeconds | int64 | quote }}
             - name: APCHI_VALIDATION_TIMEOUT_SECONDS
               value: {{ .Values.timeouts.validationSeconds | int64 | quote }}
             {{- if include "apchi.hasTruststore" . }}
@@ -234,29 +235,6 @@ spec:
               value: {{ .Values.certificates.expiringWithinDays | int64 | quote }}
             - name: APCHI_CLIENT_CERTIFICATE_MAX_BYTES
               value: {{ .Values.certificates.maxBytes | int64 | quote }}
-            {{- with .Values.alertWebhookUrl }}
-            - name: APCHI_ALERT_WEBHOOK_URL
-              value: {{ . | quote }}
-            {{- end }}
-            # Trino Gateway, used only when this Secret exists: every key optional, so with no
-            # Secret there is no URL and Apchi restarts a cluster without taking it out of routing.
-            {{- with .Values.gateway.secretName }}
-            {{- range $key, $setting := dict "url" "URL" "token" "TOKEN" "username" "USERNAME" "password" "PASSWORD" }}
-            - name: APCHI_GATEWAY_{{ $setting }}
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.gateway.secretName | quote }}
-                  key: {{ $key }}
-                  optional: true
-            {{- end }}
-            {{- end }}
-            # The clusters' host without the replica suffix.
-            - name: APCHI_GATEWAY_ROUTING_GROUP
-              value: {{ include "apchi.gatewayRoutingGroup" . | quote }}
-            - name: APCHI_GATEWAY_DRAIN_CONFIG_MAP
-              value: {{ include "apchi.gatewayDrainConfigMap" . | quote }}
-            - name: APCHI_GATEWAY_DRAIN_TIMEOUT_SECONDS
-              value: {{ .Values.gateway.drainTimeoutSeconds | quote }}
             {{- with .Values.logging.level }}
             - name: APCHI_LOG_LEVEL
               value: {{ . | quote }}
@@ -273,15 +251,10 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           readinessProbe:
-            # /api/v1/health reports 503 while MongoDB is unreachable, which is exactly
-            # when Apchi must take no requests.
             httpGet:
               path: /api/v1/health
               port: http
             periodSeconds: 5
-            # Startup with nothing reachable spends PyMongo's own server-selection
-            # timeout before the app answers at all.
-            failureThreshold: 24
           livenessProbe:
             httpGet:
               path: /api/v1/health
@@ -293,25 +266,20 @@ spec:
           {{- with .Values.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if or .Values.mongodb.tls.existingSecret (include "apchi.hasCaBundle" .) .Values.https.enabled }}
+          {{- if or (include "apchi.hasCaBundle" .) .Values.https.enabled }}
           volumeMounts:
             {{- include "apchi.trustMounts" (dict "root" $ "java" false) | trim | nindent 12 }}
-            {{- if .Values.mongodb.tls.existingSecret }}
-            - name: mongo-tls
-              mountPath: {{ .Values.mongodb.tls.mountPath | quote }}
-              readOnly: true
-            {{- end }}
             {{- if .Values.https.enabled }}
             - name: https
               mountPath: /etc/apchi-https
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or .Values.mongodb.tls.existingSecret (include "apchi.hasCaBundle" .) .Values.https.enabled }}
+      {{- if or (include "apchi.hasCaBundle" .) .Values.https.enabled }}
       volumes:
         {{- include "apchi.trustVolumes" (dict "root" $ "java" false) | trim | nindent 8 }}
         {{- if .Values.https.enabled }}
-        # The private key Apchi serves HTTPS with: a credential, restricted as mongo-tls is.
+        # The private key Apchi serves HTTPS with: a credential, so 0640.
         - name: https
           secret:
             secretName: {{ required "https.existingSecret is required when https.enabled: the certificate and key Apchi serves HTTPS with" .Values.https.existingSecret | quote }}
@@ -319,16 +287,6 @@ spec:
             items:
               - {key: {{ .Values.https.certificateKey }}, path: certificate.pem}
               - {key: {{ .Values.https.keyKey }}, path: key.pem}
-        {{- end }}
-        {{- if .Values.mongodb.tls.existingSecret }}
-        - name: mongo-tls
-          secret:
-            secretName: {{ .Values.mongodb.tls.existingSecret | quote }}
-            # A credential, and 0640 is the floor: the kubelet ORs 0440 into the mode of
-            # every file in a readOnly volume, so 0600 is unreachable. Under restricted pod
-            # security the group that reads it is the namespace's, which OpenShift gives the
-            # pod at admission.
-            defaultMode: {{ include "apchi.credentialFileMode" . }}
         {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}

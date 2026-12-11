@@ -9,14 +9,12 @@ The reference is checked over the whole Candidate rather than at request time, s
 can be written before the certificate it will use is uploaded.
 """
 
-import asyncio
-
 from httpx import AsyncClient
 
-from app.pipeline.applies import TERMINAL
 from app.sections.client_certificates.generator import MOUNT_DIR
 from tests.certificates import bundle
 from tests.conftest import FakeKubernetes
+from tests.conftest import validated as _validation
 
 PG = "jdbc:postgresql://db:5432/finance?sslmode=verify-full"
 WIRED = {
@@ -47,30 +45,6 @@ async def _upload(client: AsyncClient, name: str = "finance") -> None:
         files={"archive": (f"{name}.zip", bundle(), "application/zip")},
     )
     assert uploaded.status_code == 201, uploaded.json()
-
-
-async def _validation(client: AsyncClient, timeout: float = 90.0) -> dict:
-    started = await client.post("/api/v1/validations")
-    assert started.status_code == 202
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/validations/{started.json()['id']}")).json()
-        if record["outcome"] != "running":
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Validation never finished")
-
-
-async def _apply(client: AsyncClient, timeout: float = 180.0) -> dict:
-    started = await client.post("/api/v1/applies")
-    assert started.status_code == 202, started.json()
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/applies/{started.json()['id']}")).json()
-        if record["stage"] in TERMINAL:
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Apply never settled")
 
 
 async def test_a_catalog_may_be_written_before_its_certificate_exists(
@@ -117,37 +91,6 @@ async def test_a_reference_that_is_staged_passes_validation(
     verdict = await _validation(applying_client)
 
     assert verdict["outcome"] == "passed", verdict["failures"]
-
-
-async def test_the_certificate_paths_reach_both_copies_of_the_catalog(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """The DDL and the durable Secret have to say the same thing, or the catalog works now
-    and comes back different at the next pod start."""
-    await _upload(applying_client)
-    await applying_client.post("/api/v1/catalogs", json=WIRED)
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    seeded = fake_kubernetes.secrets["trino-catalog-seed"]["finance.properties"]
-    assert f"sslcert={MOUNT_DIR}/finance.crt" in seeded
-    assert f"sslkey={MOUNT_DIR}/finance.key" in seeded
-    assert "sslmode=verify-full" in seeded, "what the Operator chose is still there"
-
-
-async def test_a_token_is_expanded_in_whatever_property_it_appears_in(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    await _upload(applying_client)
-    await applying_client.post("/api/v1/catalogs", json=TOKENS)
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    seeded = fake_kubernetes.secrets["trino-catalog-seed"]["manual.properties"]
-    assert f"sslcert={MOUNT_DIR}/finance.crt" in seeded
-    assert f"sslkey={MOUNT_DIR}/finance.key" in seeded
 
 
 async def test_removing_a_certificate_a_catalog_presents_is_refused(

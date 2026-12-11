@@ -11,15 +11,12 @@ file in a subdirectory loads it; a broken listener there stops startup with numb
 and with that property set, a file at Trino's default path is ignored.
 """
 
-import asyncio
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
 
 from app.config import Settings
-from app.pipeline.applies import TERMINAL
-from app.pipeline.preconditions import PreconditionFailed, check, pod_spec
 from app.sections.server_configuration import (
     CONFIG_PROPERTIES,
     LISTENER_DIR,
@@ -30,7 +27,8 @@ from app.sections.server_configuration import (
     coordinator_secret,
     render_coordinator,
 )
-from tests.conftest import SERVER_CONFIG_SECRET, FakeKubernetes, healthy_pod_spec
+from tests.conftest import FakeKubernetes
+from tests.conftest import apply_record as _apply
 
 SERVER_CONFIGURATION = "/api/v1/admin/server-configuration"
 ADMIN_APPLIES = "/api/v1/admin/applies"
@@ -50,18 +48,6 @@ def _with(listener: dict[str, str]) -> ServerConfiguration:
 
 async def _put(http: AsyncClient, coordinator: dict[str, Any]) -> Any:
     return await http.put(SERVER_CONFIGURATION, json={"coordinator": coordinator})
-
-
-async def _apply(http: AsyncClient, timeout: float = 180.0) -> dict:
-    started = await http.post(ADMIN_APPLIES, json={})
-    assert started.status_code == 202, started.text
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await http.get(f"{APPLIES}/{started.json()['id']}")).json()
-        if record["stage"] in TERMINAL:
-            return dict(record)
-        await asyncio.sleep(0.05)
-    raise AssertionError("the Apply never settled")
 
 
 # --- rendering ---------------------------------------------------------------------------------
@@ -191,25 +177,6 @@ async def test_the_operator_api_for_listeners_is_gone(client: AsyncClient) -> No
 # --- applying it -----------------------------------------------------------------------------
 
 
-async def test_an_admin_apply_delivers_it_and_restarts_only_the_coordinator(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Into the Secret the chart already mounts: no mount added, so nothing on the
-    Deployment for Argo CD to see but the restart."""
-    mounts_before = dict(fake_kubernetes.mounts)
-    await _put(applying_client, {LISTENER_FILE: HTTP})
-
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    secret = fake_kubernetes.secrets[SERVER_CONFIG_SECRET]
-    assert secret[LISTENER_FILE].startswith("event-listener.name=http\n")
-    assert LINE in secret["config.properties"]
-    assert fake_kubernetes.mounts == mounts_before
-    assert len(fake_kubernetes.restarts) == 1
-    assert "trino-coordinator" in fake_kubernetes.restarted
-
-
 async def test_the_probe_is_given_the_listener_where_the_cluster_reads_it(
     applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
 ) -> None:
@@ -225,53 +192,4 @@ async def test_the_probe_is_given_the_listener_where_the_cluster_reads_it(
     assert LINE in probe["config.properties"]
 
 
-async def test_removing_it_takes_both_away_and_restarts(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Loaded once per process, so the pod that has it keeps it until it restarts."""
-    await _put(applying_client, {LISTENER_FILE: HTTP})
-    await _apply(applying_client)
-    fake_kubernetes.restarts.clear()
-
-    await _put(applying_client, {})
-    record = await _apply(applying_client)
-
-    assert record["stage"] == "succeeded", record
-    secret = fake_kubernetes.secrets[SERVER_CONFIG_SECRET]
-    assert LISTENER_FILE not in secret
-    assert LISTENER_FILES_KEY not in secret["config.properties"]
-    assert len(fake_kubernetes.restarts) == 1
-
-
 # --- the chart's mount -----------------------------------------------------------------------
-
-
-async def test_a_coordinator_without_the_listener_directory_is_refused(
-    settings: Settings, fake_kubernetes: FakeKubernetes
-) -> None:
-    """Without it a listener would be named in config.properties and missing on disk, and the
-    coordinator would not start -- found out on the Cluster rather than before."""
-    spec = healthy_pod_spec()
-    container = spec["containers"][0]
-    container["volumeMounts"] = [
-        m for m in container["volumeMounts"] if m["mountPath"] != LISTENER_DIR
-    ]
-
-    with pytest.raises(PreconditionFailed) as raised:
-        await check(fake_kubernetes, pod_spec(spec), settings)
-
-    assert f"whole at {LISTENER_DIR}" in str(raised.value)
-
-
-async def test_a_subpath_mount_there_is_not_the_directory(
-    settings: Settings, fake_kubernetes: FakeKubernetes
-) -> None:
-    """A subPath of one key is frozen to the keys that existed at pod creation, and is not
-    the directory a listener added later would appear in."""
-    spec = healthy_pod_spec()
-    for mount in spec["containers"][0]["volumeMounts"]:
-        if mount["mountPath"] == LISTENER_DIR:
-            mount["subPath"] = LISTENER_FILE
-
-    with pytest.raises(PreconditionFailed):
-        await check(fake_kubernetes, pod_spec(spec), settings)

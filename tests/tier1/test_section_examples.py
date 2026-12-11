@@ -16,7 +16,6 @@ every operation carrying one has to appear in `LOADERS` -- so a new example with
 run fails `test_every_documented_example_is_exercised` instead of being quietly skipped.
 """
 
-import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -26,6 +25,7 @@ import pytest
 from httpx import AsyncClient, Response
 
 from tests.certificates import bundle
+from tests.conftest import validated as _validation
 
 CONTRACT = Path(__file__).resolve().parents[2] / "openapi.json"
 
@@ -239,19 +239,6 @@ def _example(operation: str, name: str) -> Example:
         if (other_method, other_path, other_name) == (method, path, name):
             return value
     raise AssertionError(f"no {name!r} example on {operation}")
-
-
-async def _validation(client: AsyncClient, timeout: float = 120.0) -> dict:
-    started = await client.post("/api/v1/validations")
-    assert started.status_code == 202, started.text
-    deadline = asyncio.get_running_loop().time() + timeout
-    record: dict = {}
-    while asyncio.get_running_loop().time() < deadline:
-        record = (await client.get(f"/api/v1/validations/{started.json()['id']}")).json()
-        if record["outcome"] != "running":
-            return record
-        await asyncio.sleep(0.05)
-    raise AssertionError("Validation never finished")
 
 
 async def test_the_examples_validate_together_against_a_real_coordinator(

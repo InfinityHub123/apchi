@@ -40,12 +40,8 @@ from app.pipeline.connectivity import unreachable
 from app.pipeline.files import probe_files
 from app.pipeline.references import missing_certificates
 from app.sections import SectionName
-from app.sections.base import (
-    Cluster,
-    Resources,
-    SectionPlan,
-    ValidationFailure,
-)
+from app.sections.admin import AdminValues
+from app.sections.base import Resources, ValidationFailure
 from app.sections.catalogs import SECTION as CATALOGS
 from app.sections.client_certificates import SECTION as CLIENT_CERTIFICATES
 from app.sections.registry import REGISTERED
@@ -411,7 +407,10 @@ def _probe_node_and_log(admin_files: dict[str, dict[str, str]]) -> dict[str, str
 
 
 async def _probe_the_workers_apart(
-    cluster: Cluster, validation_id: str, worker_files: dict[str, dict[str, str]]
+    kubernetes: KubernetesAdapter,
+    settings: Settings,
+    validation_id: str,
+    worker_files: dict[str, dict[str, str]],
 ) -> None:
     """Boot a probe on the workers' properties alone. Raises ValidationFailed if it will not."""
     files = _probe_node_and_log(worker_files)
@@ -419,9 +418,7 @@ async def _probe_the_workers_apart(
     files[_CONFIG_PATH] = "".join(f"{key}={value}\n" for key, value in properties.items())
     logger.info("probing the workers' properties on a probe of their own")
     try:
-        async with ephemeral_trino(
-            cluster.kubernetes, cluster.settings, f"{validation_id}-workers", files
-        ):
+        async with ephemeral_trino(kubernetes, settings, f"{validation_id}-workers", files):
             pass
     except ValidationFailed as failed:
         raise ValidationFailed(
@@ -512,68 +509,26 @@ async def _await_serving(
         await asyncio.sleep(_POLL_SECONDS)
 
 
-def _where(found: Sequence[tuple[Cluster, list[ValidationFailure]]]) -> list[ValidationFailure]:
-    """One list of failures from every cluster's, each once, naming the clusters it is on when
-    that is not all of them."""
-    everyone = len(found)
-    on: dict[str, list[str]] = {}
-    first: dict[str, ValidationFailure] = {}
-    for member, failures in found:
-        for failure in failures:
-            key = failure.model_dump_json()
-            on.setdefault(key, []).append(member.member.name)
-            first.setdefault(key, failure)
-    named: list[ValidationFailure] = []
-    for key, failure in first.items():
-        clusters = on[key]
-        if len(clusters) == everyone:
-            named.append(failure)
-        else:
-            where = " and ".join(clusters)
-            named.append(failure.model_copy(update={"reason": f"{failure.reason} (on {where})"}))
-    return named
-
-
 async def validate_candidate(
     sections: dict[SectionName, Resources],
-    plans: dict[SectionName, SectionPlan],
-    clusters: Sequence[Cluster],
+    admin: AdminValues,
+    kubernetes: KubernetesAdapter,
+    settings: Settings,
     validation_id: str,
-    *,
-    admin_changed: bool = False,
 ) -> list[ValidationFailure]:
-    """Raises ValidationFailed if the Candidate should not be applied.
+    """Raises ValidationFailed if the configuration should not be applied.
 
-    Returns what is worth saying but not worth refusing over. Today that is one thing: a
-    Catalog the probe could not connect to (§6). An empty list is the normal answer, and a
-    non-empty one does **not** mean the Candidate failed.
+    Returns what is worth saying but not worth refusing over: a Catalog the probe could not
+    connect to, unless settings make that a refusal (§6).
 
-    Two phases, because one of them is expensive. Every Section's own checks run first,
-    against the Cluster and the Candidate alone; only if some Section has something an
-    ephemeral coordinator could reject is a pod created at all.
-
-    References *between* Sections are checked here too, over the whole Candidate,
-    because request-time validation deliberately stops at the resource in front of it --
-    adding a permission before the catalog it names has to be allowed, since the
-    Candidate is coherent once both exist. A Catalog naming a Client Certificate is the
-    first rule of that kind to span two Sections, and it is checked here rather than
-    inside either of them (§6).
+    The checks that need no pod run first. Only then, and only if something could be rejected
+    by a coordinator, is the probe started: the pod is the expensive part.
     """
-    cluster = clusters[0]
     failures: list[ValidationFailure] = []
     warnings: list[ValidationFailure] = []
-    # Every cluster, because a Section's checks read the live cluster -- a catalog already on
-    # one is a collision there and not on the others -- and an Apply reaches every cluster.
-    # Checked on the first alone, a collision on a later one surfaced only as that cluster's
-    # failed DDL, after the clusters before it had taken the change.
     for section in REGISTERED:
-        desired = sections.get(section.name, {})
-        found = [
-            (member, await section.check(member, desired, plans[section.name]))
-            for member in clusters
-        ]
-        failures.extend(_where(found))
-    # And the rules that belong to no single Section, because they are about two of them.
+        failures.extend(section.problems(sections.get(section.name, {})))
+    # And the rules that span two Sections.
     failures.extend(missing_certificates(sections))
     if failures:
         raise ValidationFailed(failures)
@@ -581,15 +536,14 @@ async def validate_candidate(
     probing = [
         section for section in REGISTERED if section.needs_probe(sections.get(section.name, {}))
     ]
-    if not probing and not admin_changed:
-        # No pod for a Candidate with nothing a coordinator could reject. The pod is the
-        # expensive part of Validation, and an empty Candidate is a real case: the first
-        # Apply of a fresh Cluster, and every Apply that only drops things.
-        #
-        # Unless what changed is the Admin's. Their server configuration and raw files are
-        # the class of configuration most able to stop Trino booting (§14), and an Admin
-        # Apply moves no Section -- so before this, an Admin Apply on a Cluster with nothing
-        # else to probe delivered raw files straight to the Cluster, unvalidated.
+    configured = admin.server_configuration
+    admin_has_files = bool(configured.coordinator.event_listener_properties) or any(
+        properties
+        for role in (configured.coordinator, configured.worker)
+        for properties in role.by_file().values()
+    )
+    if not probing and not admin_has_files and not admin.raw_files:
+        # Nothing here a coordinator could reject, so no pod: it is the expensive part.
         logger.info("no Trino validation needed")
         return warnings
 
@@ -603,7 +557,7 @@ async def validate_candidate(
     # refuse a misspelled one. So the workers' keys join the coordinator's -- except where the
     # two roles give one key different values, which one probe cannot hold both of. Those are
     # proved on a second probe of the workers' own.
-    configuration = cluster.admin.server_configuration
+    configuration = admin.server_configuration
     coordinator_files = probe_properties(configuration, "coordinator")
     worker_files = probe_properties(configuration, "worker")
     admin_files = _merged(coordinator_files, worker_files)
@@ -623,10 +577,10 @@ async def validate_candidate(
     blame: dict[str, str] = {}
     for section in probing:
         staged = sections.get(section.name, {})
-        contributed = probe_files(section, cluster.settings, staged, cluster.admin)
+        contributed = probe_files(section, settings, staged, admin)
         files.update(contributed)
         blame.update({path: sorted(staged)[0] for path in contributed if staged})
-        for spec in section.coordinator_files(cluster.settings):
+        for spec in section.coordinator_files(settings):
             # Both shapes, because a pointer is a pointer. Reading it only from
             # `CoordinatorFile` meant that moving a Section to a directory mount silently
             # stopped configuring the probe to read it -- and a probe holding a file nothing
@@ -639,16 +593,12 @@ async def validate_candidate(
     # so a working Catalog warned and a broken one could not be told apart from it.
     if sections.get(CATALOGS) and sections.get(CLIENT_CERTIFICATES):
         certificates = next(s for s in REGISTERED if s.name == CLIENT_CERTIFICATES)
-        files.update(
-            probe_files(
-                certificates, cluster.settings, sections[CLIENT_CERTIFICATES], cluster.admin
-            )
-        )
+        files.update(probe_files(certificates, settings, sections[CLIENT_CERTIFICATES], admin))
     # The Admin's raw files (§14) are validated like everything else: they are the class of
     # configuration most able to stop Trino booting, so the probe is where that should be
     # found out rather than the Cluster. None can be at a path Apchi renders -- those are
     # refused before Validation -- so none can replace the probe's own configuration.
-    raw = dict(cluster.admin.raw_files)
+    raw = dict(admin.raw_files)
     if raw:
         logger.info("probing admin raw files", extra={"raw_files": sorted(raw)})
     files.update(raw)
@@ -657,11 +607,9 @@ async def validate_candidate(
         files[_CONFIG_PATH] = "".join(f"{key}={value}\n" for key, value in properties.items())
 
     if worker_only:
-        await _probe_the_workers_apart(cluster, validation_id, worker_files)
+        await _probe_the_workers_apart(kubernetes, settings, validation_id, worker_files)
 
-    async with ephemeral_trino(
-        cluster.kubernetes, cluster.settings, validation_id, files, blame
-    ) as probe:
+    async with ephemeral_trino(kubernetes, settings, validation_id, files, blame) as probe:
         for section in probing:
             failures.extend(
                 await section.check_against_probe(probe, sections.get(section.name, {}))
@@ -672,7 +620,7 @@ async def validate_candidate(
         catalogs = sections.get(CATALOGS, {})
         if catalogs and not failures:
             unreached = await unreachable(probe, catalogs)
-            if cluster.settings.catalog_connectivity_blocks_apply:
+            if settings.catalog_connectivity_blocks_apply:
                 failures.extend(unreached)
             else:
                 warnings.extend(unreached)

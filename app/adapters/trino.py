@@ -9,7 +9,6 @@ Cluster membership comes from the system.runtime.nodes system table rather than
 import logging
 import re
 import time
-from datetime import datetime
 from typing import Any, NamedTuple
 
 import httpx
@@ -26,13 +25,6 @@ SOURCE = "apchi"
 
 logger = logging.getLogger(__name__)
 
-#: The name used for both the catalog and the connector in `connector_factories`. The same
-#: word twice so that a reader of Trino's query history -- where this lands as a failed
-#: query -- can tell what it was for without asking anyone.
-_PROBE = "apchi_connector_probe"
-
-_FACTORIES = re.compile(r"Available factories: \[([^\]]*)\]")
-
 
 class _Patience(NamedTuple):
     """How long a query may take, for the one query a caller waits on.
@@ -47,41 +39,11 @@ class _Patience(NamedTuple):
     max_attempts: int
 
 
-_PROBE_PATIENCE = _Patience(request_timeout=5.0, max_attempts=1)
-
 #: How long one catalog gets to answer `SHOW SCHEMAS`. Measured against Trino 483: 0.1s when
 #: it works, 0.1s on a DNS failure, and **20.1s on a blackholed host** -- the JDBC connect
 #: timeout, which no Apchi setting reaches. Ten unreachable catalogs at that rate is over
 #: three minutes added to an Apply, so the wait is bounded here instead.
 _REACHABILITY_PATIENCE = _Patience(request_timeout=10.0, max_attempts=1)
-
-#: How long a connector list is believed, and how long a failure to read one is left alone.
-#:
-#: Both directions matter. A list that never expired would miss a plugin an Admin added by
-#: changing Trino's image, which does not restart Apchi; a failure that was never retried
-#: would leave the check off until someone noticed. And caching the failure at all is what
-#: keeps a coordinator that is down from costing every single catalog request its timeout.
-_CONNECTORS_TTL_SECONDS = 600.0
-
-
-_DONE = frozenset({"FINISHED", "FAILED"})
-
-
-class QueryProgress(NamedTuple):
-    """An unfinished query, as Trino reports it."""
-
-    query_id: str
-    state: str
-    #: How much of the query's work is done: computation, not how much its client has read.
-    #: It reaches 100 while a slow client is still reading. None when Trino gives none.
-    progress: float | None
-    #: When the client last asked for results. Trino abandons the query once that is older
-    #: than query.client.timeout.
-    last_read: datetime | None
-
-
-def _instant(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 class Query(NamedTuple):
@@ -187,60 +149,6 @@ class Trino:
         logger.debug("trino: GET /v1/info -> starting=%s", starting)
         return starting
 
-    async def active_worker_count(self) -> int:
-        rows = await self.query(
-            "SELECT count(*) FROM system.runtime.nodes WHERE NOT coordinator AND state = 'active'"
-        )
-        return int(rows[0][0]) if rows else 0
-
-    async def queries_at_risk(self) -> int:
-        """Queries a coordinator restart would destroy: running and queued alike.
-
-        The counting query is itself running while it counts, so it is excluded --
-        verified against a coordinator with nothing else in flight, which still reported
-        one.
-        """
-        rows = await self.query(
-            "SELECT count(*) FROM system.runtime.queries WHERE state IN ('RUNNING', 'QUEUED')"
-        )
-        counted = int(rows[0][0]) if rows else 0
-        return max(counted - 1, 0)
-
-    async def unfinished(self) -> list["QueryProgress"]:
-        """Every query in a state but FINISHED or FAILED -- queued, planning, blocked and
-        running alike -- with how far it got and when its client last read. Read from
-        `/v1/query` rather than by a query, which would count itself."""
-        async with httpx.AsyncClient(timeout=10, verify=self._verification) as client:
-            headers = {"X-Trino-User": self._user}
-            listed = await client.get(f"{self._base}/v1/query", headers=headers)
-            listed.raise_for_status()
-            found: list[QueryProgress] = []
-            for query in listed.json():
-                if query.get("state") in _DONE:
-                    continue
-                stats = query.get("queryStats") or {}
-                # Only the query's own document says when its client last asked for results.
-                one = await client.get(
-                    f"{self._base}/v1/query/{query['queryId']}",
-                    params={"pruned": "true"},
-                    headers=headers,
-                )
-                heartbeat = (
-                    (one.json().get("queryStats") or {}).get("lastHeartbeat")
-                    if one.status_code == 200
-                    else None
-                )
-                found.append(
-                    QueryProgress(
-                        query_id=str(query["queryId"]),
-                        state=str(query.get("state")),
-                        progress=stats.get("progressPercentage"),
-                        last_read=None if heartbeat is None else _instant(heartbeat),
-                    )
-                )
-        logger.debug("trino: GET /v1/query -> %d unfinished", len(found))
-        return found
-
     async def catalogs(self) -> set[str]:
         return {row[0] for row in await self.query("SHOW CATALOGS")}
 
@@ -253,83 +161,6 @@ class Trino:
         clause = f" WITH ({rendered})" if rendered else ""
         statement = f"CREATE CATALOG {_identifier(name)} USING {_connector_name(connector)}"
         await self.query(statement + clause, shown=statement + _withheld(properties))
-
-    async def connector_factories(self) -> frozenset[str] | None:
-        """The connectors this coordinator can load, cached, or None if it would not say.
-
-        Read lazily rather than at startup, because Apchi starts whether or not Trino is up
-        and a list read once at boot would be empty on every Cluster that came up second.
-        Cached either way, including the failure -- see `_CONNECTORS_TTL_SECONDS`.
-        """
-        fresh = (
-            self._connectors_read_at is not None
-            and time.monotonic() - self._connectors_read_at < _CONNECTORS_TTL_SECONDS
-        )
-        if not fresh:
-            self._connectors = await self._read_connector_factories()
-            self._connectors_read_at = time.monotonic()
-        return self._connectors
-
-    async def _read_connector_factories(self) -> frozenset[str] | None:
-        """Every connector this coordinator can actually load, or None if it would not say.
-
-        Trino enumerates its own factories when asked for one it does not have:
-
-            No factory for connector 'apchi_connector_probe'. Available factories:
-            [ai, bigquery, blackhole, cassandra, ..., trino_thrift]
-
-        Which is the only authority worth using. The names are not the ones the
-        documentation prints -- `delta_lake`, `gsheets` and `trino_thrift`, not "Delta Lake",
-        "Google Sheets" and "Thrift" -- nor the ones in /usr/lib/trino/plugin, which spells
-        one of them `delta-lake` and also holds event listeners and authenticators that are
-        not connectors at all. Asking the coordinator also covers a custom plugin baked into
-        the image, which no list Apchi shipped ever could.
-
-        Two things about the statement are load-bearing, both found by trying it:
-
-        * The catalog name must not already exist. Trino checks existence *before* it looks
-          for a factory, so `CREATE CATALOG memory USING <unknown>` answers "Catalog 'memory'
-          already exists" and names no factories.
-        * No `IF NOT EXISTS`. With it the statement succeeds and does nothing, which is
-          exactly the error this depends on being raised.
-
-        Returns None rather than raising, and None means "no opinion": see
-        `app/sections/catalogs/connectors.py` for why every unreadable answer has to end in
-        nothing being refused.
-        """
-        import trino.exceptions
-
-        try:
-            await run_in_threadpool(
-                self._query_sync, f"CREATE CATALOG {_PROBE} USING {_PROBE}", _PROBE_PATIENCE
-            )
-        except trino.exceptions.TrinoQueryError as exc:
-            found = _FACTORIES.search(str(exc.message))
-            if found is None:
-                # A different refusal than the one being provoked -- a leftover catalog of
-                # this name, or a message Trino has since reworded.
-                logger.warning(
-                    "could not read the connector list from Trino's refusal",
-                    extra={"trino_message": str(exc.message)[:200]},
-                )
-                return None
-            names = frozenset(name.strip() for name in found.group(1).split(",") if name.strip())
-            logger.info("read the connector list from Trino", extra={"connectors": len(names)})
-            return names
-        except Exception:
-            logger.warning("could not ask Trino for its connector list", exc_info=True)
-            return None
-
-        # The probe connector exists after all, so the statement created a catalog. Nothing
-        # else can be concluded, and the catalog has to go.
-        logger.warning(
-            "the connector probe created a catalog; dropping it", extra={"catalog": _PROBE}
-        )
-        try:
-            await self.drop_catalog(_PROBE)
-        except Exception:
-            logger.exception("could not drop the connector probe catalog")
-        return None
 
     async def schemas_of(self, catalog: str) -> list[str]:
         """`SHOW SCHEMAS`, which is what makes a catalog actually connect.
@@ -347,12 +178,6 @@ class Trino:
             self._query_sync, f"SHOW SCHEMAS FROM {_identifier(catalog)}", _REACHABILITY_PATIENCE
         )
         return [str(row[0]) for row in rows.rows]
-
-    async def drop_catalog(self, name: str) -> None:
-        """Issues DROP CATALOG. This permanently deletes the backing .properties
-        file, and the Hive, Iceberg, Delta Lake and Hudi connectors are documented
-        as not releasing all resources when a catalog is dropped."""
-        await self.query(f"DROP CATALOG {_identifier(name)}")
 
 
 _CONNECTOR_NAME = re.compile(r"\A[a-z0-9_-]+\Z")

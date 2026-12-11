@@ -14,13 +14,9 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    Cluster,
     CoordinatorDirectory,
     Resources,
-    SectionPlan,
-    SmokeQuery,
     ValidationFailure,
-    unreadable,
 )
 from app.sections.certificate_mapping import RESOURCE, SECTION
 from app.sections.certificate_mapping.generator import (
@@ -116,8 +112,6 @@ class CertificateMappingSection:
     """The Certificate Mapping Section as the pipeline sees it."""
 
     name: SectionName = SECTION
-    #: UserMapping's rule list is immutable once the authenticator exists.
-    requires_rollout = True
 
     def coordinator_files(self, settings: Settings) -> tuple[CoordinatorDirectory, ...]:
         """One file, and the Admin mounts the directory holding it.
@@ -159,48 +153,7 @@ class CertificateMappingSection:
             )
         }
 
-    def read_back(self, resources: Resources) -> list[ValidationFailure]:
-        """One pattern at most, so anything under another name is not a resource at all.
-
-        §13.3 gives this Section room for exactly one pattern; the rest of a Cluster's
-        patterns are Admin values beneath it. A document with a second key here was
-        written by something that does not know that, and dropping it silently would lose
-        a pattern an Operator thinks they imported.
-        """
-        problems: list[ValidationFailure] = []
-        for name in sorted(resources):
-            if name != RESOURCE:
-                problems.append(
-                    ValidationFailure(
-                        section=SECTION,
-                        resource=name,
-                        reason=(
-                            f"is not a resource this Section holds: it has room for one "
-                            f"pattern, stored as {RESOURCE!r}"
-                        ),
-                    )
-                )
-                continue
-            problem = unreadable(
-                SECTION, name, lambda key: CertificateMapping.model_validate(resources[key])
-            )
-            if problem is not None:
-                problems.append(problem)
-        return problems
-
-    def plan(self, desired: Resources, current: Resources) -> "MappingPlan":
-        return MappingPlan(changed=desired.get(RESOURCE) != current.get(RESOURCE))
-
-    async def apply(self, cluster: Cluster, desired: Resources, plan: SectionPlan) -> None:
-        """Nothing beyond the file, which the pipeline has delivered."""
-
-    async def restore(self, cluster: Cluster, snapshot: Resources) -> bool:
-        """Rewriting the file is the whole undo, and the pipeline has done it."""
-        return False
-
-    async def check(
-        self, cluster: Cluster, desired: Resources, plan: SectionPlan
-    ) -> list[ValidationFailure]:
+    def problems(self, desired: Resources) -> list[ValidationFailure]:
         return []
 
     def needs_probe(self, desired: Resources) -> bool:
@@ -214,27 +167,3 @@ class CertificateMappingSection:
         """Starting is the check: a rule list Trino cannot parse is a pod that will not
         start, which the pipeline turns into a failure naming this Section."""
         return []
-
-    async def verify(self, cluster: Cluster, desired: Resources, smoke: SmokeQuery) -> list[str]:
-        """Nothing to assert.
-
-        Proving the mapping works would mean presenting a certificate, and Apchi connects
-        as its own identity. What Verification does prove is that the Cluster came back --
-        and because Apchi's own rule is in the file, coming back means Apchi can still
-        reach it, which is the failure that would otherwise be silent.
-        """
-        return []
-
-
-class MappingPlan:
-    """Changed or not. A singleton has no richer diff to report."""
-
-    def __init__(self, changed: bool) -> None:
-        self.changed = changed
-
-    @property
-    def empty(self) -> bool:
-        return not self.changed
-
-    def summary(self) -> str:
-        return "changed" if self.changed else "no changes"

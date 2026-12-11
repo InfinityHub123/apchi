@@ -196,36 +196,12 @@ async def test_a_group_may_not_be_called_selectors_in_a_way_that_collides(
     assert (await client.get("/api/v1/resource-groups/selectors")).json()["selectors"] != []
 
 
-async def test_groups_appear_in_review_by_path_and_cost_a_restart(client: AsyncClient) -> None:
-    await _tree(client)
-
-    review = (await client.get("/api/v1/review")).json()
-
-    groups = next(s for s in review["sections"] if s["section"] == "resource_groups")
-    assert [(c["resource"], c["change"]) for c in groups["changes"]] == [
-        ("global", "added"),
-        ("global.adhoc", "added"),
-        ("global.etl", "added"),
-    ]
-    assert review["cost"]["restarts_coordinator"] is True
-
-
 async def test_reset_discards_staged_groups(client: AsyncClient) -> None:
     await _tree(client)
 
     await client.post("/api/v1/candidate/reset")
 
     assert (await client.get("/api/v1/resource-groups")).json() == []
-
-
-async def test_group_mutations_are_refused_under_maintenance_mode(client: AsyncClient) -> None:
-    await client.put(
-        "/api/v1/admin/maintenance-mode", json={"engaged": True, "reason": "Trino upgrade"}
-    )
-
-    refused = await client.post("/api/v1/resource-groups", json=GLOBAL)
-
-    assert refused.status_code == 409
 
 
 async def test_a_soft_cpu_limit_without_a_hard_one_is_refused(client: AsyncClient) -> None:

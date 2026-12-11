@@ -13,15 +13,8 @@ from typing import Annotated
 from fastapi import APIRouter, Body, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.deps import (
-    AdminStoreDep,
-    CandidateStoreDep,
-    ClustersDep,
-    OperatorMutationAllowed,
-    SnapshotStoreDep,
-)
+from app.api.deps import OperatorMutationAllowed, StoreDep
 from app.api.errors import Conflict
-from app.pipeline.recovery import RevertEffect, RevertRequest, section_revert
 from app.sections.permissions import SECTION as PERMISSIONS
 from app.sections.permissions import section
 from app.sections.permissions.model import Grant, GrantWrite, Privilege, SystemRules
@@ -131,11 +124,11 @@ GRANT_EXAMPLES = {
     response_model=SystemRules,
     summary="The rules Apchi owns and nobody may edit",
 )
-async def get_system_rules(admin: AdminStoreDep) -> SystemRules:
+async def get_system_rules(store: StoreDep) -> SystemRules:
     """Visible on purpose. An Operator who cannot see these cannot understand why catalog
     DDL is refused to them -- or, depending on the posture an Admin has set, why a grant
     does not narrow anyone's access yet."""
-    return section.system_rules(await admin.load())
+    return section.system_rules((await store.load()).admin)
 
 
 @router.put("/system", summary="Refused: these rules are Apchi's", include_in_schema=False)
@@ -148,7 +141,7 @@ async def set_system_rules() -> None:
 
 
 @router.get("", response_model=list[Grant], summary="The staged grants")
-async def list_grants(store: CandidateStoreDep) -> list[Grant]:
+async def list_grants(store: StoreDep) -> list[Grant]:
     return section.list_grants((await store.load()).resources(PERMISSIONS))
 
 
@@ -161,7 +154,7 @@ async def list_grants(store: CandidateStoreDep) -> list[Grant]:
 )
 async def add_grant(
     write: Annotated[GrantWrite, Body(openapi_examples=GRANT_EXAMPLES)],
-    store: CandidateStoreDep,
+    store: StoreDep,
 ) -> Grant:
     candidate = await store.load()
     saved = section.add_grant(candidate.resources(PERMISSIONS), write)
@@ -170,7 +163,7 @@ async def add_grant(
 
 
 @router.get("/{key}", response_model=Grant, summary="One grant")
-async def get_grant(key: str, store: CandidateStoreDep) -> Grant:
+async def get_grant(key: str, store: StoreDep) -> Grant:
     return section.get_grant((await store.load()).resources(PERMISSIONS), key)
 
 
@@ -183,7 +176,7 @@ async def get_grant(key: str, store: CandidateStoreDep) -> Grant:
 async def set_privileges(
     key: str,
     write: Annotated[PrivilegesWrite, Body(openapi_examples=PRIVILEGES_EXAMPLES)],
-    store: CandidateStoreDep,
+    store: StoreDep,
 ) -> Grant:
     """The privileges are what changes. Where a grant applies is its identity -- moving it
     is removing one grant and adding another, which is what an Operator means anyway.
@@ -202,22 +195,7 @@ async def set_privileges(
     summary="Remove a grant",
     dependencies=[OperatorMutationAllowed],
 )
-async def delete_grant(key: str, store: CandidateStoreDep) -> None:
+async def delete_grant(key: str, store: StoreDep) -> None:
     candidate = await store.load()
     section.delete_grant(candidate.resources(PERMISSIONS), key)
     await store.save(candidate)
-
-
-@router.post(
-    "/revert",
-    response_model=RevertEffect,
-    summary="Revert one Section to an earlier Snapshot",
-    dependencies=[OperatorMutationAllowed],
-)
-async def revert(
-    request: RevertRequest,
-    store: CandidateStoreDep,
-    snapshots: SnapshotStoreDep,
-    clusters: ClustersDep,
-) -> RevertEffect:
-    return await section_revert(store, snapshots, clusters, PERMISSIONS, request.snapshot)
