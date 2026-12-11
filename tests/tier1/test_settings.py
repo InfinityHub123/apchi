@@ -70,14 +70,9 @@ def test_kubernetes_service_links_are_not_mistaken_for_settings(name: str) -> No
     refuse_unrecognised({name: "10.96.0.1"})
 
 
-def test_the_clusters_arrive_as_json_in_rollout_order(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_clusters_arrive_as_json_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     clusters = [
-        {
-            "name": name,
-            "url": f"http://{name}:8080",
-            "coordinator_deployment_name": f"{name}-coordinator",
-            "worker_deployment_name": f"{name}-worker",
-        }
+        {"name": name, "coordinator_deployment_name": f"{name}-trino-coordinator"}
         for name in ("trino-b", "trino-a")
     ]
     monkeypatch.setenv("APCHI_CLUSTERS", json.dumps(clusters))
@@ -85,15 +80,13 @@ def test_the_clusters_arrive_as_json_in_rollout_order(monkeypatch: pytest.Monkey
     assert [c.name for c in Settings().clusters] == ["trino-b", "trino-a"]
 
 
-@pytest.mark.parametrize(
-    "field", ["name", "url", "coordinator_deployment_name", "worker_deployment_name"]
-)
+@pytest.mark.parametrize("field", ["name", "coordinator_deployment_name"])
 def test_two_clusters_cannot_share_what_tells_them_apart(field: str) -> None:
     first = Settings().clusters[0]
     second = first.model_copy(
         update={
-            other: f"{getattr(first, other)}-2"
-            for other in ("name", "url", "coordinator_deployment_name", "worker_deployment_name")
+            other: f"{getattr(first, other)}-b"
+            for other in ("name", "coordinator_deployment_name")
             if other != field
         }
     )

@@ -35,7 +35,10 @@ app/
   git/        the Git provider: GitLab, and Forgejo/Gitea for tests
   vault.py    Vault KV version 2
   secrets.py  which values are secrets, and swapping them for Vault references
-  pipeline/   validation (the probe pod) and apply (validate, then merge)
+  pipeline/   validation (the probe pod), apply (validate, then merge), and watch
+              (revert main's head when a cluster's sync of it failed)
+  delivery/   the official Trino chart's values Apchi commits beside each change, and
+              the scripts its Jobs and the coordinator's hooks run
   sections/   catalogs, client_certificates, certificate_mapping, permissions,
               resource_groups, server_configuration -- the Admin's, Event Listener
               included -- and raw_files, which is the Admin's too
@@ -82,11 +85,22 @@ with the configured CA once and hands every client the result: the Git provider,
 OIDC provider and the validation probe all trust the same thing. Read once, at startup: a
 rotated CA takes effect when the pod restarts.
 
-## Deployment shapes
+## Delivery
 
-Being redesigned for ADR-0012 (#352): Argo CD renders every Trino file from what Apchi commits,
-aligned with the official `trinodb/charts` chart where it can be. Catalogs stay SQL: a catalogs
-Job runs `CREATE`/`DROP CATALOG`, so a catalog change never restarts Trino.
+Each cluster is an Argo CD Application of the official `trinodb/charts` chart, passed the
+platform's values and then `delivery/values.yaml`, which Apchi renders and commits with every
+change. Nothing of Trino's is in Apchi's own chart.
+
+- **One cluster at a time:** a Sync hook Job takes a lock every cluster shares; PostSync Jobs
+  apply catalogs, verify, and release it. A failed sync keeps the lock.
+- **Catalogs are SQL**, applied by the catalogs Job against a record of what it applied, so a
+  catalog change never restarts Trino.
+- **Restarts drain:** the coordinator's `preStop` leaves the Gateway's routing and waits for its
+  queries; workers use the chart's graceful shutdown. This covers every restart, not only
+  Apchi's.
+- **Secrets:** Vault Plugin placeholders inside Secrets, or `${ENV:...}` (versioned, so a rotation
+  restarts) where the chart renders properties into ConfigMaps.
+- Helm runs `tpl` over these values, so Apchi refuses `{{` in anything an Admin writes.
 
 ## Tests
 

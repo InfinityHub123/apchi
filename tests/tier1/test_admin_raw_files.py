@@ -1,59 +1,39 @@
-"""An Admin writes a path and its content, and three paths they cannot write at (§14).
+"""Raw files: a name and its content, delivered into /etc/trino/raw, never listed or logged."""
 
-The refusals are the point of this slice. Nothing here reaches the Cluster yet -- delivery,
-validation and rollback are #158 -- so what is under test is the storage, the pre-image a
-rollback will need, and the path rules, which are where the subtlety lives.
-
-Each refusal exists because the alternative is worse than being told no:
-
-* **a path Apchi owns** would silently replace generated configuration, and the worst case is
-  specific -- overwriting the generated access-control rules turns invariant 8's fail-closed
-  authorization into a silently open Cluster, with the Operator's grants still listed in the
-  API so nothing looks wrong
-* **a path the deployment cannot mount a single file at** would fail minutes later during an
-  Apply, which for an Admin in the middle of an incident costs them the thing they were fixing
-* **a path outside Trino's configuration directory** is not configuration
-
-And the content is treated as a secret in its entirety, because Apchi cannot know which part
-of an arbitrary file is a credential.
-"""
-
+import logging
 from collections.abc import AsyncIterator
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.adapters.trino import Trino
 from app.api.deps import caller
 from app.auth.identity import Identity
-from app.config import Settings
+from app.config import AuthMode, Settings
 from app.main import create_app
-from app.sections.raw_files import MAX_CONTENT_BYTES, MAX_FILES
-from tests.conftest import FakeKubernetes
+from app.sections.raw_files import MAX_FILES, SECRET_MAX_BYTES
+from tests.conftest import FakeKubernetes, apply_record, store_for
 
 FILES = "/api/v1/admin/files"
-PASSWORD_IN_A_BLOB = "s3cret-platform-password"
-
-ADMIN = Identity(subject="root", role="admin", via="password")
-OPERATOR = Identity(subject="jo", role="operator", via="password")
-
-#: An ordinary Trino configuration file with a credential in the middle of it. The redaction
-#: filter keys on field *names*, so nothing here would catch this -- which is exactly why this
-#: content is kept out of the log by origin instead.
-CONTENT = f"""\
-query.max-memory=50GB
-query.max-memory-per-node=10GB
-internal-communication.shared-secret={PASSWORD_IN_A_BLOB}
-"""
+CONTENT = '{"rules": []}\n'
 
 
-async def _serving(
-    settings: Settings, fake: FakeKubernetes, who: Identity
+async def _write(http: AsyncClient, name: str, content: str = CONTENT) -> object:
+    return await http.put(f"{FILES}/{name}", json={"content": content})
+
+
+@pytest.fixture
+async def as_operator(
+    settings: Settings, fake_kubernetes: FakeKubernetes
 ) -> AsyncIterator[AsyncClient]:
-    app = create_app(settings)
-    app.dependency_overrides[caller] = lambda: who
-    app.state.kubernetes = fake
-    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
+    app = create_app(
+        settings.model_copy(
+            update={"auth_mode": AuthMode.PASSWORD, "auth_password": "x", "auth_session_key": "k"}
+        )
+    )
+    app.dependency_overrides[caller] = lambda: Identity(
+        subject="otto", role="operator", via="password"
+    )
+    app.state.kubernetes = fake_kubernetes
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
         app.router.lifespan_context(app),
@@ -61,267 +41,92 @@ async def _serving(
         yield http
 
 
-@pytest.fixture
-async def as_admin(
-    settings: Settings, fake_kubernetes: FakeKubernetes
-) -> AsyncIterator[AsyncClient]:
-    async for http in _serving(settings, fake_kubernetes, ADMIN):
-        yield http
+async def test_a_file_is_written_listed_and_removed(client: AsyncClient) -> None:
+    written = await _write(client, "rules.json")
+
+    assert written.status_code == 200, written.text  # type: ignore[attr-defined]
+    assert (await client.get(FILES)).json() == [
+        {"name": "rules.json", "path": "/etc/trino/raw/rules.json", "bytes": len(CONTENT)}
+    ]
+    assert (await client.delete(f"{FILES}/rules.json")).status_code == 204
+    assert (await client.get(FILES)).json() == []
 
 
-@pytest.fixture
-async def as_operator(
-    settings: Settings, fake_kubernetes: FakeKubernetes
-) -> AsyncIterator[AsyncClient]:
-    async for http in _serving(settings, fake_kubernetes, OPERATOR):
-        yield http
+async def test_writing_a_name_twice_replaces(client: AsyncClient) -> None:
+    await _write(client, "rules.json", "first\n")
+    await _write(client, "rules.json", "second\n")
+
+    assert [f["bytes"] for f in (await client.get(FILES)).json()] == [len("second\n")]
 
 
-async def _write(http: AsyncClient, path: str, content: str = CONTENT) -> object:
-    return await http.put(f"{FILES}{path}", json={"content": content})
+async def test_removing_what_is_not_there_is_a_404(client: AsyncClient) -> None:
+    assert (await client.delete(f"{FILES}/missing.json")).status_code == 404
 
 
-# --- the round trip -----------------------------------------------------------------------
-
-
-async def test_an_admin_writes_a_file_and_lists_it_back(as_admin: AsyncClient) -> None:
-    written = await _write(as_admin, "/etc/trino/extra.properties")
-
-    assert written.status_code == 200, written.text
-    listed = (await as_admin.get(FILES)).json()
-    assert listed == [{"path": "/etc/trino/extra.properties", "bytes": len(CONTENT.encode())}]
-
-
-async def test_writing_the_same_path_twice_replaces(as_admin: AsyncClient) -> None:
-    """Keyed by path rather than a list, because that is what a file means."""
-    await _write(as_admin, "/etc/trino/extra.properties")
-
-    await _write(as_admin, "/etc/trino/extra.properties", content="query.max-memory=1GB\n")
-
-    listed = (await as_admin.get(FILES)).json()
-    assert len(listed) == 1
-    assert listed[0]["bytes"] == len(b"query.max-memory=1GB\n")
-
-
-async def test_a_file_can_be_removed(as_admin: AsyncClient) -> None:
-    await _write(as_admin, "/etc/trino/extra.properties")
-
-    removed = await as_admin.delete(f"{FILES}/etc/trino/extra.properties")
-
-    assert removed.status_code == 204, removed.text
-    assert (await as_admin.get(FILES)).json() == []
-
-
-async def test_removing_what_is_not_there_is_a_404(as_admin: AsyncClient) -> None:
-    response = await as_admin.delete(f"{FILES}/etc/trino/never-written.properties")
-
-    assert response.status_code == 404, response.text
-
-
-# --- the content is a secret in its entirety ----------------------------------------------
-
-
-async def test_a_listing_never_returns_content(as_admin: AsyncClient) -> None:
-    """Deliberately not a round trip. Apchi cannot tell which part of an arbitrary file is a
-    credential, so a listing that handed it back would make every reader of this endpoint a
-    reader of those secrets."""
-    await _write(as_admin, "/etc/trino/extra.properties")
-
-    body = (await as_admin.get(FILES)).text
-
-    assert PASSWORD_IN_A_BLOB not in body
-    assert "query.max-memory" not in body
-
-
-async def test_content_never_reaches_the_log(
-    as_admin: AsyncClient, caplog: pytest.LogCaptureFixture
+async def test_the_content_is_a_secret_in_vault_and_never_logged(
+    client: AsyncClient, settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Kept out by origin, not by field name. The redaction filter matches names like
-    `password`, and `internal-communication.shared-secret` inside an opaque blob is exactly
-    what it would miss."""
-    # Scoped to Apchi's own logger, because `at_level("DEBUG")` without one turns the *root*
-    # logger up and with it PyMongo's command logging, which prints every document Apchi
-    # writes. That is not a leak in production -- `configure_logging` sets the level on the
-    # `app` namespace and leaves root at WARNING precisely so a dependency's debug output
-    # cannot do this -- and `test_logging.py` now asserts that, because it is what keeps §12's
-    # credentials out of the log for Snapshots too.
-    with caplog.at_level("DEBUG", logger="app"):
-        await _write(as_admin, "/etc/trino/extra.properties")
+    secret = "password=never-anywhere-but-vault\n"
+    with caplog.at_level(logging.DEBUG):
+        await _write(client, "auth.properties", secret)
 
-    assert PASSWORD_IN_A_BLOB not in caplog.text
-    assert "query.max-memory" not in caplog.text
-    # The path *is* logged, as structured data rather than in the message -- which `caplog.text`
-    # does not render, so the record is where to look for it.
-    logged = [getattr(record, "raw_file", None) for record in caplog.records]
-    assert "/etc/trino/extra.properties" in logged, "the path should be logged"
-    assert all(PASSWORD_IN_A_BLOB not in str(record.__dict__) for record in caplog.records), (
-        "the content reached a record's structured fields"
-    )
+    assert "never-anywhere-but-vault" not in caplog.text
+    assert "never-anywhere-but-vault" not in (await client.get(FILES)).text
+    store = store_for(settings)
+    committed = await store.git.read("apchi-candidate", "apchi/admin.yaml")
+    assert committed is not None and "never-anywhere-but-vault" not in committed[0]
 
 
-# --- the paths that are refused -----------------------------------------------------------
+@pytest.mark.parametrize("name", [".hidden", "a b", "a/b", "-x", "x" * 254])
+async def test_a_name_that_is_not_one_file_is_refused(client: AsyncClient, name: str) -> None:
+    refused = await _write(client, name)
+
+    assert refused.status_code in (404, 422), refused.text  # type: ignore[attr-defined]
 
 
-@pytest.mark.parametrize(
-    "path,why",
-    [
-        ("/etc/trino/resource-groups.json", "a file Apchi mounts itself"),
-        ("/etc/trino/event-listener.properties", "Server Configuration (event-listener"),
-        ("/etc/trino/apchi/event-listener.properties", "Server Configuration (event-listener"),
-        ("/etc/trino/apchi/anything.json", "Server Configuration (event-listener"),
-        ("/etc/trino/access-control/rules.json", "inside a directory Apchi fills"),
-        ("/etc/trino/certs/anything.pem", "inside a directory Apchi fills"),
-    ],
-)
-async def test_a_path_apchi_generates_is_refused_naming_the_owner(
-    as_admin: AsyncClient, path: str, why: str
-) -> None:
-    """Two kinds, and both matter for different reasons.
+async def test_template_syntax_is_refused(client: AsyncClient) -> None:
+    """Helm renders the Secret holding raw files as a template."""
+    refused = await _write(client, "x.json", "{{ .Release.Name }}")
 
-    A file Apchi **mounts** would be a second mount at one path. Anything inside a directory
-    Apchi **fills** would be clobbered by the next render or never appear -- the Admin mounts
-    that Secret as a whole volume, so its contents are Apchi's.
-
-    Checking only the first was the gap in this slice: `owned_paths` answers "what does Apchi
-    mount", and the question is "what does Apchi generate", which is larger.
-    """
-    response = await _write(as_admin, path)
-
-    assert response.status_code == 422, f"{path} ({why}) was accepted: {response.text}"
-    assert "Apchi renders" in response.json()["message"]
-    assert response.json()["details"][0]["property"] == "path"
+    assert refused.status_code == 422  # type: ignore[attr-defined]
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "/etc/passwd",
-        "/data/trino/catalogs/x.properties",
-        "/etc/trino",
-    ],
-    ids=["outside-entirely", "catalog-store", "the-directory-itself"],
-)
-async def test_a_path_outside_the_config_directory_is_refused(
-    as_admin: AsyncClient, path: str
-) -> None:
-    """An escape hatch for Trino's configuration, not a way to write elsewhere in the
-    container."""
-    response = await _write(as_admin, path)
+async def test_the_number_of_files_is_bounded(client: AsyncClient) -> None:
+    for i in range(MAX_FILES):
+        assert (await _write(client, f"f{i}.json", "x")).status_code == 200  # type: ignore[attr-defined]
 
-    assert response.status_code == 422, response.text
-    assert "/etc/trino" in response.json()["message"]
+    refused = await _write(client, "one-more.json", "x")
+
+    assert refused.status_code == 422  # type: ignore[attr-defined]
+    assert str(MAX_FILES) in refused.json()["message"]  # type: ignore[attr-defined]
 
 
-async def test_a_path_cannot_escape_with_dot_dot(as_admin: AsyncClient) -> None:
-    """Normalised before it is compared with anything. `/etc/trino/../passwd` and
-    `/etc/passwd` are the same file, and a rule that only checked the string would have a
-    hole in exactly this shape."""
-    response = await _write(as_admin, "/etc/trino/../passwd")
+async def test_files_that_would_outgrow_their_secret_are_refused(client: AsyncClient) -> None:
+    chunk = "x" * (200 * 1024)
+    for i in range(SECRET_MAX_BYTES // len(chunk)):
+        await _write(client, f"big{i}.json", chunk)
 
-    assert response.status_code == 422, response.text
+    refused = await _write(client, "one-byte-more.json", chunk)
 
-
-async def test_a_normalised_path_is_what_is_stored(as_admin: AsyncClient) -> None:
-    """So two spellings of one file are one file, and the stored key is what `owned_paths`
-    would be compared against later."""
-    await _write(as_admin, "/etc/trino/./sub/../extra.properties")
-
-    listed = (await as_admin.get(FILES)).json()
-    assert [f["path"] for f in listed] == ["/etc/trino/extra.properties"]
-
-
-async def test_the_number_of_files_is_bounded(as_admin: AsyncClient) -> None:
-    """An escape hatch with fifty files in it has stopped being an escape hatch."""
-    for index in range(MAX_FILES):
-        written = await _write(as_admin, f"/etc/trino/extra_{index}.properties")
-        assert written.status_code == 200, written.text
-
-    refused = await _write(as_admin, "/etc/trino/one_too_many.properties")
-
-    assert refused.status_code == 422, refused.text
-    assert str(MAX_FILES) in refused.json()["message"]
-
-
-async def test_files_that_would_outgrow_their_secret_are_refused(as_admin: AsyncClient) -> None:
-    """Every raw file lands in one Secret, which Kubernetes caps at 1 MiB, while a file may
-    hold 256 KiB and there may be 25. Refused at the write that would cross it, as a Client
-    Certificate upload is, rather than as an API server error in the middle of an Apply.
-    Replacing a file counts what it replaces, not both."""
-    full = "x" * MAX_CONTENT_BYTES
-    for index in range(4):
-        written = await _write(as_admin, f"/etc/trino/big_{index}.properties", full)
-        assert written.status_code == 200, written.text
-    replaced = await _write(as_admin, "/etc/trino/big_0.properties", full)
-    assert replaced.status_code == 200, replaced.text
-
-    refused = await _write(as_admin, "/etc/trino/one_byte_more.properties", "x")
-
-    assert refused.status_code == 422, refused.text
-    assert "1048576" in refused.json()["message"]
-    listed = (await as_admin.get(FILES)).json()
-    assert "/etc/trino/one_byte_more.properties" not in [entry["path"] for entry in listed]
-
-
-# --- the pre-image a rollback will need ---------------------------------------------------
-
-
-# --- who may do this ----------------------------------------------------------------------
+    assert refused.status_code == 422  # type: ignore[attr-defined]
 
 
 async def test_an_operator_cannot_reach_these_routes(as_operator: AsyncClient) -> None:
-    """§3: Admins inject low-level configuration. This is the sharpest form of that, so it is
-    the one place where an Operator reaching it would matter most."""
-    listed = await as_operator.get(FILES)
-    written = await _write(as_operator, "/etc/trino/extra.properties")
-    removed = await as_operator.delete(f"{FILES}/etc/trino/extra.properties")
-
-    assert [listed.status_code, written.status_code, removed.status_code] == [403, 403, 403]
+    assert (await as_operator.get(FILES)).status_code == 403
+    assert (await _write(as_operator, "x.json")).status_code == 403  # type: ignore[attr-defined]
 
 
-# --- a deployment that cannot take a raw file at all --------------------------------------
-
-
-# --- the files Apchi renders itself (ADR-0010) ---------------------------------------------
-
-#: Every file Apchi now renders under /etc/trino. A raw file at one would replace the whole
-#: file, wiring included -- Kubernetes merges container mounts by path, measured on kind.
-RENDERED = (
-    "/etc/trino/config.properties",
-    "/etc/trino/jvm.config",
-    "/etc/trino/node.properties",
-    "/etc/trino/log.properties",
-    "/etc/trino/catalog-store.properties",
-    "/etc/trino/access-control.properties",
-)
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        *RENDERED,
-        # The same files, spelled the ways a path can be spelled. Normalised before it is
-        # compared, or the rule would have a hole the width of a dot.
-        "/etc/trino/./config.properties",
-        "/etc/trino//jvm.config",
-        "/etc/trino/extra/../log.properties",
-        "/etc/trino/x/./../node.properties",
-        "/etc/trino/catalog-store.properties/",
-    ],
-)
-async def test_a_file_apchi_renders_is_refused_and_points_at_the_server_configuration(
-    as_admin: AsyncClient, path: str
+async def test_a_raw_file_is_proved_on_the_probe_where_the_cluster_reads_it(
+    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
 ) -> None:
-    refused = await _write(as_admin, path, "query.max-memory=1GB\n")
+    """A raw file alone can stop Trino starting, so it starts a probe of its own."""
+    await _write(applying_client, "rules.json")
 
-    assert refused.status_code == 422, refused.text
-    assert "renders" in refused.json()["message"]
-    assert "/api/v1/admin/server-configuration" in refused.json()["message"]
-    assert (await as_admin.get(FILES)).json() == [], "a refused file was stored anyway"
+    record = await apply_record(applying_client)
 
-
-async def test_the_same_name_somewhere_else_is_an_ordinary_raw_file(as_admin: AsyncClient) -> None:
-    """Only the six paths Trino reads are Apchi's. A file that happens to share a name, in a
-    directory Trino does not read it from, is the Admin's like any other."""
-    accepted = await _write(as_admin, "/etc/trino/extra/config.properties")
-
-    assert accepted.status_code == 200, accepted.text
+    assert record["stage"] == "succeeded", record
+    probe = fake_kubernetes.pod_manifests[fake_kubernetes.pod_history[-1]]
+    mounts = probe["spec"]["containers"][0]["volumeMounts"]
+    assert any(m["mountPath"] == "/etc/trino/raw/rules.json" for m in mounts)
+    secret = fake_kubernetes.secret_history[fake_kubernetes.pod_history[-1]]
+    assert secret["rules.json"] == CONTENT

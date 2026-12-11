@@ -24,7 +24,7 @@ from app.main import create_app
 from app.store import Store
 from app.vault import Vault
 
-# Pinned to match deploy/trino-dev, so a Trino upgrade breaks CI rather than production.
+# Pinned to the image the official chart runs, so a Trino upgrade breaks CI rather than production.
 TRINO_IMAGE = "trinodb/trino:484"
 FORGEJO_IMAGE = "codeberg.org/forgejo/forgejo:11.0.6"
 VAULT_IMAGE = "hashicorp/vault:1.19.5"
@@ -133,6 +133,8 @@ def settings(forgejo: tuple[str, str], vault_url: str, repository: str) -> Setti
         # A Vault path per test, as the repository is per test.
         vault_prefix=f"tier-1/{repository}",
         vault_token=VAULT_TOKEN,
+        # Tests drive the watcher themselves.
+        watch_seconds=0,
     )
 
 
@@ -172,6 +174,8 @@ class FakeKubernetes:
         self.pod_log = ""
         self._validation = validation
         self._baselines: dict[str, set[str]] = {}
+        #: Argo CD Applications by name, as a test describes them.
+        self.applications: dict[str, dict[str, Any]] = {}
 
     def attach_validation(self, container: DockerContainer) -> None:
         self._validation = container
@@ -185,6 +189,9 @@ class FakeKubernetes:
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]:
         return self.pod_spec
+
+    async def application(self, namespace: str, name: str) -> dict[str, Any] | None:
+        return self.applications.get(name)
 
     async def create_secret(self, name: str, data: dict[str, str], labels: dict[str, str]) -> None:
         self.secrets[name] = dict(data)

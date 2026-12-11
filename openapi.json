@@ -504,44 +504,43 @@
         "title": "ClientCertificate",
         "type": "object"
       },
-      "CoordinatorFiles": {
-        "additionalProperties": false,
-        "description": "The Admin's properties for the coordinator.",
+      "ClusterSync": {
+        "description": "One cluster's last sync, as its Argo CD Application reports it.",
         "properties": {
-          "config.properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Properties for this role's config.properties. Wiring and sizing are refused: they belong to the chart.",
-            "title": "Config.Properties",
-            "type": "object"
+          "cluster": {
+            "title": "Cluster",
+            "type": "string"
           },
-          "event-listener.properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "The Event Listener: where Trino sends query events. Empty is none. `event-listener.name` names the plugin, and the rest are its own properties: {\"event-listener.name\": \"http\", \"http-event-listener.connect-ingest-uri\": \"http://audit:8080/events\"}. Loaded once per process, so a change restarts the coordinator.",
-            "title": "Event-Listener.Properties",
-            "type": "object"
+          "message": {
+            "title": "Message",
+            "type": "string"
           },
-          "log.properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Log levels, by logger name: {\"io.trino.plugin.postgresql\": \"DEBUG\"}.",
-            "title": "Log.Properties",
-            "type": "object"
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
           },
-          "node.properties": {
-            "additionalProperties": {
+          "revisions": {
+            "items": {
               "type": "string"
             },
-            "description": "Extra node.properties.",
-            "title": "Node.Properties",
-            "type": "object"
+            "title": "Revisions",
+            "type": "array"
           }
         },
-        "title": "CoordinatorFiles",
+        "required": [
+          "cluster",
+          "revisions",
+          "phase",
+          "message"
+        ],
+        "title": "ClusterSync",
         "type": "object"
       },
       "Credentials": {
@@ -924,12 +923,15 @@
       },
       "RawFile": {
         "additionalProperties": false,
-        "description": "A raw file as it is listed back. **Without its content.**\n\nDeliberately not a round trip. Apchi cannot tell which part of an arbitrary file is a\ncredential, so it treats all of it as one and does not hand it back -- an Admin who needs\nto know what is in a file reads it from the Cluster, where it is a file. What a listing\nanswers is which paths exist and how big they are, which is what the question \"what have\nwe injected here\" actually means.",
+        "description": "A raw file as it is listed back, without its content.",
         "properties": {
           "bytes": {
-            "description": "The content's size. Its value is deliberately not here.",
             "title": "Bytes",
             "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
           },
           "path": {
             "title": "Path",
@@ -937,6 +939,7 @@
           }
         },
         "required": [
+          "name",
           "path",
           "bytes"
         ],
@@ -945,15 +948,15 @@
       },
       "RawFileWrite": {
         "additionalProperties": false,
-        "description": "What an Admin sends. The path is in the URL; this is the content.",
+        "description": "What an Admin sends. The name is in the URL; this is the content.",
         "examples": [
           {
-            "content": "http-server.authentication.type=CERTIFICATE\n"
+            "content": "{\"rules\": []}\n"
           }
         ],
         "properties": {
           "content": {
-            "description": "The file's exact contents. Apchi does not parse, validate or merge it -- it is delivered as written and Trino decides. Treated as a secret in its entirety, so it is never logged and never returned by a listing.",
+            "description": "The file's exact contents, delivered as written. Never returned or logged.",
             "maxLength": 262144,
             "title": "Content",
             "type": "string"
@@ -963,32 +966,6 @@
           "content"
         ],
         "title": "RawFileWrite",
-        "type": "object"
-      },
-      "RenderedFiles": {
-        "additionalProperties": false,
-        "description": "The files rendered for each role from the Candidate.",
-        "properties": {
-          "coordinator": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Coordinator",
-            "type": "object"
-          },
-          "worker": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Worker",
-            "type": "object"
-          }
-        },
-        "required": [
-          "coordinator",
-          "worker"
-        ],
-        "title": "RenderedFiles",
         "type": "object"
       },
       "ResourceGroup": {
@@ -1646,13 +1623,54 @@
       },
       "ServerConfiguration": {
         "additionalProperties": false,
-        "description": "The Admin's half of Trino's own files.",
+        "description": "The Admin's properties, each field one of the official chart's values.",
         "properties": {
-          "coordinator": {
-            "$ref": "#/components/schemas/CoordinatorFiles"
+          "config_properties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "config.properties on every node.",
+            "title": "Config Properties",
+            "type": "object"
           },
-          "worker": {
-            "$ref": "#/components/schemas/WorkerFiles"
+          "coordinator_config_properties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "config.properties on the coordinator only.",
+            "title": "Coordinator Config Properties",
+            "type": "object"
+          },
+          "event_listener_properties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The Event Listener. Empty is none. `event-listener.name` names the plugin and the rest are its own properties.",
+            "title": "Event Listener Properties",
+            "type": "object"
+          },
+          "log_properties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Log levels by logger name: {\"io.trino.plugin.postgresql\": \"DEBUG\"}.",
+            "title": "Log Properties",
+            "type": "object"
+          },
+          "node_properties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Node Properties",
+            "type": "object"
+          },
+          "worker_config_properties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "config.properties on the workers only.",
+            "title": "Worker Config Properties",
+            "type": "object"
           }
         },
         "title": "ServerConfiguration",
@@ -1794,38 +1812,6 @@
         ],
         "title": "ValidationFailure",
         "type": "object"
-      },
-      "WorkerFiles": {
-        "additionalProperties": false,
-        "description": "The Admin's properties for every worker: one set, because the workers are one\nDeployment and Trino expects them alike.",
-        "properties": {
-          "config.properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Properties for this role's config.properties. Wiring and sizing are refused: they belong to the chart.",
-            "title": "Config.Properties",
-            "type": "object"
-          },
-          "log.properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Log levels, by logger name: {\"io.trino.plugin.postgresql\": \"DEBUG\"}.",
-            "title": "Log.Properties",
-            "type": "object"
-          },
-          "node.properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Extra node.properties.",
-            "title": "Node.Properties",
-            "type": "object"
-          }
-        },
-        "title": "WorkerFiles",
-        "type": "object"
       }
     }
   },
@@ -1938,7 +1924,7 @@
     },
     "/api/v1/admin/files": {
       "get": {
-        "description": "Which paths exist and how big they are, never their content: any of it may be a\ncredential.",
+        "description": "Which files exist and how big they are, never their content.",
         "operationId": "list_raw_files_api_v1_admin_files_get",
         "responses": {
           "200": {
@@ -1982,16 +1968,16 @@
         ]
       }
     },
-    "/api/v1/admin/files/{path}": {
+    "/api/v1/admin/files/{name}": {
       "delete": {
-        "operationId": "delete_raw_file_api_v1_admin_files__path__delete",
+        "operationId": "delete_raw_file_api_v1_admin_files__name__delete",
         "parameters": [
           {
             "in": "path",
-            "name": "path",
+            "name": "name",
             "required": true,
             "schema": {
-              "title": "Path",
+              "title": "Name",
               "type": "string"
             }
           }
@@ -2037,15 +2023,15 @@
         ]
       },
       "put": {
-        "description": "Delivered as written: Apchi does not parse the content, and the probe judges it at\nApply. The whole of it is a secret, kept in Vault.",
-        "operationId": "write_raw_file_api_v1_admin_files__path__put",
+        "description": "Delivered as written to /etc/trino/raw/{name}; the probe judges it at Apply. The\ncontent is a secret, kept in Vault.",
+        "operationId": "write_raw_file_api_v1_admin_files__name__put",
         "parameters": [
           {
             "in": "path",
-            "name": "path",
+            "name": "name",
             "required": true,
             "schema": {
-              "title": "Path",
+              "title": "Name",
               "type": "string"
             }
           }
@@ -2102,7 +2088,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Write a raw Trino configuration file",
+        "summary": "Write a raw file into /etc/trino/raw",
         "tags": [
           "admin"
         ]
@@ -2250,7 +2236,7 @@
         ]
       },
       "put": {
-        "description": "Wiring and sizing are the chart's and are refused by the model. Everything else Trino\njudges, on the validation probe at Apply.",
+        "description": "What the chart or Apchi sets is refused by the model. Everything else Trino judges, on\nthe validation probe at Apply.",
         "operationId": "set_server_configuration_api_v1_admin_server_configuration_put",
         "requestBody": {
           "content": {
@@ -2305,47 +2291,6 @@
           }
         },
         "summary": "Replace the Admin's properties for Trino's own files",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
-    "/api/v1/admin/server-configuration/files": {
-      "get": {
-        "operationId": "get_rendered_files_api_v1_admin_server_configuration_files_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RenderedFiles"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          }
-        },
-        "summary": "The files Apchi renders for Trino",
         "tags": [
           "admin"
         ]
@@ -3312,6 +3257,42 @@
         "summary": "One certificate",
         "tags": [
           "client certificates"
+        ]
+      }
+    },
+    "/api/v1/delivery": {
+      "get": {
+        "description": "What Argo CD last did on each cluster: the revision it synced and how it went. A failed\nsync of the main branch's head is reverted by Apchi.",
+        "operationId": "delivery_api_v1_delivery_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ClusterSync"
+                  },
+                  "title": "Response Delivery Api V1 Delivery Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "No usable credential."
+          }
+        },
+        "summary": "Each cluster's last sync",
+        "tags": [
+          "candidate"
         ]
       }
     },

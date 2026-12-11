@@ -7,7 +7,6 @@ and returns failures as data.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
 from typing import Any, Protocol
 
 from pydantic import BaseModel
@@ -34,39 +33,13 @@ class ValidationFailure(BaseModel):
 
 
 @dataclass(frozen=True)
-class CoordinatorDirectory:
-    """A Secret mounted whole as a directory, so its files change while the pod stays and
-    Trino re-reads them on its own. Access-control rules and client certificates need this."""
+class Probe:
+    """What the validation probe needs to judge a Section: the files Trino reads, and the
+    properties that tell Trino to read them. A file Trino was not told to read is a file Trino
+    never rejects."""
 
-    secret: str
-    #: The directory the Secret is mounted at. Every rendered file is directly inside it.
-    path: str
-    #: Files the validation probe needs beside these, because a file Trino was not told to
-    #: read is a file Trino never rejects.
-    probe_files: Mapping[str, str] = field(default_factory=dict)
-    #: Properties the probe needs to read these files at all.
-    probe_config: Mapping[str, str] = field(default_factory=dict)
-    #: Whether these files can hold a credential.
-    credentials: bool = False
-
-
-@dataclass(frozen=True)
-class CoordinatorFile:
-    """One file at one path, which Trino reads only at startup."""
-
-    secret: str
-    volume: str
-    path: str
-    probe_config: Mapping[str, str] = field(default_factory=dict)
-    credentials: bool = False
-
-    @property
-    def key(self) -> str:
-        """The Secret key, which is the filename."""
-        return PurePosixPath(self.path).name
-
-
-Delivery = CoordinatorFile | CoordinatorDirectory
+    files: Mapping[str, str] = field(default_factory=dict)
+    config: Mapping[str, str] = field(default_factory=dict)
 
 
 class Section(Protocol):
@@ -74,14 +47,14 @@ class Section(Protocol):
 
     name: SectionName
 
-    def coordinator_files(self, settings: Settings) -> tuple[Delivery, ...]:
-        """Where this Section's files go on the coordinator. Empty when it renders none."""
-        ...
-
     def render_files(
         self, desired: Resources, settings: Settings, admin: AdminValues
     ) -> dict[str, str]:
-        """What belongs at each declared path. A path left out is a file not delivered."""
+        """The files Trino reads, by path. Empty when the Section renders none."""
+        ...
+
+    def probe(self, desired: Resources, settings: Settings, admin: AdminValues) -> Probe:
+        """What the validation probe needs for this Section."""
         ...
 
     def problems(self, desired: Resources) -> list[ValidationFailure]:

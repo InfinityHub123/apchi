@@ -12,15 +12,12 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    CoordinatorFile,
-    Delivery,
+    Probe,
     Resources,
     ValidationFailure,
 )
 from app.sections.resource_groups import SECTION, SELECTORS
 from app.sections.resource_groups.generator import (
-    MANAGER_PATH,
-    RULES_PATH,
     children_of,
     groups_of,
     parent_of,
@@ -119,20 +116,8 @@ class ResourceGroupsSection:
 
     name: SectionName = SECTION
 
-    def coordinator_files(self, settings: Settings) -> tuple[Delivery, ...]:
-        """Two files Apchi mounts: the rules, and the properties file that makes Trino read
-        them, in one Secret and one volume so an empty Section takes them away together.
-        Nothing goes in the probe's `config.properties` -- unlike the user-mapping file, what
-        turns this on is a file of its own.
-        """
-        return tuple(
-            CoordinatorFile(
-                secret=settings.resource_groups_secret_name,
-                volume=settings.resource_groups_volume_name,
-                path=path,
-            )
-            for path in (RULES_PATH, MANAGER_PATH)
-        )
+    def probe(self, desired: Resources, settings: Settings, admin: AdminValues) -> Probe:
+        return Probe(files=self.render_files(desired, settings, admin))
 
     def render_files(
         self, desired: Resources, settings: Settings, admin: AdminValues
