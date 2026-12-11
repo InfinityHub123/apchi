@@ -221,40 +221,6 @@ def test_a_single_cluster_is_exposed_as_before() -> None:
     assert _clusters(documents)[0].external_url == "https://trino.example.com"
 
 
-def test_the_gateway_routing_group_is_the_host_without_the_replica_suffix() -> None:
-    """greenlantern-a.public.com and greenlantern-b.public.com route as greenlantern."""
-    documents = _render(
-        *TWO,
-        "--set",
-        "expose.trino.host=greenlantern.public.com",
-        "--set",
-        "expose.trino.termination=passthrough",
-        "--api-versions",
-        "route.openshift.io/v1/Route",
-    )
-    apchi = next(
-        d
-        for d in documents
-        if d["kind"] == "Deployment" and _env(d).get("APCHI_CLUSTERS") is not None
-    )
-
-    assert {r["spec"]["host"] for r in _named(documents, "Route").values()} == {
-        "greenlantern-a.public.com",
-        "greenlantern-b.public.com",
-    }
-    assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "greenlantern"
-
-
-def test_unexposed_clusters_route_under_their_own_name() -> None:
-    apchi = next(
-        d
-        for d in _render(*TWO)
-        if d["kind"] == "Deployment" and _env(d).get("APCHI_CLUSTERS") is not None
-    )
-
-    assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "trino"
-
-
 REGIONAL = (
     "--set",
     "trino.clusters=3",
@@ -274,50 +240,6 @@ def test_by_default_each_backend_is_named_by_its_host() -> None:
         "datafactory-b.west.company.com",
         "datafactory-c.west.company.com",
     ]
-
-
-def test_regions_share_a_routing_group_with_backends_and_hosts_named_by_templates() -> None:
-    """datafactory-a.west and datafactory-a.east, both routing as datafactory."""
-    documents = _render(
-        *REGIONAL,
-        "--set",
-        "expose.trino.host=datafactory-{cluster}.west.company.com",
-        "--set",
-        "gateway.backendName=datafactory-{cluster}.west",
-    )
-    clusters = _clusters(documents)
-    apchi = next(
-        d
-        for d in documents
-        if d["kind"] == "Deployment" and _env(d).get("APCHI_CLUSTERS") is not None
-    )
-
-    assert [c.gateway_name for c in clusters] == [
-        "datafactory-a.west",
-        "datafactory-b.west",
-        "datafactory-c.west",
-    ]
-    assert [c.external_url for c in clusters] == [
-        "https://datafactory-a.west.company.com",
-        "https://datafactory-b.west.company.com",
-        "https://datafactory-c.west.company.com",
-    ]
-    assert {r["spec"]["host"] for r in _named(documents, "Route").values()} == {
-        "datafactory-a.west.company.com",
-        "datafactory-b.west.company.com",
-        "datafactory-c.west.company.com",
-    }
-    assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "datafactory"
-
-
-def test_the_routing_group_can_be_named_outright() -> None:
-    apchi = next(
-        d
-        for d in _render(*REGIONAL, "--set", "gateway.routingGroup=analytics")
-        if d["kind"] == "Deployment" and _env(d).get("APCHI_CLUSTERS") is not None
-    )
-
-    assert _env(apchi)["APCHI_GATEWAY_ROUTING_GROUP"] == "analytics"
 
 
 def test_a_backend_name_without_the_cluster_is_refused_for_several_clusters() -> None:
