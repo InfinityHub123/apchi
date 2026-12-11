@@ -25,34 +25,14 @@ _PREFIX = "APCHI_"
 
 
 class TrinoCluster(BaseModel):
-    """One Trino cluster: a coordinator, its workers, and the address Apchi reaches it at."""
+    """One Trino cluster: an Argo CD Application of the official chart, whose name is also its
+    Helm release."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
-    #: The coordinator's address, scheme included. A URL rather than a host and a port
-    #: because the Trino client infers the scheme from the port at **exactly 443** and
-    #: nowhere else -- so `8443`, the port Trino's own documentation uses for HTTPS, produced
-    #: plaintext requests against a TLS listener and said nothing (#188).
-    #:
-    #: The coordinator's HTTP port, inside the namespace, with or without HTTPS: Apchi sends
-    #: only a user name, which that port takes (#295).
-    url: str
+    #: The coordinator Deployment, whose image and pull secrets the validation probe uses.
     coordinator_deployment_name: str
-    #: Compared against the worker count Trino reports, so the expectation adjusts when an
-    #: Admin scales the cluster.
-    worker_deployment_name: str
-    #: Where clients outside the namespace reach this cluster, and so the address Trino
-    #: Gateway knows it by. None when the chart does not expose it.
-    external_url: str | None = None
-    #: The cluster's backend name in Trino Gateway. It is the Gateway's key, so it is unique
-    #: across every install the Gateway fronts -- which `name`, the same `trino-a` in every
-    #: install, is not. None uses `name`.
-    gateway_name: str | None = None
-
-    @property
-    def backend(self) -> str:
-        return self.gateway_name or self.name
 
 
 class AuthMode(StrEnum):
@@ -159,14 +139,6 @@ class Settings(BaseSettings):
     #: refusable.
     oidc_login_seconds: float = 300.0
 
-    #: Holds every raw file an Admin wrote (§14). One Secret for all of them, mounted one
-    #: file at a time: the paths are arbitrary under /etc/trino, so a directory mount would
-    #: cover files Apchi and the Admin own between them.
-    raw_files_secret_name: str = "trino-admin-raw-files"
-    #: The one volume those mounts name. Apchi adds it with the first raw file and removes it
-    #: with the last, the same way it owns the Resource Groups volume.
-    raw_files_volume_name: str = "apchi-admin-raw-files"
-
     #: Whether a Catalog the validation probe cannot connect to fails the Apply.
     #:
     #: Off, because the probe's network is not the coordinator's. §6 already warns that a
@@ -221,76 +193,19 @@ class Settings(BaseSettings):
     #: validated once is rolled out to each in turn and verified there before the next.
     #: Each default is what the chart renders for a default install, which has one.
     clusters: list[TrinoCluster] = [
-        TrinoCluster(
-            name="trino",
-            url="http://trino:8080",
-            coordinator_deployment_name="trino-coordinator",
-            worker_deployment_name="trino-worker",
-        )
+        TrinoCluster(name="trino", coordinator_deployment_name="trino-coordinator")
     ]
     #: The identity Apchi issues DDL as. It is the only identity granted `owner`
     #: on catalogs, which is what restricts catalog DDL to Apchi.
     trino_user: str = "apchi"
 
-    # Wiring: the lines in Trino's own files that name something the deployment creates.
-    # Apchi renders every file under /etc/trino, so these arrive from the chart that creates
-    # the ports, Services and mounts they name, and no Admin input can change them
-    # (ADR-0010, §14). Each default is what the chart renders for a default install.
-    #: Holds the coordinator's server configuration files, one key each. The chart mounts
-    #: every key with subPath, and never changes that mount: each file needs a restart to
-    #: take effect anyway, and the Rollout is what makes new content live.
-    server_configuration_secret_name: str = "trino-server-config-coordinator"
-    #: The workers' files, the same way: one Secret for the whole worker Deployment.
-    worker_server_configuration_secret_name: str = "trino-server-config-worker"
-    #: How long a worker waits for the coordinator to notice it is draining, before and after
-    #: its tasks finish -- so a drain takes at least twice this (measured: 5s gave 10s). The
-    #: chart sets the pod's termination grace period from the same value, and has to: a pod
-    #: killed before it has drained ends the tasks it was draining.
-    trino_worker_shutdown_grace_period: str = "120s"
-    trino_http_port: int = 8080
-    #: The HTTPS listener, when the coordinator serves one, and so how callers sign in, which
-    #: the chart decides and no Admin input can change. Set: HTTPS authenticates -- by
-    #: certificate, or whatever methods an Admin sets instead -- the clients the Route or
-    #: Ingress brings, while the HTTP port, which the NetworkPolicy keeps to the namespace,
-    #: takes the name a client sends. Apchi uses that port, so it needs no certificate. Unset:
-    #: plain HTTP alone, for the quickstart and development.
-    trino_https_port: int | None = None
-    trino_https_keystore_path: str = "/data/trino-https/keystore.pem"
-    #: The CA that client certificates are checked against, for the CERTIFICATE method.
-    trino_https_truststore_path: str | None = None
-    #: Behind a proxy that terminates TLS, Trino has to believe its X-Forwarded headers, or
-    #: every redirect it issues points at plain http.
-    trino_process_forwarded: bool = False
-    #: `node.environment`. Every node must agree on it, so one value serves both roles.
-    trino_environment: str = "production"
-    trino_data_dir: str = "/data/trino"
-    #: How often Trino re-reads the access-control rules. Required, not tunable away:
-    #: without it Trino reads the rules once at startup, and every permission change Apchi
-    #: applies is reported applied and never arrives (§13.4).
+    #: Whether the clusters' HTTPS authenticates clients by certificate, so that the Certificate
+    #: Mapping is delivered. How clients sign in is the platform's choice, in the chart's values.
+    certificate_authentication: bool = False
+    #: How often Trino re-reads the access-control rules. Without it Trino reads them once at
+    #: startup, and every permission change after that never arrives.
     trino_security_refresh_period: str = "30s"
-    #: The Java truststore every Trino JVM is pointed at, when the chart mounts one.
-    trino_java_truststore_path: str | None = None
 
-    #: Holds the durable copy of every catalog. Apchi patches it; an initContainer
-    #: seeds the coordinator's store directory from it at pod start.
-    catalog_secret_name: str = "trino-catalog-seed"
-    #: Holds the generated system access-control file. Mounted as a whole volume so the
-    #: kubelet keeps it current; never with subPath (§16).
-    access_control_secret_name: str = "trino-access-control"
-    #: Holds the generated user-mapping file. Always present once Apchi has applied: the
-    #: authenticator reading it refuses to start when it is missing, so "no pattern" is a
-    #: file that changes nothing rather than no file. The Admin mounts it as a directory, so
-    #: there is no volume name here -- Apchi never adds or removes the mount (#93).
-    certificate_mapping_secret_name: str = "trino-user-mapping"
-    #: Holds `internal-communication.shared-secret`, which both roles read from their
-    #: environment. Created at startup when it is missing and never touched once it exists:
-    #: replacing it would split the Cluster until every pod restarted.
-    shared_secret_name: str = "trino-internal-shared-secret"
-
-    #: Holds every Client Certificate, two files each. Mounted once at a fixed directory on
-    #: the coordinator and on the workers, so adding one adds a file to a mount that already
-    #: exists: no pod spec change and no restart (ADR-0005).
-    client_certificate_secret_name: str = "trino-client-certificates"
     #: How close to expiry a certificate has to be before Apchi calls it expiring. Renewal
     #: is manual for now, so this is the warning an Operator acts on. It covers both a Client
     #: Certificate, where it decides the `expiring` status an Operator filters on, and the
@@ -302,13 +217,26 @@ class Settings(BaseSettings):
     #: that reason rather than as a rejected write from the API server.
     client_certificate_max_bytes: int = 1024 * 1024
 
-    #: Holds both files the Resource Groups Section owns: the rules and the properties file
-    #: that tells Trino to read them. One Secret, so they arrive and leave together.
-    resource_groups_secret_name: str = "trino-resource-groups"
-    resource_groups_volume_name: str = "apchi-resource-groups"
+    #: Trino Gateway's API, so a coordinator leaves routing before it stops and returns when it
+    #: serves. Unset: there is no Gateway, and a restart is not drained.
+    gateway_url: str | None = None
+    #: A Secret, in Trino's namespace, whose `authorization` key is the header the Gateway's API
+    #: takes: `Bearer <token>`, or `Basic <base64>`. Unset: the API asks for none.
+    gateway_authorization_secret: str | None = None
+    #: The Gateway routing group a cluster's backend joins when it is first added.
+    gateway_routing_group: str = "trino"
+    #: How long a coordinator waits for its queries to finish before it stops anyway.
+    drain_timeout_seconds: int = 3600
+    #: What the sync's Jobs run: anything with sh, kubectl, curl and jq.
+    job_image: str = "alpine/k8s:1.31.4"
 
-    #: Where Trino keeps its dynamic catalog store. Nothing read-only may be mounted
-    #: here or above it, or every CREATE CATALOG fails.
+    #: Where the clusters' Argo CD Applications are, so Apchi can see each sync's outcome.
+    argocd_namespace: str = "argocd"
+    #: How often Apchi looks at them.
+    watch_seconds: float = 15.0
+
+    #: Where the coordinator keeps its dynamic catalog store: an emptyDir, seeded from the
+    #: catalogs' Secret when the pod starts.
     catalog_store_dir: str = "/data/trino/catalogs"
 
     #: The catalog the reserved access-control rules let Apchi's Trino identity read, for the
@@ -381,19 +309,11 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _wiring_trino_accepts(self) -> Self:
-        # Both are rendered into every Trino file Apchi writes, so a bad value here is a
-        # coordinator that will not start after the next Apply -- refused at Apchi's start
-        # instead, where the setting is named.
+    def _refresh_period(self) -> Self:
         if not self.trino_security_refresh_period.strip():
             raise ValueError(
                 "trino_security_refresh_period is required: without it Trino reads the "
-                "access-control rules once at startup and never again (§13.4)"
-            )
-        if not re.fullmatch(r"[a-z0-9_]+", self.trino_environment):
-            raise ValueError(
-                f"trino_environment {self.trino_environment!r} is not one Trino accepts: "
-                "lowercase letters, digits and underscores only"
+                "access-control rules once at startup and never again"
             )
         return self
 
@@ -401,16 +321,8 @@ class Settings(BaseSettings):
     def _clusters_apart(self) -> Self:
         if not self.clusters:
             raise ValueError("clusters is empty: Apchi manages at least one Trino cluster")
-        for field in (
-            "name",
-            "url",
-            "coordinator_deployment_name",
-            "worker_deployment_name",
-            "external_url",
-            "gateway_name",
-        ):
+        for field in ("name", "coordinator_deployment_name"):
             values = [getattr(cluster, field) for cluster in self.clusters]
-            values = [value for value in values if value is not None]
             if len(set(values)) != len(values):
                 raise ValueError(f"two clusters share a {field}: {values}")
         return self

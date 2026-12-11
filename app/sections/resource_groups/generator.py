@@ -28,9 +28,8 @@ from app.sections.resource_groups.model import (
 RULES_KEY = "resource-groups.json"
 MANAGER_KEY = "resource-groups.properties"
 
-#: Where both files go. Two single-file mounts on one volume, so an empty Section takes them
-#: away together.
-RULES_PATH = f"/etc/trino/{RULES_KEY}"
+#: Where the official chart mounts the rules, and where the probe reads which manager to use.
+RULES_PATH = f"/etc/trino/resource-groups/{RULES_KEY}"
 MANAGER_PATH = f"/etc/trino/{MANAGER_KEY}"
 
 #: Read as `etc/resource-groups.properties`, so it cannot be merged into config.properties:

@@ -14,7 +14,7 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    CoordinatorFile,
+    Probe,
     Resources,
     ValidationFailure,
 )
@@ -156,11 +156,9 @@ class CatalogsSection:
 
     name: SectionName = SECTION
 
-    def coordinator_files(self, settings: Settings) -> tuple[CoordinatorFile, ...]:
-        """None. Catalogs reach Trino as statements, not as a file the coordinator reads --
-        the Secret they do have is a seed the Admin's initContainer copies, not a mount
-        Apchi owns."""
-        return ()
+    def probe(self, desired: Resources, settings: Settings, admin: AdminValues) -> Probe:
+        """Nothing: catalogs reach Trino as statements, which the probe is given one by one."""
+        return Probe()
 
     def render_files(
         self, desired: Resources, settings: Settings, admin: AdminValues

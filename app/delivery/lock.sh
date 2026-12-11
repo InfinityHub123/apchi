@@ -1,0 +1,13 @@
+# Before the sync changes anything: take the lock every cluster's sync shares, so clusters roll
+# out one at a time. A sync that failed keeps it, which stops the others until that cluster
+# syncs successfully again.
+set -eu
+me='{{ .Release.Name }}'
+
+until kubectl create configmap apchi-rollout-lock --from-literal=holder="$me" > /dev/null 2>&1; do
+  holder=$(kubectl get configmap apchi-rollout-lock -o jsonpath='{.data.holder}' 2>/dev/null || true)
+  if [ "$holder" = "$me" ]; then break; fi
+  echo "waiting for $holder"
+  sleep 10
+done
+echo "locked by $me"

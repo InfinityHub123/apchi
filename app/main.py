@@ -21,13 +21,16 @@ from app.api.health import router as health_router
 from app.api.permissions import router as permissions_router
 from app.api.resource_groups import router as resource_groups_router
 from app.auth.oidc import OidcProvider
+from app.changes import Files
 from app.config import Settings, get_settings
+from app.delivery import VALUES_PATH, dump, render
 from app.git import GitProvider
 from app.git.forgejo import Forgejo
 from app.git.gitlab import GitLab
 from app.logging import configure_logging
 from app.pipeline.apply import Applier
 from app.pipeline.validation import VALIDATION_SELECTOR
+from app.pipeline.watch import Watcher
 from app.store import Store
 from app.trust import verification
 from app.vault import Vault
@@ -65,17 +68,26 @@ def vault(settings: Settings) -> Vault:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     if not hasattr(app.state, "store"):
+        secrets = vault(settings)
+
+        def deliver(stored: Files) -> tuple[str, str]:
+            return VALUES_PATH, dump(render(stored, settings, secrets.placeholder))
+
         app.state.store = Store(
             git_provider(settings),
-            vault(settings),
+            secrets,
             main=settings.git_main_branch,
             branch=settings.git_candidate_branch,
+            deliver=deliver,
         )
     if not hasattr(app.state, "kubernetes"):
         app.state.kubernetes = RealKubernetes(namespace=settings.kubernetes_namespace)
     if not hasattr(app.state, "oidc"):
         app.state.oidc = OidcProvider(settings)
     app.state.applier = Applier(app.state.store, app.state.kubernetes, settings)
+    app.state.watcher = Watcher(app.state.store, app.state.kubernetes, settings)
+    if settings.watch_seconds > 0:
+        app.state.watcher.start()
     logger.info("apchi starting")
 
     # A crash mid-validation leaves a probe behind, and Trino pods are not cheap.
@@ -92,6 +104,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     yield
     await app.state.applier.shutdown()
+    await app.state.watcher.shutdown()
     await app.state.oidc.close()
     await app.state.store.git.aclose()
     await app.state.store.vault.aclose()

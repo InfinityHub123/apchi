@@ -14,13 +14,12 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    CoordinatorDirectory,
+    Probe,
     Resources,
     ValidationFailure,
 )
 from app.sections.certificate_mapping import RESOURCE, SECTION
 from app.sections.certificate_mapping.generator import (
-    MOUNT_DIR,
     MOUNT_PATH,
     render_rules,
 )
@@ -113,26 +112,8 @@ class CertificateMappingSection:
 
     name: SectionName = SECTION
 
-    def coordinator_files(self, settings: Settings) -> tuple[CoordinatorDirectory, ...]:
-        """One file, and the Admin mounts the directory holding it.
-
-        Apchi used to mount this one file itself, with subPath. That was sound on its own
-        terms -- the rules are read once when the authenticator is built, so there is nothing
-        for the kubelet to keep current -- but it is not portable: a deployment that mounts
-        the whole of `/etc/trino` as one volume cannot take a single-file mount inside it,
-        and the official chart is one (#93).
-
-        The pointer is a property rather than a file, which is why `probe_config` has to
-        exist on this shape too. Without it the probe would hold the rules and not be told
-        to read them, and every pattern would pass.
-        """
-        return (
-            CoordinatorDirectory(
-                secret=settings.certificate_mapping_secret_name,
-                path=MOUNT_DIR,
-                probe_config=PROBE_CONFIG,
-            ),
-        )
+    def probe(self, desired: Resources, settings: Settings, admin: AdminValues) -> Probe:
+        return Probe(files=self.render_files(desired, settings, admin), config=PROBE_CONFIG)
 
     def render_files(
         self, desired: Resources, settings: Settings, admin: AdminValues

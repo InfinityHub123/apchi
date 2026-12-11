@@ -18,14 +18,12 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    CoordinatorDirectory,
-    Delivery,
+    Probe,
     Resources,
     ValidationFailure,
 )
 from app.sections.permissions import SECTION
 from app.sections.permissions.generator import (
-    MOUNT_DIR,
     MOUNT_PATH,
     PROBE_PROPERTIES,
     PROPERTIES_PATH,
@@ -174,19 +172,9 @@ class PermissionsSection:
 
     name: SectionName = SECTION
 
-    def coordinator_files(self, settings: Settings) -> tuple[Delivery, ...]:
-        """One file, and the Admin mounts it.
-
-        It must be a whole-volume mount or the kubelet never projects an update, which
-        would leave Trino reading the rules Apchi wrote at pod creation and no others
-        (section 16). That rules Apchi out as the mounter: Apchi mounts single files.
-        """
-        return (
-            CoordinatorDirectory(
-                secret=settings.access_control_secret_name,
-                path=MOUNT_DIR,
-                probe_files={PROPERTIES_PATH: PROBE_PROPERTIES},
-            ),
+    def probe(self, desired: Resources, settings: Settings, admin: AdminValues) -> Probe:
+        return Probe(
+            files={**self.render_files(desired, settings, admin), PROPERTIES_PATH: PROBE_PROPERTIES}
         )
 
     def render_files(

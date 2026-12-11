@@ -14,14 +14,13 @@ from app.config import Settings
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import (
-    CoordinatorDirectory,
-    Delivery,
+    Probe,
     Resources,
     ValidationFailure,
 )
 from app.sections.client_certificates import SECTION
 from app.sections.client_certificates.bundle import Bundle
-from app.sections.client_certificates.generator import MOUNT_DIR, render, rendered_size
+from app.sections.client_certificates.generator import render, rendered_size
 from app.sections.client_certificates.model import ClientCertificate, describe
 
 logger = logging.getLogger(__name__)
@@ -84,21 +83,8 @@ class ClientCertificatesSection:
 
     name: SectionName = SECTION
 
-    def coordinator_files(self, settings: Settings) -> tuple[Delivery, ...]:
-        """One directory, mounted by the Admin, holding two files per certificate.
-
-        A directory rather than a list of files because how many there are is the
-        Candidate's business: Apchi cannot declare in advance what an Operator will upload.
-        """
-        return (
-            CoordinatorDirectory(
-                secret=settings.client_certificate_secret_name,
-                path=MOUNT_DIR,
-                # Private keys. A connector presents these outward, so Trino must read them,
-                # and libpq refuses a key file any wider than 0640 (§13.2).
-                credentials=True,
-            ),
-        )
+    def probe(self, desired: Resources, settings: Settings, admin: AdminValues) -> Probe:
+        return Probe(files=self.render_files(desired, settings, admin))
 
     def render_files(
         self, desired: Resources, settings: Settings, admin: AdminValues

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel
 
 from app.api.deps import ApplierDep, OperatorMutationAllowed, StoreDep
@@ -32,6 +32,15 @@ class ApplyStatus(BaseModel):
     description: str = ""
     failures: list[ValidationFailure] = []
     warnings: list[ValidationFailure] = []
+
+
+class ClusterSync(BaseModel):
+    """One cluster's last sync, as its Argo CD Application reports it."""
+
+    cluster: str
+    revisions: list[str]
+    phase: str | None
+    message: str
 
 
 class HistoryEntry(BaseModel):
@@ -112,4 +121,20 @@ async def history(
     commits: list[Commit] = await store.git.history(store.main, limit)
     return [
         HistoryEntry(sha=c.sha, message=c.message, author=c.author, date=c.date) for c in commits
+    ]
+
+
+@router.get("/delivery", response_model=list[ClusterSync], summary="Each cluster's last sync")
+async def delivery(request: Request) -> list[ClusterSync]:
+    """What Argo CD last did on each cluster: the revision it synced and how it went. A failed
+    sync of the main branch's head is reverted by Apchi."""
+    syncs = await request.app.state.watcher.syncs()
+    return [
+        ClusterSync(
+            cluster=sync.cluster,
+            revisions=list(sync.revisions),
+            phase=sync.phase,
+            message=sync.message,
+        )
+        for sync in syncs
     ]

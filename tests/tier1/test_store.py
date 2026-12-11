@@ -102,3 +102,28 @@ async def test_an_edit_on_a_stale_read_is_refused(client: AsyncClient, settings:
     with pytest.raises(Exception) as refused:
         await store.save(stale)
     assert "changed this part of the configuration" in str(refused.value)
+
+
+async def test_every_change_commits_what_argo_cd_delivers(
+    client: AsyncClient, settings: Settings
+) -> None:
+    """In the same commit, so a revision always carries its own delivery -- and a revert
+    restores both."""
+    await client.post("/api/v1/catalogs", json=_catalog())
+
+    values = await _committed_file(settings, "apchi-candidate", "delivery/values.yaml")
+    assert "finance.properties" in values
+    assert PASSWORD not in values
+    assert "<path:secret/data/" in values
+    store = store_for(settings)
+    latest = (await store.git.history(store.branch, 1))[0]
+    assert latest.message == "catalogs: +finance"
+
+
+async def _committed_file(settings: Settings, ref: str, path: str) -> str:
+    store = store_for(settings)
+    found = await store.git.read(ref, path)
+    await store.git.aclose()
+    await store.vault.aclose()
+    assert found is not None, path
+    return found[0]

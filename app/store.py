@@ -8,6 +8,7 @@ Each Section is one YAML file under `apchi/`, and the Admin values are `apchi/ad
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -17,8 +18,9 @@ from pydantic import BaseModel, Field, PrivateAttr
 from app.api.errors import Conflict
 from app.auth.actor import actor
 from app.changes import Change, Files, changes_between, summary
+from app.delivery import VALUES_PATH
+from app.git import Commit, GitProvider, MergeRequest
 from app.git import Conflict as GitConflict
-from app.git import GitProvider, MergeRequest
 from app.secrets import is_reference, resolve, secrets_in, stash
 from app.sections import SectionName
 from app.sections.admin import AdminValues
@@ -30,6 +32,8 @@ logger = logging.getLogger(__name__)
 DIRECTORY: Final = "apchi"
 ADMIN: Final = "admin"
 MERGE_REQUEST_TITLE: Final = "Apchi: configuration changes"
+#: How a revert's commit message starts, which is how a revert is recognised.
+REVERT_PREFIX: Final = "Revert "
 
 
 def path_of(name: str) -> str:
@@ -70,12 +74,20 @@ class Candidate(BaseModel):
 
 class Store:
     def __init__(
-        self, git: GitProvider, vault: Vault, main: str = "main", branch: str = "apchi-candidate"
+        self,
+        git: GitProvider,
+        vault: Vault,
+        main: str = "main",
+        branch: str = "apchi-candidate",
+        deliver: Callable[[Files], tuple[str, str]] | None = None,
     ) -> None:
         self.git = git
         self.vault = vault
         self.main = main
         self.branch = branch
+        #: Renders what Argo CD delivers, as a path and its content, from the configuration as
+        #: Git holds it. Committed with every change, so a revision always carries its own.
+        self.deliver = deliver
 
     async def _read(self, ref: str) -> tuple[Files, dict[str, str | None]]:
         files: Files = {}
@@ -125,13 +137,17 @@ class Store:
         changes = changes_between(origin.files, after)
         message = summary(changes) or "configuration"
         starting = origin.ref != self.branch
+        files: dict[str, tuple[str | None, str | None]] = {
+            path_of(name): (_dump(after[name]), origin.blobs.get(name)) for name in sorted(changed)
+        }
+        if self.deliver is not None:
+            path, content = self.deliver(after)
+            found = await self.git.read(origin.ref, path)
+            files[path] = (content, found[1] if found else None)
         try:
             await self.git.commit(
                 self.branch,
-                {
-                    path_of(name): (_dump(after[name]), origin.blobs.get(name))
-                    for name in sorted(changed)
-                },
+                files,
                 message,
                 actor().subject,
                 start=origin.ref if starting else None,
@@ -155,6 +171,22 @@ class Store:
             await self.git.close(request)
         await self.git.delete_branch(self.branch)
         logger.info("discarded the candidate", extra={"author": actor().subject})
+
+    async def revert(self, commit: Commit, why: str) -> str:
+        """Put `main` back to what it was before `commit`, as a commit of its own that Argo CD
+        delivers like any other. The configuration and its delivery go back together."""
+        parent = commit.parents[0]
+        paths = [*(path_of(name) for name in NAMES), VALUES_PATH]
+        files: dict[str, tuple[str | None, str | None]] = {}
+        for path in paths:
+            before = await self.git.read(parent, path)
+            now = await self.git.read(self.main, path)
+            if (before and before[0]) != (now and now[0]):
+                files[path] = (before[0] if before else None, now[1] if now else None)
+        message = f"{REVERT_PREFIX}{commit.sha[:12]}: {why}"
+        sha = await self.git.commit(self.main, files, message, actor().subject)
+        logger.warning("reverted %s", commit.sha[:12], extra={"reason": why})
+        return sha
 
     async def review(self) -> list[Change]:
         """What merging the Candidate would change on `main`."""

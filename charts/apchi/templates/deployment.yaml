@@ -5,9 +5,8 @@ metadata:
   labels: {{- include "apchi.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  # Recreate, not RollingUpdate. An Apply is in-process state -- the runner holds the
-  # task and the Candidate lock -- so two Apchis would run two pipelines against one
-  # Trino. The old pod has to be gone before the new one starts.
+  # Recreate, not RollingUpdate. An Apply is in-process state, so two Apchis would validate
+  # and merge at once. The old pod has to be gone before the new one starts.
   strategy:
     type: Recreate
   selector:
@@ -159,65 +158,41 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
-            # The Trino clusters this chart runs, in the order an Apply rolls them out, by the
-            # same helpers that name them, so the two cannot disagree.
+            # The clusters: each an Argo CD Application of the official Trino chart, whose
+            # name is also its release.
             - name: APCHI_CLUSTERS
-              value: {{ include "apchi.clusters" . | quote }}
+              value: {{ .Values.clusters | toJson | quote }}
+            - name: APCHI_ARGOCD_NAMESPACE
+              value: {{ .Values.argocd.namespace | quote }}
+            # What Apchi renders for Argo CD to deliver.
             - name: APCHI_TRINO_USER
-              value: {{ .Values.trino.user | quote }}
-            - name: APCHI_TRINO_CONTAINER_NAME
-              value: "trino"
-            - name: APCHI_CATALOG_STORE_DIR
-              value: {{ .Values.trino.catalogStoreDir | quote }}
-            # Wiring: what Apchi renders into Trino's own files that names something this
-            # chart creates. Passed from the same values that create the ports, Service and
-            # mounts, so the files and the objects cannot disagree (ADR-0010).
-            - name: APCHI_SERVER_CONFIGURATION_SECRET_NAME
-              value: {{ .Values.secrets.serverConfiguration | quote }}
-            - name: APCHI_WORKER_SERVER_CONFIGURATION_SECRET_NAME
-              value: {{ .Values.secrets.workerServerConfiguration | quote }}
-            - name: APCHI_TRINO_WORKER_SHUTDOWN_GRACE_PERIOD
-              value: {{ printf "%ds" (int .Values.trino.worker.gracefulShutdown.gracePeriodSeconds) | quote }}
-            - name: APCHI_TRINO_HTTP_PORT
-              value: {{ .Values.trino.httpPort | int64 | quote }}
-            {{- if (include "trino.https" .) }}
-            - name: APCHI_TRINO_HTTPS_PORT
-              value: {{ .Values.trino.https.port | int64 | quote }}
-            - name: APCHI_TRINO_HTTPS_KEYSTORE_PATH
-              value: {{ include "trino.httpsKeystore" . | quote }}
-            - name: APCHI_TRINO_HTTPS_TRUSTSTORE_PATH
-              value: {{ include "trino.clientCa" . | quote }}
-            {{- end }}
-            - name: APCHI_SHARED_SECRET_NAME
-              value: {{ .Values.secrets.sharedSecret | quote }}
-            - name: APCHI_TRINO_PROCESS_FORWARDED
-              value: {{ include "trino.processForwarded" . | empty | not | quote }}
-            - name: APCHI_TRINO_ENVIRONMENT
-              value: {{ .Values.trino.environment | quote }}
+              value: {{ .Values.delivery.trinoUser | quote }}
             - name: APCHI_TRINO_SECURITY_REFRESH_PERIOD
-              value: {{ required "trino.securityRefreshPeriod is required" .Values.trino.securityRefreshPeriod | quote }}
-            {{- if include "apchi.hasTruststore" . }}
-            - name: APCHI_TRINO_JAVA_TRUSTSTORE_PATH
-              value: "/etc/pki/java/truststore/cacerts"
-            {{- end }}
+              value: {{ .Values.delivery.securityRefreshPeriod | quote }}
+            - name: APCHI_CERTIFICATE_AUTHENTICATION
+              value: {{ .Values.delivery.certificateAuthentication | quote }}
             - name: APCHI_VERIFICATION_CATALOG
-              value: {{ .Values.trino.verificationCatalog | quote }}
-            - name: APCHI_CATALOG_SECRET_NAME
-              value: {{ .Values.secrets.catalogSeed | quote }}
-            - name: APCHI_ACCESS_CONTROL_SECRET_NAME
-              value: {{ .Values.secrets.accessControl | quote }}
-            - name: APCHI_CERTIFICATE_MAPPING_SECRET_NAME
-              value: {{ .Values.secrets.certificateMapping | quote }}
-            - name: APCHI_CLIENT_CERTIFICATE_SECRET_NAME
-              value: {{ .Values.secrets.clientCertificates | quote }}
-            - name: APCHI_RESOURCE_GROUPS_SECRET_NAME
-              value: {{ .Values.secrets.resourceGroups | quote }}
-            - name: APCHI_RESOURCE_GROUPS_VOLUME_NAME
-              value: {{ .Values.volumes.resourceGroups | quote }}
+              value: {{ .Values.delivery.verificationCatalog | quote }}
+            - name: APCHI_CATALOG_STORE_DIR
+              value: {{ .Values.delivery.catalogStoreDir | quote }}
+            - name: APCHI_DRAIN_TIMEOUT_SECONDS
+              value: {{ .Values.delivery.drainTimeoutSeconds | int64 | quote }}
+            - name: APCHI_JOB_IMAGE
+              value: {{ .Values.delivery.jobImage | quote }}
+            {{- with .Values.delivery.gateway.url }}
+            - name: APCHI_GATEWAY_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.delivery.gateway.authorizationSecret }}
+            - name: APCHI_GATEWAY_AUTHORIZATION_SECRET
+              value: {{ . | quote }}
+            {{- end }}
+            - name: APCHI_GATEWAY_ROUTING_GROUP
+              value: {{ .Values.delivery.gateway.routingGroup | quote }}
             - name: APCHI_CATALOG_CONNECTIVITY_BLOCKS_APPLY
               value: {{ .Values.validation.catalogConnectivityBlocksApply | quote }}
             - name: APCHI_VALIDATION_TIMEOUT_SECONDS
-              value: {{ .Values.timeouts.validationSeconds | int64 | quote }}
+              value: {{ .Values.validation.timeoutSeconds | int64 | quote }}
             {{- if include "apchi.hasTruststore" . }}
             # Apchi is not Java and never reads it; the Validation pod it creates runs Trino.
             - name: APCHI_VALIDATION_JAVA_TRUSTSTORE
@@ -262,7 +237,7 @@ spec:
             periodSeconds: 20
             # A Validation holds the loop for up to validationSeconds doing nothing
             # visible; a short budget here would kill it mid-Apply.
-            failureThreshold: {{ max 6 (div (int .Values.timeouts.validationSeconds) 20 | int) }}
+            failureThreshold: {{ max 6 (div (int .Values.validation.timeoutSeconds) 20 | int) }}
           {{- with .Values.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}

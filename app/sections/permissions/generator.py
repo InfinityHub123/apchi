@@ -22,14 +22,13 @@ RULES_KEY = "rules.json"
 #: Trino's whole set, in its own order. An unknown one fails startup.
 _EVERY_PRIVILEGE = ("SELECT", "INSERT", "UPDATE", "DELETE", "OWNERSHIP", "GRANT_SELECT")
 
-#: The directory the Admin mounts the Secret at, and the file inside it. Apchi writes the
-#: Secret and never touches the mount: it has to be a whole volume, because a subPath mount
-#: never receives updates and Trino would read these rules once and never again (section 16).
+#: Where the official chart mounts the rules, as a directory so that a change reaches the pod
+#: without a restart and Trino re-reads it on its refresh period.
 MOUNT_DIR = "/etc/trino/access-control"
 MOUNT_PATH = f"{MOUNT_DIR}/{RULES_KEY}"
 
-#: Where Trino reads which access control to use, and how often to re-read its rules. The
-#: Cluster's copy is rendered with the Server Configuration (ADR-0010).
+#: Where Trino reads which access control to use. The chart writes the cluster's; the probe's
+#: is Apchi's.
 PROPERTIES_PATH = "/etc/trino/access-control.properties"
 
 #: Without this, Trino reads the rules once at startup and never again -- and Apchi would

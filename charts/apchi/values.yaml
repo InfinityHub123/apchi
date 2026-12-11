@@ -129,8 +129,8 @@ https:
   certificateKey: tls.crt
   keyKey: tls.key
 
-# Apchi and Trino reached from outside the cluster: a Route on OpenShift, an Ingress anywhere
-# else. Each is created only when its host is set, and there is no default host.
+# Apchi reached from outside the cluster: a Route on OpenShift, an Ingress anywhere else.
+# Created only when the host is set. Trino's own exposure is the official chart's.
 expose:
   # auto creates a Route where the API serves route.openshift.io/v1 and an Ingress
   # otherwise, from the API versions Helm is given. `helm install` and `helm upgrade` ask the
@@ -155,22 +155,7 @@ expose:
     # Ingress with edge: the Secret holding the certificate the controller presents. Empty
     # uses the controller's default certificate. A Route uses the router's.
     tlsSecret: ""
-    # A Route with reencrypt: the CA that signed Apchi's certificate, as for expose.trino.
-    destinationCACertificate: ""
-    annotations: {}
-  trino:
-    # Each cluster's host. {cluster} stands for its letter (a, b, c; a when there is one):
-    # datafactory-{cluster}.west.company.com. Without it, several clusters get -a, -b after the
-    # first label (trino.example.com: trino-a.example.com), and one cluster this host as it is.
-    host: ""
-    # edge | passthrough | reencrypt. passthrough and reencrypt need trino.https. Behind
-    # edge or reencrypt Trino is told to trust X-Forwarded-Proto, or it sees plain HTTP from
-    # the router and refuses password and OAuth authentication.
-    termination: edge
-    tlsSecret: ""
-    # A Route with reencrypt: the CA that signed Trino's server certificate, in PEM. Empty
-    # takes caBundle from the cluster at install time, and failing that the router's
-    # service CA. Argo CD renders without reading the cluster, so set it there.
+    # A Route with reencrypt: the CA that signed Apchi's certificate, in PEM.
     destinationCACertificate: ""
     annotations: {}
 
@@ -195,293 +180,49 @@ logging:
   # timing. Never a payload, so it is safe in production; Apchi logs a warning while it is on.
   debug: false
 
-trino:
-  # The identity Apchi issues DDL as, and the only identity granted `owner` on
-  # catalogs -- which is what restricts catalog DDL to Apchi.
-  user: apchi
-  # Where Trino keeps its dynamic catalog store. Nothing read-only may be mounted here
-  # or above it, or every CREATE CATALOG fails.
-  catalogStoreDir: /data/trino/catalogs
-  # The catalog the Verification smoke query runs against.
-  verificationCatalog: system
-  # Whether Trino believes X-Forwarded-* headers (http-server.process-forwarded). Unset, it does
-  # exactly when a router terminates TLS in front of it. Trino refuses a request that carries
-  # them unless it does (406), so set true when something else in front sends them -- Trino
-  # Gateway does by default (its routing.forwardedHeadersEnabled), and processing them is also
-  # what makes a query's nextUri the Gateway's address. Set false when the Gateway runs with
-  # forwardedHeadersEnabled: false, where nextUri is each cluster's own address.
-  processForwarded: null
+# The Trino clusters: each an Argo CD Application of the official Trino chart
+# (trinodb/charts), whose name is also its Helm release. The coordinator Deployment's image and
+# pull secrets are what the validation probe runs. Changes reach the clusters one at a time.
+clusters:
+  - name: trino
+    coordinator_deployment_name: trino-coordinator
 
-  # The cluster this chart runs. Its Deployments are `<name>-coordinator` and `<name>-worker`,
-  # its Service `<name>`, and Apchi is configured with exactly those -- one value, so they
-  # cannot disagree. Validation reads the coordinator's image, so the ephemeral coordinator
-  # is always the version the Cluster runs.
-  name: trino
-  # How many clusters, identical replicas running one configuration, so a change or an upgrade
-  # is rolled out one at a time: an Apply delivers the files once, then makes the live changes,
-  # restarts and verifies each cluster in turn, a then b then c. Each has its own Deployments
-  # and Service -- `<name>-a-coordinator`, `<name>-a-worker`, `<name>-a` -- in this namespace,
-  # reading the same Secrets, and is exposed at expose.trino.host with its name added to the
-  # first label: trino.example.com becomes trino-a.example.com, trino-b.example.com. 1 is one
-  # cluster under the names above.
-  clusters: 1
-  # With several, each cluster's pods are kept together and the clusters apart across this
-  # topology, so one zone going down takes one cluster. Preferred, not required: with fewer
-  # zones than clusters they still schedule. A role's own affinity replaces it.
-  clusterTopologyKey: topology.kubernetes.io/zone
+# Where the clusters' Applications are. Apchi reads each one's last sync, and reverts a change
+# whose sync failed.
+argocd:
+  namespace: argocd
 
-  image:
-    repository: trinodb/trino
-    # Apchi is developed and tested against 484. Several behaviours it relies on were
-    # established by reading Trino itself rather than its documentation.
-    tag: "484"
-    pullPolicy: IfNotPresent
-  coordinator:
-    # Trino cannot drain a coordinator, so there is exactly one and a Rollout destroys every
-    # running query. That is a property of Trino, not a limit of this chart (ADR-0003).
-    resources: {}
-    # The Deployment's strategy. Empty is Kubernetes' RollingUpdate, which with one replica
-    # starts the new coordinator before the old one stops: the shortest restart, but for that
-    # moment the cluster's Service reaches both. {type: Recreate} stops the old one first --
-    # for a namespace whose quota has no room for a second coordinator, or to avoid the overlap.
-    strategy: {}
-    # Sizing, which is this chart's and not Apchi's, because it has to fit the memory limit
-    # in resources: the heap and every JVM flag go into JDK_JAVA_OPTIONS, and query memory
-    # into the variables Apchi's config.properties refers to. The render fails when the heap
-    # exceeds resources.limits.memory, or when maxMemoryPerNode + heapHeadroomPerNode exceeds
-    # the heap -- Trino refuses that at startup anyway. Leave room outside the heap: the JVM
-    # needs some for itself, so a heap near the limit is an OOM kill under load.
-    jvm:
-      maxHeapSize: 2G   # -Xmx units: k, m, g
-      # After the chart's defaults (G1, exit on OOM), so a flag here wins over them.
-      extraArgs: []
-    memory:
-      # Trino's DataSize units: MB, GB. The whole Cluster's ceiling for one query.
-      queryMaxMemory: 20GB
-      # The coordinator schedules no tasks (node-scheduler.include-coordinator=false), but
-      # Trino still checks these two against its heap at startup.
-      maxMemoryPerNode: 600MB
-      heapHeadroomPerNode: 600MB
-    # The initContainer that seeds the catalog store, which copies a few files. Its own value
-    # because a fleet requiring limits on every container refuses the pod without them, and
-    # it needs a fraction of what Trino does. Empty sets none.
-    seedResources: {}
-    nodeSelector: {}
-    tolerations: []
-    affinity: {}
-    podAnnotations: {}
-    # Trino's own health-check script. It is what makes a Rollout's "complete" mean the
-    # coordinator is answering, which Apchi's Verification depends on.
-    # Startup covers the boot, then liveness takes over: Trino's own health-check, failing for
-    # failureThreshold x periodSeconds before the pod is restarted. Loose by design -- a
-    # coordinator restart ends every query, so it must take a Trino that has stopped
-    # answering, not one in a long GC pause.
-    startupProbe:
-      periodSeconds: 5
-      failureThreshold: 60
-    livenessProbe:
-      enabled: true
-      periodSeconds: 15
-      timeoutSeconds: 10
-      failureThreshold: 8
-    readinessProbe:
-      initialDelaySeconds: 15
-      periodSeconds: 5
-      failureThreshold: 30
-
-  worker:
-    replicas: 2
-    resources: {}
-    # The Deployment's strategy, as the coordinator's. With {type: Recreate} every worker
-    # drains and stops at once, so a cluster restarting only its workers has none for a while:
-    # with Trino Gateway, Apchi then takes the cluster out of routing for that restart too.
-    strategy: {}
-    # A worker drains before it stops: it finishes its running tasks, so replacing one costs
-    # no query. Trino waits this long for the coordinator to notice, before and after the
-    # tasks finish, and Apchi renders it as the worker's shutdown.grace-period.
-    gracefulShutdown:
-      gracePeriodSeconds: 120
-    # At least twice the grace period, plus the longest task you want a drain to wait for.
-    # The render fails below twice it.
-    terminationGracePeriodSeconds: 600
-    # How many workers a node drain or a cluster upgrade may take at once. Each drains first,
-    # so the default lets a drain proceed one worker at a time without ending their tasks.
-    # Set minAvailable instead, not both. Workers only: a budget on the single coordinator
-    # would either protect nothing or block every node drain.
-    podDisruptionBudget:
-      enabled: true
-      maxUnavailable: 1
-    # Sizing, which is this chart's and not Apchi's, because it has to fit the memory limit
-    # in resources: the heap and every JVM flag go into JDK_JAVA_OPTIONS, and query memory
-    # into the variables Apchi's config.properties refers to. The render fails when the heap
-    # exceeds resources.limits.memory, or when maxMemoryPerNode + heapHeadroomPerNode exceeds
-    # the heap -- Trino refuses that at startup anyway. Leave room outside the heap: the JVM
-    # needs some for itself, so a heap near the limit is an OOM kill under load.
-    jvm:
-      maxHeapSize: 2G   # -Xmx units: k, m, g
-      # After the chart's defaults (G1, exit on OOM), so a flag here wins over them.
-      extraArgs: []
-    memory:
-      maxMemoryPerNode: 600MB
-      heapHeadroomPerNode: 600MB
-    nodeSelector: {}
-    tolerations: []
-    affinity: {}
-    podAnnotations: {}
-    # Startup covers the boot, then liveness takes over: Trino's own health-check, failing for
-    # failureThreshold x periodSeconds before the pod is restarted. Loose by design -- a
-    # coordinator restart ends every query, so it must take a Trino that has stopped
-    # answering, not one in a long GC pause.
-    startupProbe:
-      periodSeconds: 5
-      failureThreshold: 60
-    livenessProbe:
-      enabled: true
-      periodSeconds: 15
-      timeoutSeconds: 10
-      failureThreshold: 8
-    readinessProbe:
-      initialDelaySeconds: 15
-      periodSeconds: 5
-      failureThreshold: 30
-
-  service:
-    type: ClusterIP
-    port: 8080
-
-  # node.environment. Lowercase alphanumeric and underscores only; Trino rejects the rest.
-  environment: production
-  httpPort: 8080
-
-  # How clients outside the namespace reach Trino, and the one switch for how callers sign in.
-  # No Admin input can move a Cluster from one to the other.
-  #
-  # `enabled: true`, the default: the coordinator serves HTTPS, and HTTPS always authenticates
-  # -- CERTIFICATE unless an Admin sets other methods in the coordinator's Server Configuration
-  # (`http-server.authentication.type`: PASSWORD, OAUTH2, a list). Plain HTTP stays on httpPort
-  # beside it and takes the user name a client sends; the NetworkPolicy keeps it to the pods in
-  # this namespace -- Apchi, which so needs no certificate, the workers, a metrics scraper. A
-  # Route or Ingress for Trino has to reach HTTPS: passthrough or reencrypt, never edge.
-  #
-  # `enabled: false`: plain HTTP alone, and the user name a client sends is who it is. For the
-  # quickstart and development, never for a Cluster anyone else can reach.
-  #
-  # existingSecret is yours to provide: Apchi does not issue certificates. It holds the server
-  # certificate and its key apart, the way cert-manager writes them, for the name clients
-  # reach Trino by. Trino reads a PEM keystore only as one file holding both, so an
-  # initContainer joins them at pod start into a volume only this pod can read.
-  https:
-    enabled: true
-    port: 8443
-    existingSecret: ""
-    certificateKey: tls.crt
-    keyKey: tls.key
-    # The CA a client certificate has to be issued by, for the CERTIFICATE method. Mounted
-    # whatever the methods are, because the chart cannot know which an Admin will choose.
-    # cert-manager writes the issuer's CA into the same Secret as ca.crt.
-    clientCaKey: ca.crt
-    # Or from a Secret or ConfigMap of its own, for an issuer that keeps only the server's
-    # certificate in existingSecret: set one of the two, and clientCaKey is not read.
-    #
-    # Whoever this CA signs for can sign in, as whatever the Certificate Mapping makes of the
-    # certificate's name. So not OpenShift's injected trusted-CA bundle, nor any bundle of
-    # public roots: Trino would accept a certificate any of them issued. The CA that issues
-    # your users' certificates, and ideally only that.
-    clientCa:
-      existingSecret: ""
-      configMap: ""
-      key: ca.crt
-
-  # How often Trino re-reads the access-control rules. Not optional: without it the rules
-  # are read once at startup, and Apchi would report a permission change the Cluster never
-  # sees. Apchi refuses to Apply against a Cluster that does not set it.
+# What Apchi renders into delivery/values.yaml, which each cluster's Application passes to the
+# official chart after the platform's own values.
+delivery:
+  # The identity Apchi's Jobs use with Trino, and the only one the generated rules let create
+  # and drop catalogs.
+  trinoUser: apchi
+  # How often Trino re-reads the access-control rules, so a permission change needs no restart.
   securityRefreshPeriod: 30s
+  # Whether the platform's values make HTTPS authenticate by certificate, so the Certificate
+  # Mapping is delivered.
+  certificateAuthentication: false
+  # The catalog the verify Job queries after each sync.
+  verificationCatalog: system
+  catalogStoreDir: /data/trino/catalogs
+  # How long a coordinator waits for its queries before it stops anyway.
+  drainTimeoutSeconds: 3600
+  # Anything with bash, kubectl, curl and jq.
+  jobImage: alpine/k8s:1.31.4
+  # Trino Gateway, so a coordinator leaves routing before it stops. Empty url: no Gateway.
+  gateway:
+    url: ""
+    # A Secret in Trino's namespace whose `authorization` key is the header the Gateway's API
+    # takes, such as `Bearer <token>`. Empty: none.
+    authorizationSecret: ""
+    # The routing group a cluster's backend joins when it is first added.
+    routingGroup: trino
 
-  # The group every pod runs with, and the group that owns the files on Apchi's Secret
-  # volumes. It must be the `trino` user's group in the image -- gid 1000 in `trinodb/trino`
-  # -- and it is not decoration: a credential volume's `defaultMode` of 0640 makes the file
-  # root-owned and group-readable, so without the group Trino cannot read its own private
-  # keys at all.
-  #
-  # Both halves are needed and neither is sufficient. Measured on a real cluster with a
-  # readOnly secret mount:
-  #
-  #   neither                      0644 root:root   world-readable
-  #   fsGroup only                 0644 root:trino  world-readable
-  #   defaultMode 0640 + fsGroup   0640 root:trino  what we want
-  #
-  # 0600 is not reachable here, and asking for it is not an error: the kubelet ORs
-  # roMask = 0440 into every file's mode on a readOnly volume, so 0600 arrives as 0640.
-  # That is also exactly what libpq accepts for a root-owned key file, and what it refuses
-  # a world-readable one for. See §13.2.
-  #
-  # On OpenShift set restrictedPodSecurity instead, and this is not rendered: restricted-v2
-  # refuses any fsGroup but the namespace's -- the first of its
-  # `openshift.io/sa.scc.supplemental-groups` annotation -- and gives a pod that sets none
-  # exactly that one, so the credentials stay 0640 and readable. null renders none anywhere
-  # else too, which Apchi accepts only if the pods it finds were given a group regardless.
-  fsGroup: 1000
-
-  # The uid the image's `trino` user has. Stated because the image names its user rather than
-  # numbering it, and with runAsNonRoot -- which every container here sets, for Kubernetes'
-  # restricted Pod Security level -- the kubelet refuses a named user it cannot verify. Ignored
-  # under restrictedPodSecurity, where the platform assigns the uid.
-  runAsUser: 1000
-
-
-# Set on OpenShift's restricted-v2 SCC, which refuses any fsGroup but the namespace's and runs
-# each pod as an arbitrary uid. It gives a pod that sets no fsGroup the namespace's own, at
-# admission (the SCC's MustRunAs strategy), so no pod here sets one:
-#
-# - Apchi's own pod, the Trino pods and the Validation pod Apchi creates render no fsGroup,
-#   ignoring pod.fsGroup and trino.fsGroup. Their credentials stay 0640, readable through
-#   the group the platform gives them.
-# - The Validation pod gets a writable /data/trino, which the image's own belongs to uid 1000.
-#   Give it limits under validation.resources if your cluster requires them.
-# - The Trino pods run as the platform's uid rather than trino.runAsUser.
-#
-# Before an Apply Apchi reads the fsGroup of the pods the platform admitted, and refuses one
-# without a group -- an SCC that assigns none leaves Trino unable to read its keys. The rest of
-# restricted-v2's security context -- runAsNonRoot, the seccomp profile, the dropped
-# capabilities -- the platform adds to every pod itself.
 restrictedPodSecurity: false
 
-# Who may reach Trino's pods. On by default, because with trino.https.enabled it is what keeps the coordinator's HTTP port -- which trusts the user name a client sends, and is
-# how Apchi reaches Trino -- to the pods in Trino's namespace. Everyone outside it uses the
-# HTTPS port, which is open to all because it authenticates them.
-#
-# Without trino.https.enabled there is no HTTPS to send anyone to, so the HTTP port also
-# admits the router or ingress controller when expose.trino is set, and the
-# peers listed below. Egress is never restricted -- Trino reaches databases, object stores and
-# DNS the chart cannot enumerate.
-#
-# Your cluster's network plugin must enforce NetworkPolicy, or this renders and protects
-# nothing; kind's default plugin does not. Turning it off leaves the HTTP port to any pod that
-# can route to it, as any user. Every pod in this namespace is admitted to both roles, so a
-# scraper here, such as Alloy, needs nothing listed.
-networkPolicy:
-  enabled: true
-  # Without trino.https.enabled: extra NetworkPolicyPeers outside this namespace allowed to
-  # the coordinator, e.g.
-  #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: trino-gateway}}
-  coordinator:
-    from: []
-  # And to the workers' HTTP port, in either mode -- a scraper in another namespace, say.
-  worker:
-    from: []
-  # Where the ingress controller runs, when Trino is exposed by an Ingress without
-  # trino.https.enabled. Required then; a Route needs nothing, OpenShift's router namespace is
-  # selected by its own labels.
-  ingressControllerNamespaceSelector: {}
-
-# The certificate authorities every pod trusts, mounted into each one the same way. Both are
-# optional and render nothing when unset, and both are named rather than looked up: Helm's
-# `lookup` finds nothing under `helm template`, `--dry-run` or Argo CD, so the same values
-# would render a different pod depending on how the chart was installed.
-#
-# A PEM bundle, in every pod -- Apchi, the Trino coordinator and workers, and the
-# Validation pod Apchi creates -- at /etc/pki/tls/certs/ca-bundle.crt, the path RHEL-based
-# images read their system trust from. That **replaces** an image's own bundle there, so it
+# A PEM bundle for Apchi and the Validation pod it creates, at
+# /etc/pki/tls/certs/ca-bundle.crt, the path RHEL-based images read their system trust from. That **replaces** an image's own bundle there, so it
 # has to hold the public roots too if anything should still trust them; OpenShift's injected
 # bundle does. Apchi itself adds it to the public store rather than replacing it, for every
 # connection it makes: the Git provider, Vault and the OIDC provider.
@@ -494,12 +235,9 @@ caBundle:
   configMap: ""
   key: ca-bundle.crt
 
-# A Java truststore, in every pod that runs Trino: the coordinator, the workers and the
-# Validation pod. Mounted at /etc/pki/java/truststore/cacerts, and Trino's JVM is pointed at it
-# with -Djavax.net.ssl.trustStore -- nothing else to set. It then trusts what is in this store
-# **instead of** the JDK's own, so include the public roots if a catalog reaches anything they
-# sign. This is what connectors use for their outbound TLS; Trino's own HTTPS server checks
-# client certificates against trino.https.clientCaKey instead.
+# A Java truststore for the Validation pod, which runs Trino: mounted at
+# /etc/pki/java/truststore/cacerts, and the JVM pointed at it. Include the public roots if a
+# catalog reaches anything they sign. The clusters' own are the official chart's to mount.
 javaTruststore:
   existingSecret: ""
   configMap: ""
@@ -522,35 +260,6 @@ pod:
   # 0600 cannot be produced. 0644 would leave a private key world-readable.
   credentialFileMode: 0640
 
-secrets:
-  catalogSeed: trino-catalog-seed
-  accessControl: trino-access-control
-  certificateMapping: trino-user-mapping
-  clientCertificates: trino-client-certificates
-  resourceGroups: trino-resource-groups
-  # internal-communication.shared-secret, which both roles read from their environment.
-  # Apchi creates it on its first start when it is missing, with a random value, and never
-  # touches it once it exists: a different secret on each role splits the Cluster.
-  sharedSecret: trino-internal-shared-secret
-  # Apchi writes it on its first start and on every Apply: the coordinator's own files
-  # (ADR-0010).
-  serverConfiguration: trino-server-config-coordinator
-  # The workers' own files, the same way.
-  workerServerConfiguration: trino-server-config-worker
-
-# The volumes Apchi owns on the coordinator's pod template. Everything else there
-# belongs to the Admin, and Apchi never touches it.
-#
-# The user-mapping Secret is not here: the Admin mounts it as a directory and Apchi only
-# fills it (#93). The coordinator still names a volume for it, below, because something has
-# to mount it -- but Apchi does not need to know that name.
-volumes:
-  resourceGroups: apchi-resource-groups
-  # Mounted by the coordinator itself rather than by Apchi, because Trino is configured to
-  # read the user-mapping file at startup and refuses to boot when it is missing. Apchi takes
-  # the mount over from its first Apply; the name is what makes that handover invisible.
-  certificateMapping: apchi-user-mapping
-
 # Whether a Catalog the validation coordinator cannot connect to fails the Apply (#171).
 #
 # Validation asks each Catalog for its schemas, which is what makes it actually connect --
@@ -568,11 +277,8 @@ validation:
   # Validation time -- so this is the only place a cluster that requires them on every
   # container can set them. Trino needs about 2Gi to start. Empty sets none.
   resources: {}
-
-timeouts:
-  # The hard limit on Validation. A coordinator that never starts serving fails
-  # Validation rather than hanging it.
-  validationSeconds: 300
+  # A coordinator that never starts serving fails Validation rather than hanging it.
+  timeoutSeconds: 300
 
 certificates:
   # How close to expiry a Client Certificate has to be before Apchi calls it expiring.
@@ -581,30 +287,6 @@ certificates:
   # What a Kubernetes Secret may hold. An upload that would exceed it is refused with
   # that reason rather than as a rejected write from the API server.
   maxBytes: 1048576
-
-# Trino Gateway in front of the clusters. Apchi uses it only when this Secret exists, with a
-# `url` key and, unless the Gateway has no authentication, either `token` (sent as a bearer
-# token: a JWT the Gateway's `jwt` mode accepts) or `username` and `password` (HTTP Basic:
-# its `form` mode). The user must hold the Gateway's API role. At startup Apchi adds a backend
-# for each cluster the Gateway has none of, named after the cluster, in the routing group
-# named by the first label of expose.trino.host -- greenlantern for greenlantern.public.com,
-# whose clusters are greenlantern-a.public.com and on -- or trino.name when Trino is not
-# exposed. It never moves or rewrites a backend that exists. While a cluster's coordinator
-# restarts, every backend pointing at it is turned off and its queries are let finish first.
-gateway:
-  secretName: trino-gateway
-  # The routing group every cluster's backend joins -- shared by every install that serves the
-  # same clients, across regions. Empty is the first label of expose.trino.host without its
-  # {cluster} -- datafactory for datafactory-{cluster}.west.company.com -- or trino.name when
-  # Trino is not exposed.
-  routingGroup: ""
-  # Each cluster's backend name, with {cluster} for its letter: datafactory-{cluster}.west. It
-  # is the Gateway's key, so it must be unique across every install the Gateway fronts. Empty
-  # is the cluster's host, or its Kubernetes name when Trino is not exposed.
-  backendName: ""
-  # How long a cluster out of routing is given to finish its queries before it restarts
-  # anyway.
-  drainTimeoutSeconds: 3600
 
 # Anything not covered above, as APCHI_-prefixed names. An escape hatch for a setting
 # newer than this chart.

@@ -76,6 +76,10 @@ class KubernetesAdapter(Protocol):
 
     async def deployment_pod_spec(self, deployment: str) -> dict[str, Any]: ...
 
+    async def application(self, namespace: str, name: str) -> dict[str, Any] | None:
+        """An Argo CD Application, or None when there is none by that name."""
+        ...
+
     async def create_pod(self, manifest: dict[str, Any]) -> None: ...
 
     async def create_secret(
@@ -107,6 +111,7 @@ class RealKubernetes:
         self._namespace = namespace
         self._core_api: Any = None
         self._apps_api: Any = None
+        self._custom_api: Any = None
 
     def _load(self) -> None:
         if self._core_api is not None:
@@ -119,6 +124,7 @@ class RealKubernetes:
             config.load_kube_config()
         self._core_api = client.CoreV1Api()
         self._apps_api = client.AppsV1Api()
+        self._custom_api = client.CustomObjectsApi()
 
     @property
     def _core(self) -> Any:
@@ -129,6 +135,21 @@ class RealKubernetes:
     def _apps(self) -> Any:
         self._load()
         return self._apps_api
+
+    async def application(self, namespace: str, name: str) -> dict[str, Any] | None:
+        from kubernetes.client.exceptions import ApiException
+
+        self._load()
+        try:
+            found: dict[str, Any] = await self._call(
+                self._custom_api.get_namespaced_custom_object,
+                "argoproj.io", "v1alpha1", namespace, "applications", name,
+            )  # fmt: skip
+        except ApiException as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return found
 
     async def _call(self, method: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """One API call in the threadpool, logged at DEBUG by verb, object and timing.

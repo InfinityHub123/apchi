@@ -10,48 +10,26 @@ metadata:
 {{- end }}
 {{- if .Values.rbac.create }}
 ---
-# Namespaced, because Apchi reads and writes one namespace: the Cluster's own. Every
-# verb here is one Apchi calls, and nothing else.
+# Namespaced to Trino's namespace. Every verb here is one Apchi calls, and nothing else.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ include "apchi.fullname" . }}
   labels: {{- include "apchi.labels" . | nindent 4 }}
 rules:
-  # The generated configuration lives in Secrets Apchi patches. `create` and `delete`
-  # are the ephemeral Secret a Validation mounts on its probe; `list` is how an Apchi
-  # that crashed mid-validation finds the Secrets it leaked.
+  # The validation probe: a pod and the Secret it mounts, created, watched, read and deleted.
+  # Its log is the only place a Trino that refuses to start explains itself. `list` finds what
+  # an Apchi that crashed mid-validation left behind.
   - apiGroups: [""]
-    resources: [secrets]
-    verbs: [get, list, create, patch, delete]
-  # Read-only, for one thing Apchi cannot learn any other way: whether the access-control
-  # properties the Admin mounted carry a refresh period. Without it Trino reads the rules
-  # once at startup and Apchi would report a permission change the Cluster never sees.
-  - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [get]
-  # And the one Apchi writes while a rollout has Trino Gateway backends turned off, so an
-  # Apchi that dies meanwhile knows which to turn back on. Create cannot be limited by name.
-  - apiGroups: [""]
-    resources: [configmaps]
-    verbs: [create]
-  - apiGroups: [""]
-    resources: [configmaps]
-    resourceNames: [{{ include "apchi.gatewayDrainConfigMap" . | quote }}]
-    verbs: [update, delete]
-  # The ephemeral validation coordinator: created, watched, read and deleted. Its log
-  # is the only place a Trino that refuses to start explains itself.
-  - apiGroups: [""]
-    resources: [pods]
+    resources: [pods, secrets]
     verbs: [get, list, create, delete]
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get]
-  # A Rollout patches the coordinator Deployment and watches its status. Apchi never
-  # creates or deletes a Deployment: it does not own the Trino deployment.
+  # The coordinator's image and pull secrets, which the probe runs with.
   - apiGroups: [apps]
     resources: [deployments]
-    verbs: [get, patch]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -62,6 +40,37 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ include "apchi.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "apchi.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if .Values.rbac.create }}
+---
+# Each cluster's Argo CD Application, read for the outcome of its last sync. Nothing else in
+# Argo CD's namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "apchi.fullname" . }}-applications
+  namespace: {{ .Values.argocd.namespace }}
+  labels: {{- include "apchi.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [{{ range $i, $c := .Values.clusters }}{{ if $i }}, {{ end }}{{ $c.name | quote }}{{ end }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "apchi.fullname" . }}-applications
+  namespace: {{ .Values.argocd.namespace }}
+  labels: {{- include "apchi.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "apchi.fullname" . }}-applications
 subjects:
   - kind: ServiceAccount
     name: {{ include "apchi.serviceAccountName" . }}

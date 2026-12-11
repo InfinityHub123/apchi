@@ -37,13 +37,13 @@ from app.config import (
     Truststore,
 )
 from app.pipeline.connectivity import unreachable
-from app.pipeline.files import probe_files
 from app.pipeline.references import missing_certificates
 from app.sections import SectionName
 from app.sections.admin import AdminValues
 from app.sections.base import Resources, ValidationFailure
 from app.sections.catalogs import SECTION as CATALOGS
 from app.sections.client_certificates import SECTION as CLIENT_CERTIFICATES
+from app.sections.raw_files import path_of
 from app.sections.registry import REGISTERED
 from app.sections.server_configuration import (
     CONFIG_PROPERTIES,
@@ -52,7 +52,8 @@ from app.sections.server_configuration import (
     LOG_PROPERTIES,
     NODE_ID,
     NODE_PROPERTIES,
-    probe_properties,
+    ServerConfiguration,
+    properties,
     render_listener,
 )
 
@@ -99,9 +100,6 @@ _PROBE_CONFIG = {
     "catalog.management": f"${{ENV:{_CATALOG_MANAGEMENT_ENV}}}",
 }
 
-_CONFIG_PATH = CONFIG_PROPERTIES
-_NODE_PATH = NODE_PROPERTIES
-_LOG_PATH = LOG_PROPERTIES
 
 #: The probe's node.properties when an Admin adds to it: the image's own lines, which the
 #: Admin's cannot replace. Wiring on the probe as on the Cluster.
@@ -376,46 +374,34 @@ async def ephemeral_trino(
 _NUMBERED_ERROR = re.compile(r"^\d+\) ")
 
 
-def _merged(
-    coordinator: dict[str, dict[str, str]], worker: dict[str, dict[str, str]]
-) -> dict[str, dict[str, str]]:
-    """Both roles' properties in one probe, the coordinator's value where they clash."""
-    return {file: {**worker[file], **coordinator[file]} for file in coordinator}
-
-
-def _clashing(coordinator: dict[str, dict[str, str]], worker: dict[str, dict[str, str]]) -> bool:
-    """Whether some key has a different value on each role."""
-    return any(
-        key in coordinator[file] and coordinator[file][key] != value
-        for file in worker
-        for key, value in worker[file].items()
-    )
-
-
-def _probe_node_and_log(admin_files: dict[str, dict[str, str]]) -> dict[str, str]:
+def _node_and_log(configuration: ServerConfiguration) -> dict[str, str]:
+    """The Admin's node and log properties, with the probe's own node wiring over them."""
     files: dict[str, str] = {}
-    if admin_files["node.properties"]:
-        files[_NODE_PATH] = "".join(
-            f"{key}={value}\n"
-            for key, value in {**admin_files["node.properties"], **_PROBE_NODE}.items()
-        )
-    if admin_files["log.properties"]:
-        files[_LOG_PATH] = "".join(
-            f"{key}={value}\n" for key, value in sorted(admin_files["log.properties"].items())
-        )
+    if configuration.node_properties:
+        files[NODE_PROPERTIES] = properties({**configuration.node_properties, **_PROBE_NODE})
+    if configuration.log_properties:
+        files[LOG_PROPERTIES] = properties(configuration.log_properties)
     return files
+
+
+def _clashing(configuration: ServerConfiguration) -> bool:
+    """Whether the roles give one key different values, which one probe cannot hold both of."""
+    coordinator = configuration.config_for("coordinator")
+    return any(
+        key in coordinator and coordinator[key] != value
+        for key, value in configuration.config_for("worker").items()
+    )
 
 
 async def _probe_the_workers_apart(
     kubernetes: KubernetesAdapter,
     settings: Settings,
     validation_id: str,
-    worker_files: dict[str, dict[str, str]],
+    configuration: ServerConfiguration,
 ) -> None:
     """Boot a probe on the workers' properties alone. Raises ValidationFailed if it will not."""
-    files = _probe_node_and_log(worker_files)
-    properties = {**worker_files["config.properties"], **_PROBE_CONFIG}
-    files[_CONFIG_PATH] = "".join(f"{key}={value}\n" for key, value in properties.items())
+    files = _node_and_log(configuration)
+    files[CONFIG_PROPERTIES] = properties({**configuration.config_for("worker"), **_PROBE_CONFIG})
     logger.info("probing the workers' properties on a probe of their own")
     try:
         async with ephemeral_trino(kubernetes, settings, f"{validation_id}-workers", files):
@@ -536,78 +522,47 @@ async def validate_candidate(
     probing = [
         section for section in REGISTERED if section.needs_probe(sections.get(section.name, {}))
     ]
-    configured = admin.server_configuration
-    admin_has_files = bool(configured.coordinator.event_listener_properties) or any(
-        properties
-        for role in (configured.coordinator, configured.worker)
-        for properties in role.by_file().values()
-    )
-    if not probing and not admin_has_files and not admin.raw_files:
+    configuration = admin.server_configuration
+    if not probing and configuration.empty and not admin.raw_files:
         # Nothing here a coordinator could reject, so no pod: it is the expensive part.
         logger.info("no Trino validation needed")
         return warnings
 
     files: dict[str, str] = {}
-    # The Admin's properties first and the probe's own wiring over them: the probe needs its
-    # wiring to read the files under test at all, and the Admin's keys are what is on trial.
-    # Sizing never reaches the probe -- see `probe_properties`.
-    #
-    # The probe is a coordinator, and it judges the workers' properties too: measured on 483, a
-    # coordinator accepts worker-side properties and a worker coordinator-side ones, and both
-    # refuse a misspelled one. So the workers' keys join the coordinator's -- except where the
-    # two roles give one key different values, which one probe cannot hold both of. Those are
-    # proved on a second probe of the workers' own.
-    configuration = admin.server_configuration
-    coordinator_files = probe_properties(configuration, "coordinator")
-    worker_files = probe_properties(configuration, "worker")
-    admin_files = _merged(coordinator_files, worker_files)
-    worker_only = _clashing(coordinator_files, worker_files)
-    properties = {**admin_files["config.properties"], **_PROBE_CONFIG}
-    files.update(_probe_node_and_log(admin_files))
-    # The Admin's Event Listener, where the Cluster reads it and pointed at the same way: a
-    # listener Trino will not load is a coordinator that will not start (measured on 483: its
-    # numbered reasons name the property), so the probe is where that is found out. Not blamed
-    # on a Section's resource -- it is no Section's -- and its reasons say which property.
-    listener = configuration.coordinator.event_listener_properties
+    # The Admin's properties first and the probe's own wiring over them. The probe is a
+    # coordinator and judges the workers' properties too -- measured on 483, a coordinator
+    # refuses a misspelled worker-side property -- except where the two roles give one key
+    # different values, which are proved on a second probe of the workers' own.
+    worker_apart = _clashing(configuration)
+    merged = {**configuration.config_for("worker"), **configuration.config_for("coordinator")}
+    config = {**merged, **_PROBE_CONFIG}
+    files.update(_node_and_log(configuration))
+    listener = configuration.event_listener_properties
     if listener:
         files[LISTENER_PATH] = render_listener(listener)
-        properties[LISTENER_FILES_KEY] = LISTENER_PATH
+        config[LISTENER_FILES_KEY] = LISTENER_PATH
     # Which resource to blame if the probe refuses to start: Trino names the file, and the
     # file is the Section's, so the path is what ties a startup failure back to a resource.
     blame: dict[str, str] = {}
     for section in probing:
         staged = sections.get(section.name, {})
-        contributed = probe_files(section, settings, staged, admin)
-        files.update(contributed)
-        blame.update({path: sorted(staged)[0] for path in contributed if staged})
-        for spec in section.coordinator_files(settings):
-            # Both shapes, because a pointer is a pointer. Reading it only from
-            # `CoordinatorFile` meant that moving a Section to a directory mount silently
-            # stopped configuring the probe to read it -- and a probe holding a file nothing
-            # points at passes everything.
-            properties.update(spec.probe_config)
+        needs = section.probe(staged, settings, admin)
+        files.update(needs.files)
+        config.update(needs.config)
+        blame.update({path: sorted(staged)[0] for path in needs.files if staged})
     # The Catalogs' certificates, though Trino reads none at startup: the reachability check
-    # below connects to every Catalog, and one that presents a Client Certificate opens the
-    # file to do it. Without it the driver refused before reaching the database -- "Could not
-    # open SSL certificate file", measured against a PostgreSQL that requires a certificate --
-    # so a working Catalog warned and a broken one could not be told apart from it.
+    # below connects to every Catalog, and one presenting a Client Certificate opens the file.
     if sections.get(CATALOGS) and sections.get(CLIENT_CERTIFICATES):
         certificates = next(s for s in REGISTERED if s.name == CLIENT_CERTIFICATES)
-        files.update(probe_files(certificates, settings, sections[CLIENT_CERTIFICATES], admin))
-    # The Admin's raw files (§14) are validated like everything else: they are the class of
-    # configuration most able to stop Trino booting, so the probe is where that should be
-    # found out rather than the Cluster. None can be at a path Apchi renders -- those are
-    # refused before Validation -- so none can replace the probe's own configuration.
-    raw = dict(admin.raw_files)
-    if raw:
-        logger.info("probing admin raw files", extra={"raw_files": sorted(raw)})
-    files.update(raw)
+        files.update(certificates.probe(sections[CLIENT_CERTIFICATES], settings, admin).files)
+    # The Admin's raw files, where the cluster reads them.
+    files.update({path_of(name): content for name, content in admin.raw_files.items()})
 
-    if files or admin_files["config.properties"]:
-        files[_CONFIG_PATH] = "".join(f"{key}={value}\n" for key, value in properties.items())
+    if files or merged:
+        files[CONFIG_PROPERTIES] = properties(config)
 
-    if worker_only:
-        await _probe_the_workers_apart(kubernetes, settings, validation_id, worker_files)
+    if worker_apart:
+        await _probe_the_workers_apart(kubernetes, settings, validation_id, configuration)
 
     async with ephemeral_trino(kubernetes, settings, validation_id, files, blame) as probe:
         for section in probing:
