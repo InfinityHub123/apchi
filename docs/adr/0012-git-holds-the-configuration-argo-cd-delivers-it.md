@@ -29,8 +29,9 @@ It keeps that proposal's shape and adds the rules below, which are what make it 
    reaches the real databases, so a wrong password or host fails here. The result is posted
    as the merge request's commit status.
 3. On success, Apchi merges the merge request into `main`.
-4. Argo CD syncs `main`. Waves take one cluster at a time: drain it from the Gateway, let
-   Trino restart on the new files, verify, and put it back in routing.
+4. Argo CD syncs `main`. Waves take one cluster at a time: apply its catalogs with SQL, and,
+   when its other files changed, drain it from the Gateway, restart it, verify, and put it
+   back in routing.
 5. Success means `main` is what is running. On failure, Apchi reverts the merge, and Argo CD
    syncs the revert like any other change.
 
@@ -43,7 +44,8 @@ It keeps that proposal's shape and adds the rules below, which are what make it 
    revision Apchi is about to revert.
 3. **Each Job makes the cluster match the revision. It never replays a diff.** A cluster whose
    running configuration already has the revision's checksum is neither drained nor
-   restarted. A revert is then an ordinary sync, and there is no separate undo logic.
+   restarted, and the catalogs Job changes only catalogs whose checksum differs from its
+   record. Catalogs are left out of the restart checksum. A revert is then an ordinary sync, and there is no separate undo logic.
 4. **If the revert's sync fails too, stop.** Nothing reverts the revert. The cluster stays out
    of routing and someone is alerted. Two failures in a row mean the problem is not the
    configuration (ADR-0004).
@@ -62,10 +64,13 @@ It keeps that proposal's shape and adds the rules below, which are what make it 
   the plugin fills them in when Argo CD renders the manifests.
 - **Sign-in needs no storage.** `none`, a static password set when the chart is installed, or
   OIDC. The session is a signed cookie. Local users and API tokens go.
-- **Catalogs are files Trino reads at startup.** A catalog change is a drained restart like a
-  resource-group change, which removes the catalog SQL, its undo logic and the chart's copy
-  step. On a single-cluster install that means a brief outage per catalog change, accepted
-  because changes are rare. This supersedes ADR-0001.
+- **Catalogs stay SQL, so a catalog change never restarts Trino** (ADR-0001). The catalogs Job
+  reads the revision's catalogs from their Secret and a record of what it last applied to that
+  cluster, a ConfigMap of each catalog's checksum, because Trino does not report a catalog's
+  properties back. A catalog that is new or changed is created (a changed one is dropped
+  first), and one that is in the record but not the revision is dropped. Only catalogs in the
+  record are ever dropped, so Trino's own `system` and anything Apchi does not manage are safe.
+  The coordinator still copies the catalog Secret into its catalog store at startup.
 - **Permissions and client certificates still need no restart.** Their Secrets are mounted as
   directories, which Trino re-reads on its own, as today.
 
@@ -73,7 +78,8 @@ It keeps that proposal's shape and adds the rules below, which are what make it 
 
 Each Job is a short script in a small standard image, such as one with `kubectl`, `curl`, `jq`
 and the Trino CLI, and does one thing that a reader can follow from top to bottom: take the
-lock, drain a cluster, restart it, verify it and put it back in routing, release the lock. None of them runs Apchi's image.
+lock, apply a cluster's catalogs, drain it, restart it, verify it and put it back in routing,
+release the lock. None of them runs Apchi's image.
 
 ## Considered
 
@@ -99,6 +105,7 @@ lock, drain a cluster, restart it, verify it and put it back in routing, release
 - The audit trail is Git's history: each commit names the person who made the change.
 - Snapshots stop holding secret values (§12). Rolling back to an earlier commit uses the Vault
   versions that commit pins.
-- ADR-0001 (catalogs by DDL) is superseded. ADR-0002 (one Candidate), ADR-0004 (non-atomic
-  Apply) and ADR-0006 (the validation pod Apchi connects to) are superseded in part. The glossary's Snapshot, Candidate and Apply change
+- ADR-0002 (one Candidate), ADR-0004 (non-atomic Apply) and ADR-0006 (the validation pod Apchi
+  connects to) are superseded in part. ADR-0001 (catalogs by DDL) still holds, with the
+  catalogs Job issuing the DDL instead of Apchi. The glossary's Snapshot, Candidate and Apply change
   meaning, and `CONTEXT.md` changes with the code, not before it.
