@@ -108,6 +108,7 @@ class GitLab:
         return MergeRequest(
             number=found["iid"],
             branch=found["source_branch"],
+            target=found["target_branch"],
             head=found["sha"],
             url=found["web_url"],
         )
@@ -125,9 +126,9 @@ class GitLab:
         )
         return self._request(found)
 
-    async def merge_request(self, branch: str) -> MergeRequest | None:
-        found = await self._get("/merge_requests", state="opened", source_branch=branch)
-        return self._request(found[0]) if found else None
+    async def merge_requests(self) -> list[MergeRequest]:
+        found = await self._get("/merge_requests", state="opened", per_page=100) or []
+        return [self._request(request) for request in found]
 
     async def merge(self, request: MergeRequest, message: str) -> None:
         # GitLab checks a new request's mergeability in the background, and refuses to merge it

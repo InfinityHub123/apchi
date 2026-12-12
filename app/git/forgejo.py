@@ -91,6 +91,7 @@ class Forgejo:
         return MergeRequest(
             number=found["number"],
             branch=found["head"]["ref"],
+            target=found["base"]["ref"],
             head=found["head"]["sha"],
             url=found["html_url"],
         )
@@ -99,17 +100,16 @@ class Forgejo:
         found = await self._send("POST", "/pulls", {"head": branch, "base": target, "title": title})
         return self._request(found)
 
-    async def merge_request(self, branch: str) -> MergeRequest | None:
-        for found in await self._get("/pulls", state="open", limit=50) or []:
-            # Just after a merge, a merged request can still be listed as open.
-            if found["head"]["ref"] == branch and not found.get("merged"):
-                return self._request(found)
-        return None
+    async def merge_requests(self) -> list[MergeRequest]:
+        found = await self._get("/pulls", state="open", limit=50) or []
+        # Just after a merge, a merged request can still be listed as open.
+        return [self._request(pull) for pull in found if not pull.get("merged")]
 
     async def merge(self, request: MergeRequest, message: str) -> None:
         # Forgejo checks a new request's mergeability in the background, and refuses to merge
         # it (404 or 405) until it has; and it updates the target branch in the background too.
         deadline = time.monotonic() + SETTLE_SECONDS
+        before = await self.head(request.target)
         body = {"Do": "merge", "MergeTitleField": message, "head_commit_id": request.head}
         while True:
             response = await self._http.post(
@@ -119,7 +119,7 @@ class Forgejo:
                 response.raise_for_status()
                 break
             await asyncio.sleep(1)
-        while not (await self._get(f"/pulls/{request.number}") or {}).get("merged"):
+        while await self.head(request.target) == before:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"Forgejo did not finish merging request {request.number}")
             await asyncio.sleep(1)

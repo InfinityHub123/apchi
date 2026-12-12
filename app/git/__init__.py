@@ -15,6 +15,7 @@ State = Literal["pending", "success", "failure"]
 class MergeRequest:
     number: int
     branch: str
+    target: str
     head: str
     url: str
 
@@ -67,8 +68,8 @@ class GitProvider(Protocol):
 
     async def open_merge_request(self, branch: str, target: str, title: str) -> MergeRequest: ...
 
-    async def merge_request(self, branch: str) -> MergeRequest | None:
-        """The open merge request from `branch`, if there is one."""
+    async def merge_requests(self) -> list[MergeRequest]:
+        """Every open merge request."""
         ...
 
     async def merge(self, request: MergeRequest, message: str) -> None:

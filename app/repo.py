@@ -1,11 +1,15 @@
 """The configuration: native Trino files in Git, their secrets in Vault (ADR-0012).
 
-`main` is what runs. The Candidate is one working branch with one open merge request: every
-edit is a commit on it, named after the person who made it, and Apply merges it. With no
-working branch, the Candidate is `main` itself and has no changes.
+`main` is what runs. The Candidate is one open merge request from a branch of its own: every
+edit is a commit on it, named after the person who made it, and Apply merges it. With no open
+request, the Candidate is `main` itself and has no changes, and the next edit starts a branch.
+
+Each change set gets a new branch rather than reusing one name: a Git provider deletes a merged
+branch and closes its requests in the background, which would otherwise close the next one.
 """
 
 import logging
+import uuid
 from dataclasses import dataclass, field
 from typing import Final, Literal
 
@@ -50,28 +54,33 @@ class Candidate:
 
     files: dict[str, str]
     ref: str
+    #: The open request's branch it was read from, or None when it was read from `main`.
+    branch: str | None = None
     stored: dict[str, tuple[str, str]] = field(default_factory=dict)
     known: Known = field(default_factory=dict)
 
 
 class Repo:
     def __init__(
-        self, git: GitProvider, vault: Vault, main: str = "main", branch: str = "apchi-candidate"
+        self, git: GitProvider, vault: Vault, main: str = "main", prefix: str = "apchi-candidate"
     ) -> None:
         self.git = git
         self.vault = vault
         self.main = main
-        self.branch = branch
+        self.prefix = prefix
 
     async def load(self, ref: str | None = None) -> Candidate:
         """The Candidate, or with `ref` the configuration at that branch or commit."""
+        branch = None
         if ref is None:
-            ref = self.branch if await self.git.head(self.branch) else self.main
+            request = await self.merge_request()
+            branch = request.branch if request else None
+            ref = branch or self.main
         stored = await self.git.files(ref)
         files, known = await open_files(
             {path: content for path, (content, _) in stored.items()}, self.vault
         )
-        return Candidate(files, ref, stored, known)
+        return Candidate(files, ref, branch, stored, known)
 
     async def save(self, candidate: Candidate, files: dict[str, str | None]) -> list[Change]:
         """Commit `files` -- new content, or None to remove one -- to the working branch, and
@@ -92,50 +101,64 @@ class Repo:
         after = {**before, **{path: content for path, (content, _) in writes.items()}}
         changes = changes_between(before, {p: c for p, c in after.items() if c is not None})
         message = " ".join(map(str, changes))
-        starting = candidate.ref != self.branch
+        branch = candidate.branch or f"{self.prefix}-{uuid.uuid4().hex[:8]}"
         try:
             await self.git.commit(
-                self.branch,
+                branch,
                 writes,
                 message,
                 actor().subject,
-                start=candidate.ref if starting else None,
+                start=None if candidate.branch else candidate.ref,
             )
         except GitConflict as conflict:
             raise Conflict(
                 "Somebody else changed this part of the configuration since it was read. "
                 "Read it again and repeat the change."
             ) from conflict
-        # A new branch has no request yet. Asking would not do: just after a merge, the Git
-        # provider can still list the merged request as open.
-        if starting or await self.git.merge_request(self.branch) is None:
-            await self.git.open_merge_request(self.branch, self.main, MERGE_REQUEST_TITLE)
+        if candidate.branch is None:
+            await self.git.open_merge_request(branch, self.main, MERGE_REQUEST_TITLE)
+            # Two first edits at once each start a request; the earlier one is the Candidate.
+            first = await self.merge_request()
+            if first is not None and first.branch != branch:
+                await self._discard(branch)
+                raise Conflict(
+                    "Somebody else started a change at the same time. Read the configuration "
+                    "again and repeat the change."
+                )
         logger.info("committed %s", message, extra={"author": actor().subject})
         return changes
 
     async def merge_request(self) -> MergeRequest | None:
-        return await self.git.merge_request(self.branch)
+        """The Candidate's request: the earliest open one from one of Apchi's branches."""
+        found = [
+            request
+            for request in await self.git.merge_requests()
+            if request.branch.startswith(f"{self.prefix}-") and request.target == self.main
+        ]
+        return min(found, key=lambda request: request.number) if found else None
+
+    async def _discard(self, branch: str) -> None:
+        for request in await self.git.merge_requests():
+            if request.branch == branch:
+                await self.git.close(request)
+        await self.git.delete_branch(branch)
 
     async def merge(self, request: MergeRequest, message: str) -> None:
-        """Merge the Candidate into `main`, and delete its branch at once. Left to the Git
-        provider, the branch goes asynchronously, and an edit in between would commit onto a
-        branch about to be deleted."""
         await self.git.merge(request, message)
-        await self.git.delete_branch(self.branch)
+        await self.git.delete_branch(request.branch)
 
     async def reset(self) -> None:
-        """Discard every change: close the merge request and delete the working branch."""
+        """Discard every change: close the merge request and delete its branch."""
         if (request := await self.merge_request()) is not None:
-            await self.git.close(request)
-        await self.git.delete_branch(self.branch)
-        logger.info("discarded the candidate", extra={"author": actor().subject})
+            await self._discard(request.branch)
+            logger.info("discarded the candidate", extra={"author": actor().subject})
 
     async def review(self) -> list[Change]:
         """What merging the Candidate would change on `main`."""
-        if not await self.git.head(self.branch):
+        if (request := await self.merge_request()) is None:
             return []
         before = await self.git.files(self.main)
-        after = await self.git.files(self.branch)
+        after = await self.git.files(request.branch)
         return changes_between(
             {path: content for path, (content, _) in before.items()},
             {path: content for path, (content, _) in after.items()},

@@ -33,7 +33,8 @@ def repo(settings: Settings) -> Repo:
 
 
 async def _stored(repo: Repo, path: str) -> str | None:
-    found = (await repo.git.files(repo.branch)).get(path)
+    request = await repo.merge_request()
+    found = None if request is None else (await repo.git.files(request.branch)).get(path)
     return None if found is None else found[0]
 
 

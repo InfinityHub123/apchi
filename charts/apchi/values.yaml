@@ -10,9 +10,8 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# One replica, and Recreate rather than RollingUpdate. An Apply is in-process state --
-# the runner holds the task and the Candidate lock -- so a second Apchi would run a
-# second pipeline against one Trino. This is not a value you want to raise.
+# One replica, and Recreate rather than RollingUpdate. An Apply is in-process state -- it
+# freezes edits while it validates and merges -- so a second Apchi would not see it.
 replicaCount: 1
 
 # How a caller proves who they are (section 19).
@@ -95,7 +94,8 @@ git:
   existingSecret: ""
   existingSecretKey: token
   mainBranch: main
-  candidateBranch: apchi-candidate
+  # Each change set is a merge request from a branch named <candidatePrefix>-<id>.
+  candidatePrefix: apchi-candidate
 
 # Where secret values are kept: a KV version 2 mount, and the path under it. Apchi signs in
 # through Vault's Kubernetes auth as `role` with its service account, or with a token from

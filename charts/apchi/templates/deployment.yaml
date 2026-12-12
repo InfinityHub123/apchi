@@ -134,8 +134,8 @@ spec:
                   key: {{ .Values.git.existingSecretKey | quote }}
             - name: APCHI_GIT_MAIN_BRANCH
               value: {{ .Values.git.mainBranch | quote }}
-            - name: APCHI_GIT_CANDIDATE_BRANCH
-              value: {{ .Values.git.candidateBranch | quote }}
+            - name: APCHI_GIT_CANDIDATE_PREFIX
+              value: {{ .Values.git.candidatePrefix | quote }}
             # Where secret values are kept.
             - name: APCHI_VAULT_URL
               value: {{ required "vault.url is required" .Values.vault.url | quote }}

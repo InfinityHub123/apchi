@@ -69,7 +69,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             git_provider(settings),
             vault(settings),
             main=settings.git_main_branch,
-            branch=settings.git_candidate_branch,
+            prefix=settings.git_candidate_prefix,
         )
     if not hasattr(app.state, "kubernetes"):
         app.state.kubernetes = RealKubernetes(settings.kubernetes_namespace)

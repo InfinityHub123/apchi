@@ -19,14 +19,17 @@ async def repo(settings: Settings) -> Repo:
     return repo_for(settings)
 
 
-async def _stored(repo: Repo, ref: str) -> dict[str, str]:
-    return {path: content for path, (content, _) in (await repo.git.files(ref)).items()}
+async def _stored(repo: Repo) -> dict[str, str]:
+    """The Candidate's files, as Git holds them."""
+    request = await repo.merge_request()
+    assert request is not None
+    return {path: content for path, (content, _) in (await repo.git.files(request.branch)).items()}
 
 
 async def test_git_holds_a_placeholder_and_never_the_secret(repo: Repo) -> None:
     await repo.save(await repo.load(), {CATALOG: PG})
 
-    stored = (await _stored(repo, repo.branch))[CATALOG]
+    stored = (await _stored(repo))[CATALOG]
     assert "s3cret" not in stored
     assert "connection-password=<path:secret/data/" in stored
     assert stored.endswith("connection-url=jdbc:postgresql://db/x\n")
@@ -35,20 +38,20 @@ async def test_git_holds_a_placeholder_and_never_the_secret(repo: Repo) -> None:
 
 async def test_an_unchanged_secret_keeps_its_version(repo: Repo) -> None:
     await repo.save(await repo.load(), {CATALOG: PG})
-    first = (await _stored(repo, repo.branch))[CATALOG]
+    first = (await _stored(repo))[CATALOG]
 
     await repo.save(await repo.load(), {CATALOG: PG + "case-insensitive-name-matching=true\n"})
-    assert (await _stored(repo, repo.branch))[CATALOG].splitlines()[1] == first.splitlines()[1]
+    assert (await _stored(repo))[CATALOG].splitlines()[1] == first.splitlines()[1]
 
     await repo.save(await repo.load(), {CATALOG: PG.replace("s3cret", "rotated")})
-    rotated = (await _stored(repo, repo.branch))[CATALOG].splitlines()[1]
+    rotated = (await _stored(repo))[CATALOG].splitlines()[1]
     assert rotated.endswith("#value#2>")
 
 
 async def test_a_raw_file_and_a_key_are_secret_whole(repo: Repo) -> None:
     await repo.save(await repo.load(), {"raw/rules.json": "{}", "certificates/c.key": "KEY"})
 
-    stored = await _stored(repo, repo.branch)
+    stored = await _stored(repo)
     assert stored["raw/rules.json"].startswith("<path:")
     assert stored["certificates/c.key"].startswith("<path:")
     files = (await repo.load()).files
@@ -119,3 +122,12 @@ async def test_a_revert_to_a_secret_vault_no_longer_has_is_refused(
     with pytest.raises(httpx.HTTPStatusError):
         await repo.revert(head, "trino: verify failed")
     assert (await repo.git.history(repo.main, 1))[0].sha == head.sha
+
+
+async def test_two_first_edits_at_once_leave_one_candidate(repo: Repo) -> None:
+    first, second = await repo.load(), await repo.load()
+    await repo.save(first, {"raw/a": "1"})
+
+    with pytest.raises(Conflict):
+        await repo.save(second, {"raw/b": "2"})
+    assert [str(change) for change in await repo.review()] == ["+raw/a"]
