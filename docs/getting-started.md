@@ -25,8 +25,9 @@ api=http://localhost:8000/api/v1
 curl -s $api/delivery | jq '.clusters[] | {cluster, phase}'
 ```
 
-The API reference is at <http://localhost:8000/docs>. Sign-in is off (`auth.mode=none`), so
-every call is an Admin's.
+The console is at <http://localhost:8000> and the API reference at
+<http://localhost:8000/docs>. Sign-in is off (`auth.mode=none`), so everyone is an Admin. Every
+step below can be done in the console too; the API calls show what it does.
 
 ## Add a catalog
 

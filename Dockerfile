@@ -1,5 +1,21 @@
 # syntax=docker/dockerfile:1
 
+# The UI is built first and copied in, so the image serves it from the same origin as the
+# API: the session is an httponly, samesite=lax cookie, which is not sent cross-origin. See
+# app/api/web.py.
+FROM node:22-bookworm-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+# The client types are generated from the committed contract, so a stale schema.d.ts fails
+# the build here.
+COPY openapi.json /openapi.json
+COPY web ./
+RUN npx openapi-typescript /openapi.json -o src/api/schema.d.ts \
+    && npm run typecheck \
+    && npx vite build
+
+
 FROM ghcr.io/astral-sh/uv:0.9-python3.13-bookworm-slim AS build
 
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
@@ -28,12 +44,11 @@ FROM python:3.13-slim-bookworm
 # not to be root.
 RUN useradd --create-home --uid 10001 --gid 0 apchi
 COPY --from=build --chown=10001:0 /src /src
+COPY --from=web --chown=10001:0 /web/dist /src/web/dist
 ENV PATH="/src/.venv/bin:$PATH"
 USER 10001
 WORKDIR /src
 EXPOSE 8000 8443
 
-# One worker. An Apply is in-process state -- the runner holds the task and the
-# Candidate lock -- so a second worker would run a second pipeline against the
-# same Cluster. §22.
+# One worker: an Apply is in-process state, which a second worker would not see.
 CMD ["python", "-m", "app.serve"]

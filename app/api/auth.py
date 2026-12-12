@@ -144,3 +144,21 @@ async def logout(response: Response, identity: CallerDep) -> None:
 async def me(identity: CallerDep) -> Identity:
     """Answers in every mode, `none` included, where it reports the anonymous Admin."""
     return identity
+
+
+class SignIn(BaseModel):
+    """How a caller with no credential is meant to get one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: AuthMode = Field(
+        description="The configured sign-in mode. `none`: every caller is already an Admin."
+    )
+
+
+@router.get("/sign-in", response_model=SignIn, summary="How to sign in here")
+async def sign_in(settings: SettingsDep) -> SignIn:
+    """The one question a caller with no credential may ask. `/auth/me` answers 401 in both
+    `password` and `sso` mode, and a UI must not branch on the prose of a refusal. The mode
+    is knowable by trying both sign-in routes anyway; nothing more is disclosed."""
+    return SignIn(mode=settings.auth_mode)
