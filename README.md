@@ -20,7 +20,7 @@ package in `delivery/`, which this repository ships for them to pin.
 | Section | In the repository | A change restarts Trino? |
 | --- | --- | --- |
 | Catalogs | `catalogs/<name>.properties` | No: applied by SQL |
-| Permissions | `access-control/rules.json` | No: Trino re-reads it |
+| Permissions | `access-control/rules.json` | No: Trino re-reads it (adding it is a restart) |
 | Client certificates | `certificates/<name>.pem`, `.key` | No: read per connection |
 | Certificate mapping | `certificate-mapping/user-mapping.json` | Yes |
 | Resource groups | `resource-groups/resource-groups.json` | Yes |

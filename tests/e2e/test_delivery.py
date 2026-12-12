@@ -113,6 +113,12 @@ def test_a_failed_sync_is_reverted_and_the_other_cluster_never_takes_it(
 def test_a_catalog_with_a_vault_password_needs_no_restart(
     apchi: httpx.Client, kubeconfig: str, gateway: str
 ) -> None:
+    # Access control switched on is read at startup; only a change to the rules is not. The
+    # revert before this one took the rules away.
+    assert apchi.put("/permissions/grants", json=[]).status_code == 200
+    if apchi.get("/review").json()["changes"]:
+        assert apply(apchi)["state"] == "success"
+        delivered(apchi)
     pods = coordinator_pods(kubeconfig)
     assert apchi.put("/catalogs/warehouse", json=WAREHOUSE).status_code == 200
     assert apchi.put("/catalogs/tpch", json={"connector": "tpch"}).status_code == 200

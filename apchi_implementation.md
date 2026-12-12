@@ -33,7 +33,7 @@ Only Trino's own files, which Apchi alone writes:
 | File | Section | Trino reads it |
 |---|---|---|
 | `catalogs/<name>.properties` | catalogs | by SQL, with no restart |
-| `access-control/rules.json` | permissions | on a timer, with no restart |
+| `access-control/rules.json` | permissions | on a timer, with no restart -- once there |
 | `resource-groups/resource-groups.json` | resource groups | at startup |
 | `certificate-mapping/user-mapping.json` | certificate mapping | at startup |
 | `certificates/<name>.pem`, `.key` | client certificates | on each connection, by the driver |
