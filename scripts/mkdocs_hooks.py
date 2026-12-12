@@ -1,7 +1,7 @@
 """Put the committed API contract where the docs site can serve it.
 
 `openapi.json` lives at the repo root because CI regenerates it there and fails on a diff,
-so every contract change arrives as a reviewed diff (§19). mkdocs only serves what is inside
+so every contract change arrives as a reviewed diff. mkdocs only serves what is inside
 `docs_dir`, and a second copy committed under `docs/` would be a second thing to keep in
 step -- exactly what the check at the root exists to prevent. So the one file is copied into
 place as the build starts and is git-ignored.

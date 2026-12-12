@@ -122,7 +122,7 @@ async def test_the_session_carries_the_identity_afterwards(
 
     assert response.status_code == 200, response.text
     assert response.json()["subject"] == "jo"
-    assert response.json()["via"] == "sso", "§20's audit has to tell an SSO login from a password"
+    assert response.json()["via"] == "sso", "a commit's author tells SSO from a password"
 
 
 async def test_the_authorization_url_carries_pkce_and_a_nonce(
@@ -293,8 +293,8 @@ async def test_no_id_token_means_no_login(sso: AsyncClient, provider: StubProvid
 async def test_a_login_with_no_readable_username_is_refused(
     sso: AsyncClient, provider: StubProvider
 ) -> None:
-    """Rather than falling back to `sub`, which providers routinely make an opaque blob. §20's
-    audit records an actor, and an actor nobody can look up is worse than a refused login."""
+    """Rather than falling back to `sub`, which providers routinely make an opaque blob. A
+    commit is named after an actor, and one nobody can look up is worse than a refused login."""
     provider.claims.pop("preferred_username")
     code, state = await _authorize(sso, provider)
 

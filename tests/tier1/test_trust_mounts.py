@@ -17,7 +17,7 @@ from app.config import (
 )
 from app.pipeline.validation import manifest
 
-SPEC = {"containers": [{"name": "trino", "image": "trinodb/trino:484"}]}
+SPEC = {"containers": [{"name": "trino-coordinator", "image": "trinodb/trino:484"}]}
 BUNDLE = MountedFile(config_map="trusted-ca", key="ca-bundle.crt")
 STORE = Truststore(secret="truststore", key="cacerts")
 

@@ -1,6 +1,5 @@
-# Apchi configures ONE Trino cluster, and it has to run in that cluster's namespace:
-# a Validation reaches its ephemeral coordinator by pod IP, and it reads and writes
-# the Secrets the coordinator mounts. Install it where Trino already is.
+# Install Apchi in the Trino clusters' namespace: its validation probe runs there and is reached
+# by pod IP, and delivery reports each cluster's status there.
 
 image:
   repository: ghcr.io/infinityhub123/apchi

@@ -1,5 +1,7 @@
 # Apply is not atomic, and orders creates before drops
 
+**Superseded by [ADR-0012](0012-git-holds-the-configuration-argo-cd-delivers-it.md).** An Apply merges; delivery makes each cluster match the commit, and a failed sync is reverted.
+
 The file engines are recoverable: each write either lands or it does not, and an Apply that
 writes several files is not atomic across them but is always repairable by writing them
 again, because the desired state is declarative.

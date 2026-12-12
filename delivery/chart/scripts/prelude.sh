@@ -2,7 +2,8 @@
 set -euo pipefail
 release='{{ .Release.Name }}'
 revision='{{ .Values.revision }}'
-trino="http://${release}:8080"
+# Qualified by namespace: the Gateway, which this address is registered with, runs elsewhere.
+trino="http://${release}.{{ .Release.Namespace }}.svc:8080"
 gateway='{{ .Values.gateway.url }}'
 
 # This cluster's status, which Apchi reads: `status <phase> <step> [kubectl --from-* ...]`.

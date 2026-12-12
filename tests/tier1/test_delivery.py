@@ -108,7 +108,7 @@ def test_files_land_where_apchi_tells_catalogs_and_admins_they_are(tmp_path: Pat
 
 def test_a_secret_in_a_server_file_reaches_trino_through_the_environment(tmp_path: Path) -> None:
     """Server files become ConfigMaps, so a secret value must not be in them."""
-    (env,) = [d for d in manifests(tmp_path) if d["metadata"]["name"] == "trino-a-apchi-env"]
+    (env,) = [d for d in manifests(tmp_path) if d["metadata"].get("name") == "trino-a-apchi-env"]
     assert list(env["stringData"].values()) == ["<path:secret/data/a/server#value#1>"]
 
 
@@ -145,9 +145,9 @@ def test_without_a_gateway_a_restart_is_a_plain_recreate(tmp_path: Path) -> None
 
 
 def test_the_hooks_run_in_order_with_the_revision(tmp_path: Path) -> None:
-    jobs = {d["metadata"]["name"]: d for d in manifests(tmp_path) if d["kind"] == "Job"}
+    jobs = {d["metadata"]["generateName"]: d for d in manifests(tmp_path) if d["kind"] == "Job"}
     hooks = {
-        name.removeprefix("trino-a-apchi-"): (
+        name.removeprefix("trino-a-apchi-").removesuffix("-"): (
             job["metadata"]["annotations"]["argocd.argoproj.io/hook"],
             job["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"],
         )
@@ -160,8 +160,15 @@ def test_the_hooks_run_in_order_with_the_revision(tmp_path: Path) -> None:
         "unlock": ("PostSync", "2"),
         "report": ("SyncFail", "0"),
     }
-    script = jobs["trino-a-apchi-lock"]["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    script = jobs["trino-a-apchi-lock-"]["spec"]["template"]["spec"]["containers"][0]["command"][2]
     assert "revision='abc'" in script
+
+
+def test_every_commit_changes_what_argo_cd_compares(tmp_path: Path) -> None:
+    (revision,) = [
+        d for d in manifests(tmp_path) if d["metadata"].get("name") == "trino-a-apchi-revision"
+    ]
+    assert revision["data"] == {"revision": "abc"}
 
 
 def test_every_script_is_valid_bash(tmp_path: Path) -> None:
@@ -178,3 +185,11 @@ def test_every_script_is_valid_bash(tmp_path: Path) -> None:
         script = coordinator["additionalConfigFiles"][name]
         checked = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
         assert checked.returncode == 0, (name, checked.stderr)
+
+
+def test_apchi_refuses_the_properties_delivery_refuses() -> None:
+    """Apchi checks early what delivery enforces; the two lists are one list."""
+    from app.sections.server import OWNED
+
+    owned = yaml.safe_load((PACKAGE / "chart" / "values.yaml").read_text())["owned"]
+    assert set(owned) == OWNED

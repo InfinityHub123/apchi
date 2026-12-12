@@ -22,7 +22,7 @@ REQUEST_ID_HEADER = "X-Request-Id"
 
 class ApiError(BaseModel):
     #: Worth an example even though nobody sends one. `code` is what clients branch on
-    #: (§19) and `details` is where a form finds the field to highlight, and neither reads
+    #: and `details` is where a form finds the field to highlight, and neither reads
     #: as load-bearing until it is seen filled in.
     #:
     #: Copied from a real refusal rather than written. One typo against a curated connector

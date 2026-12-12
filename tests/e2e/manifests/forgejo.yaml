@@ -1,0 +1,32 @@
+# The configuration repository's Git provider.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgejo
+spec:
+  selector:
+    matchLabels: {app: forgejo}
+  template:
+    metadata:
+      labels: {app: forgejo}
+    spec:
+      containers:
+        - name: forgejo
+          image: codeberg.org/forgejo/forgejo:11.0.6
+          env:
+            - {name: FORGEJO__security__INSTALL_LOCK, value: "true"}
+            - {name: FORGEJO__database__DB_TYPE, value: sqlite3}
+            - {name: FORGEJO__server__ROOT_URL, value: "http://forgejo.e2e:3000/"}
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet: {path: /api/v1/version, port: 3000}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forgejo
+spec:
+  selector: {app: forgejo}
+  ports:
+    - port: 3000

@@ -1,0 +1,152 @@
+"""The end-to-end suite's harness: the environment `setup.sh` built, reached through kubectl.
+
+Skipped unless E2E_STATE names the file `setup.sh` wrote.
+"""
+
+import os
+import re
+import subprocess
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+CLUSTERS = ("trino-a", "trino-b")
+
+
+def _state() -> dict[str, str]:
+    path = os.environ.get("E2E_STATE")
+    if not path or not Path(path).exists():
+        pytest.skip("the end-to-end environment is not set up: run tests/e2e/setup.sh")
+    return dict(line.split("=", 1) for line in Path(path).read_text().split() if "=" in line)
+
+
+@pytest.fixture(scope="session")
+def kubeconfig() -> str:
+    return _state()["E2E_KUBECONFIG"]
+
+
+def kubectl(kubeconfig: str, *arguments: str, check: bool = True) -> str:
+    done = subprocess.run(
+        ["kubectl", "--kubeconfig", kubeconfig, *arguments], capture_output=True, text=True
+    )
+    if check and done.returncode:
+        raise RuntimeError(f"kubectl {' '.join(arguments)}: {done.stderr}")
+    return done.stdout
+
+
+@contextmanager
+def forwarded(kubeconfig: str, namespace: str, target: str, port: int) -> Iterator[str]:
+    """A local URL for a Service or pod, for as long as the block runs."""
+    process = subprocess.Popen(
+        [
+            "kubectl",
+            "--kubeconfig",
+            kubeconfig,
+            "-n",
+            namespace,
+            "port-forward",
+            target,
+            f":{port}",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        found = re.search(r"127\.0\.0\.1:(\d+)", process.stdout.readline())
+        assert found, f"could not forward to {target}"
+        yield f"http://127.0.0.1:{found.group(1)}"
+    finally:
+        process.terminate()
+
+
+@pytest.fixture(scope="session")
+def apchi(kubeconfig: str) -> Iterator[httpx.Client]:
+    with (
+        forwarded(kubeconfig, "trino", "svc/apchi", 8000) as url,
+        httpx.Client(base_url=f"{url}/api/v1", timeout=60) as client,
+    ):
+        yield client
+
+
+@pytest.fixture(scope="session")
+def gateway(kubeconfig: str) -> Iterator[str]:
+    with forwarded(kubeconfig, "e2e", "svc/trino-gateway", 8080) as url:
+        yield url
+
+
+def wait(what: str, check: Callable[[], Any], timeout: float = 600) -> Any:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if found := check():
+            return found
+        time.sleep(3)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+def apply(apchi: httpx.Client) -> dict[str, Any]:
+    """Apply the Candidate and return the verdict."""
+    started = apchi.post("/apply")
+    assert started.status_code == 202, started.text
+
+    def verdict() -> dict[str, Any] | None:
+        found: dict[str, Any] = apchi.get("/apply").json()
+        return None if found["state"] == "pending" else found
+
+    result: dict[str, Any] = wait("the Apply", verdict)
+    return result
+
+
+def statuses(apchi: httpx.Client) -> dict[str, Any]:
+    delivery: dict[str, Any] = apchi.get("/delivery").json()
+    return delivery
+
+
+def delivered(apchi: httpx.Client, timeout: float = 900) -> str:
+    """Wait until every cluster has synced `main`'s head, and return it."""
+
+    def done() -> str | None:
+        delivery = statuses(apchi)
+        clusters = delivery["clusters"]
+        if all(c["revision"] == delivery["main"] and c["phase"] == "succeeded" for c in clusters):
+            return str(delivery["main"])
+        return None
+
+    found: str = wait("every cluster to sync main", done, timeout)
+    return found
+
+
+def coordinator_pods(kubeconfig: str) -> dict[str, str]:
+    """Each cluster's coordinator pod, by cluster, as its uid."""
+    found = kubectl(
+        kubeconfig, "-n", "trino", "get", "pods", "-l", "app.kubernetes.io/component=coordinator",
+        "-o", "jsonpath={range .items[*]}{.metadata.labels.app\\.kubernetes\\.io/instance} "
+        "{.metadata.uid} {.metadata.deletionTimestamp}{'\\n'}{end}",
+    )  # fmt: skip
+    pods: dict[str, str] = {}
+    for line in found.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            pods[parts[0]] = parts[1]
+    return pods
+
+
+def query(url: str, sql: str, user: str = "e2e") -> list[list[Any]]:
+    """A statement over Trino's REST protocol, through `url`, to the end."""
+    headers = {"X-Trino-User": user}
+    response = httpx.post(f"{url}/v1/statement", content=sql, headers=headers, timeout=60).json()
+    rows: list[list[Any]] = []
+    while True:
+        rows.extend(response.get("data", []))
+        if "error" in response:
+            raise AssertionError(response["error"]["message"])
+        if "nextUri" not in response:
+            return rows
+        next_uri = re.sub(r"^https?://[^/]+", url, response["nextUri"])
+        response = httpx.get(next_uri, headers=headers, timeout=60).json()

@@ -106,7 +106,7 @@ async def test_an_oidc_provider_on_a_private_ca_can_be_discovered(
 async def test_without_the_ca_discovery_fails_rather_than_degrading(
     https_provider: tuple[str, str],
 ) -> None:
-    """§14's rule for this provider: nothing here degrades. An untrusted issuer is a refused
+    """Nothing here degrades. An untrusted issuer is a refused
     login, not a login that skips verification."""
     issuer, _ = https_provider
     provider = OidcProvider(

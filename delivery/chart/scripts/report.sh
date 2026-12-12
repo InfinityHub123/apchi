@@ -7,8 +7,10 @@ step=$(kubectl get configmap "apchi-delivery-${release}" -o jsonpath='{.data.ste
 
 logs=$(mktemp)
 reasons=''
-failing=$(kubectl get pods -l "apchi/release=${release}" -o json |
-  jq -r '.items[] | select(.status.phase == "Failed") | .metadata.name')
+# This revision's hooks, the latest run of each: an earlier sync's failures are not this one's.
+failing=$(kubectl get pods -l "apchi/release=${release},apchi/revision=${revision:0:12}" -o json |
+  jq -r '[.items[]] | group_by(.metadata.labels["apchi/hook"]) | map(max_by(.metadata.creationTimestamp))
+    | .[] | select(.status.phase == "Failed") | .metadata.name')
 unready=$(kubectl get pods -l "app.kubernetes.io/instance=${release}" -o json |
   jq -r '.items[] | select(any(.status.containerStatuses[]?; .ready | not)) | .metadata.name')
 for pod in $failing $unready; do

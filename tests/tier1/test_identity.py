@@ -1,10 +1,9 @@
 """Who may call what.
 
-§19's authentication arrives one mode at a time (#128); this is the seam all of them resolve
-to. What matters here is coverage rather than any one route: a route that should be Admin-only
-and is merely authenticated is a hole nobody notices, because it works. So the gates are
-asserted over **every** path in the published contract, not a sample, and the one deliberate
-exception is named.
+Every sign-in mode resolves to this seam. What matters here is coverage rather than any one
+route: a route that should be Admin-only and is merely authenticated is a hole nobody notices,
+because it works. So the gates are asserted over **every** path in the published contract,
+not a sample, and the one deliberate exception is named.
 """
 
 import json
@@ -236,9 +235,8 @@ async def test_health_needs_no_identity(unauthenticatable: AsyncClient) -> None:
 
 
 async def test_an_operator_is_refused_every_admin_route(as_operator: AsyncClient) -> None:
-    """All of /admin/*, not a sample: these inject low-level configuration and freeze mutation
-    (§3), and PUT /admin/permissions/enforced can open a Cluster to every identity without
-    a grant."""
+    """All of /admin/*, not a sample: these write Trino's own files and clear a halt, and
+    PUT /admin/permissions/enforced can open a Cluster to every identity without a grant."""
     reachable = [
         f"{method.upper()} {path}"
         for method, path in _operations()
