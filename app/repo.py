@@ -92,20 +92,23 @@ class Repo:
         after = {**before, **{path: content for path, (content, _) in writes.items()}}
         changes = changes_between(before, {p: c for p, c in after.items() if c is not None})
         message = " ".join(map(str, changes))
+        starting = candidate.ref != self.branch
         try:
             await self.git.commit(
                 self.branch,
                 writes,
                 message,
                 actor().subject,
-                start=candidate.ref if candidate.ref != self.branch else None,
+                start=candidate.ref if starting else None,
             )
         except GitConflict as conflict:
             raise Conflict(
                 "Somebody else changed this part of the configuration since it was read. "
                 "Read it again and repeat the change."
             ) from conflict
-        if await self.git.merge_request(self.branch) is None:
+        # A new branch has no request yet. Asking would not do: just after a merge, the Git
+        # provider can still list the merged request as open.
+        if starting or await self.git.merge_request(self.branch) is None:
             await self.git.open_merge_request(self.branch, self.main, MERGE_REQUEST_TITLE)
         logger.info("committed %s", message, extra={"author": actor().subject})
         return changes

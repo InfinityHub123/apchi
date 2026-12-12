@@ -99,7 +99,8 @@ class Forgejo:
 
     async def merge_request(self, branch: str) -> MergeRequest | None:
         for found in await self._get("/pulls", state="open", limit=50) or []:
-            if found["head"]["ref"] == branch:
+            # Just after a merge, a merged request can still be listed as open.
+            if found["head"]["ref"] == branch and not found.get("merged"):
                 return self._request(found)
         return None
 
