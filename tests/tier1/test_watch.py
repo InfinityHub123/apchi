@@ -24,7 +24,13 @@ def watcher(repo: Repo, fake_kubernetes: FakeKubernetes, settings: Settings) -> 
 async def _merged(repo: Repo, files: dict[str, str | None]) -> str:
     await repo.save(await repo.load(), files)
     request = await repo.merge_request()
-    assert request is not None
+    if request is None:
+        pulls = await repo.git._get("/pulls", state="all")  # type: ignore[attr-defined]
+        branch = await repo.git.head(repo.branch)
+        raise AssertionError(
+            [(p["number"], p["state"], p.get("merged"), p["head"]["ref"], p["head"]["sha"]) for p in pulls]
+            + [branch]
+        )
     await repo.merge(request, "Apply")
     return (await repo.git.history(repo.main, 1))[0].sha
 
