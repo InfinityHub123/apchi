@@ -1,172 +1,62 @@
-"""Catalogs. Every change lands in the Configuration Candidate and reaches nothing
-else -- not Trino, not Kubernetes. Apply is what makes a change real."""
+"""Catalogs: one `catalogs/<name>.properties` each. Applied by SQL, so a change never restarts
+Trino."""
 
-from typing import Annotated
+from fastapi import APIRouter, status
 
-from fastapi import APIRouter, Body, status
-
-from app.api.deps import OperatorMutationAllowed, StoreDep
-from app.sections.catalogs import SECTION as CATALOGS
-from app.sections.catalogs import section
-from app.sections.catalogs.model import Catalog, CatalogUpdate, CatalogWrite
+from app.api.deps import OperatorMutationAllowed, RepoDep, SettingsDep
+from app.api.edit import commit
+from app.api.errors import NotFound, UnprocessablePayload
+from app.sections.catalogs import (
+    Catalog,
+    CatalogName,
+    CatalogWrite,
+    path_of,
+    problems,
+    read,
+    render,
+)
 
 router = APIRouter(prefix="/catalogs", tags=["catalogs"])
 
-#: Named examples, because the interesting thing about creating a Catalog is which of these
-#: three shapes it is -- and a single body cannot show that.
-CREATE_EXAMPLES = {
-    "postgresql": {
-        "summary": "A PostgreSQL catalog",
-        "description": (
-            "A curated connector, so every property here is checked against a schema and a "
-            "typo like `connection-uri` is refused now rather than at Apply."
-        ),
-        "value": {
-            "name": "finance_pg",
-            "connector": "postgresql",
-            "properties": {
-                "connection-url": (
-                    "jdbc:postgresql://pg.finance.svc.cluster.local:5432/ledger?sslmode=verify-full"
-                ),
-                "connection-user": "trino_reader",
-                "connection-password": "the-password-goes-here",
-            },
-        },
-    },
-    "certificate": {
-        "summary": "Presenting a Client Certificate",
-        "description": (
-            "Name a Client Certificate and Apchi puts it into the properties the way this "
-            "connector expects, so no path is ever typed. The `sslmode` is yours to choose "
-            "and is required: a certificate does nothing until the connection is told to "
-            "use TLS, and Apchi will not pick between `require` and `verify-full` for you."
-        ),
-        "value": {
-            "name": "finance_pg",
-            "connector": "postgresql",
-            "certificate": "finance-client",
-            "properties": {
-                "connection-url": (
-                    "jdbc:postgresql://pg.finance.svc.cluster.local:5432/ledger?sslmode=verify-full"
-                ),
-                "connection-user": "trino_reader",
-            },
-        },
-    },
-    "uncurated": {
-        "summary": "A connector Apchi has no schema for",
-        "description": (
-            "Properties pass through unchecked and the Catalog comes back with "
-            "`supported: false`, so nothing but the ephemeral coordinator at Validation "
-            "will judge them. The connector itself is still checked: it has to be one this "
-            "Trino actually has."
-        ),
-        "value": {
-            "name": "events",
-            "connector": "clickhouse",
-            "properties": {
-                "connection-url": "jdbc:clickhouse://clickhouse.svc.cluster.local:8123/",
-                "connection-user": "trino_reader",
-            },
-        },
-    },
-}
 
-#: Three, and they exist to make one distinction visible: omitted, present, and null are
-#: three different instructions. No single body can show that, and getting it wrong is what
-#: made a Catalog's certificate set-once -- removable only by dropping the Catalog, which in
-#: Trino is a DROP CATALOG (#155).
-UPDATE_EXAMPLES = {
-    "rotate": {
-        "summary": "Rotate the password, keep everything else",
-        "description": (
-            "`properties` **replaces** the whole map rather than merging into it, so every "
-            "property the Catalog should keep has to be here. `connector` and `certificate` "
-            "are omitted, which means unchanged."
-        ),
-        "value": {
-            "properties": {
-                "connection-url": (
-                    "jdbc:postgresql://pg.finance.svc.cluster.local:5432/ledger?sslmode=verify-full"
-                ),
-                "connection-user": "trino_reader",
-                "connection-password": "the-new-password",
-            }
-        },
-    },
-    "clear-certificate": {
-        "summary": "Stop presenting a Client Certificate",
-        "description": (
-            "`null` clears it, where omitting the field would keep it. The certificate "
-            "itself is untouched and stays available to other Catalogs."
-        ),
-        "value": {"certificate": None},
-    },
-    "connector": {
-        "summary": "Change the connector",
-        "description": (
-            "Refused if this Trino has no such connector. It cannot be cleared either: "
-            "a Catalog without a connector is not a Catalog, so sending null is refused and "
-            "omitting the field keeps the current one. A Catalog holding a `certificate` "
-            "can only move to a connector Apchi knows how to wire one into; otherwise "
-            "clear the certificate in the same breath and reference it by hand."
-        ),
-        "value": {"connector": "mysql"},
-    },
-}
+@router.get("", response_model=list[Catalog], summary="Every catalog")
+async def list_catalogs(repo: RepoDep) -> list[Catalog]:
+    return list(read((await repo.load()).files).values())
 
 
-@router.get("", response_model=list[Catalog], summary="List staged Catalogs")
-async def list_catalogs(store: StoreDep) -> list[Catalog]:
-    return section.list_catalogs((await store.load()).resources(CATALOGS))
+@router.get("/{name}", response_model=Catalog, summary="One catalog")
+async def get_catalog(name: CatalogName, repo: RepoDep) -> Catalog:
+    found = read((await repo.load()).files)
+    if name not in found:
+        raise NotFound(f"No catalog named {name!r}.")
+    return found[name]
 
 
-@router.post(
-    "",
-    response_model=Catalog,
-    status_code=status.HTTP_201_CREATED,
-    summary="Stage a new Catalog",
-    dependencies=[OperatorMutationAllowed],
-)
-async def create_catalog(
-    write: Annotated[CatalogWrite, Body(openapi_examples=CREATE_EXAMPLES)],
-    store: StoreDep,
-) -> Catalog:
-    candidate = await store.load()
-    created = section.create_catalog(candidate.resources(CATALOGS), write)
-    await store.save(candidate)
-    return created
-
-
-@router.get("/{name}", response_model=Catalog, summary="Fetch a staged Catalog")
-async def get_catalog(name: str, store: StoreDep) -> Catalog:
-    return section.get_catalog((await store.load()).resources(CATALOGS), name)
-
-
-@router.patch(
+@router.put(
     "/{name}",
     response_model=Catalog,
-    summary="Edit a staged Catalog",
+    summary="Create or replace a catalog",
     dependencies=[OperatorMutationAllowed],
 )
-async def update_catalog(
-    name: str,
-    update: Annotated[CatalogUpdate, Body(openapi_examples=UPDATE_EXAMPLES)],
-    store: StoreDep,
+async def put_catalog(
+    name: CatalogName, write: CatalogWrite, repo: RepoDep, settings: SettingsDep
 ) -> Catalog:
-    candidate = await store.load()
-    updated = section.update_catalog(candidate.resources(CATALOGS), name, update)
-    await store.save(candidate)
-    return updated
+    if found := problems(write):
+        raise UnprocessablePayload(
+            "The catalog cannot be written.", [{"problem": p} for p in found]
+        )
+    await commit(repo, await repo.load(), {path_of(name): render(write)}, settings)
+    return Catalog(name=name, **write.model_dump())
 
 
 @router.delete(
     "/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Remove a staged Catalog",
+    summary="Remove a catalog",
     dependencies=[OperatorMutationAllowed],
 )
-async def delete_catalog(name: str, store: StoreDep) -> None:
-    candidate = await store.load()
-    section.delete_catalog(candidate.resources(CATALOGS), name)
-    await store.save(candidate)
+async def delete_catalog(name: CatalogName, repo: RepoDep, settings: SettingsDep) -> None:
+    candidate = await repo.load()
+    if path_of(name) not in candidate.files:
+        raise NotFound(f"No catalog named {name!r}.")
+    await commit(repo, candidate, {path_of(name): None}, settings)

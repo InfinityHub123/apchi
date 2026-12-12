@@ -34,13 +34,6 @@ CHART = ROOT / "charts" / "apchi"
 #: The smallest default install: the Git provider and Vault, and the Secret HTTPS needs,
 #: without which it refuses to render at all.
 VALUES = ("--values", str(CHART / "ci" / "https.yaml"))
-#: With a Trino Gateway, whose settings render only then.
-GATEWAY_VALUES = VALUES + (
-    "--set",
-    "delivery.gateway.url=http://trino-gateway:8080",
-    "--set",
-    "delivery.gateway.authorizationSecret=trino-gateway",
-)
 #: Signing in with the static password, whose settings render only in that mode.
 PASSWORD_VALUES = VALUES + (
     "--set",
@@ -55,16 +48,7 @@ PASSWORD_VALUES = VALUES + (
 
 #: And again with a CA bundle and Apchi's own HTTPS, because those env vars are rendered only
 #: on those branches -- the default render would never see a typo in them (#186).
-TWO_CLUSTERS = VALUES + (
-    "--set",
-    "clusters[0].name=trino-a",
-    "--set",
-    "clusters[0].coordinator_deployment_name=trino-a-trino-coordinator",
-    "--set",
-    "clusters[1].name=trino-b",
-    "--set",
-    "clusters[1].coordinator_deployment_name=trino-b-trino-coordinator",
-)
+TWO_CLUSTERS = VALUES + ("--set", "clusters={trino-a,trino-b}")
 
 TLS_VALUES = VALUES + (
     "--set",
@@ -198,7 +182,6 @@ def main() -> int:
     fields = {f"APCHI_{name.upper()}" for name in Settings.model_fields}
     shapes = (
         ("default", VALUES),
-        ("with a Gateway", GATEWAY_VALUES),
         ("password sign-in", PASSWORD_VALUES),
         ("with TLS and a CA bundle", TLS_VALUES),
         ("with two clusters", TWO_CLUSTERS),

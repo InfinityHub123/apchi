@@ -1,0 +1,10 @@
+# The Argo CD config management plugin a Trino cluster's Application names. Mount it at
+# /home/argocd/cmp-server/config/plugin.yaml in a sidecar of argocd-repo-server that has helm
+# and argocd-vault-plugin, with this directory at /home/argocd/apchi-delivery.
+apiVersion: argoproj.io/v1alpha1
+kind: ConfigManagementPlugin
+metadata:
+  name: apchi-delivery
+spec:
+  generate:
+    command: [bash, /home/argocd/apchi-delivery/render.sh]

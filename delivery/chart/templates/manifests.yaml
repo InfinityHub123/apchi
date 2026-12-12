@@ -1,0 +1,78 @@
+{{- if eq .Values.mode "manifests" -}}
+{{- $release := .Release.Name -}}
+{{- $server := include "apchi.server" . | fromJson -}}
+{{- $secrets := dict
+  "catalogs" (include "apchi.directory" (dict "root" . "directory" "catalogs") | fromJson)
+  "certificates" (include "apchi.directory" (dict "root" . "directory" "certificates") | fromJson)
+  "raw" (include "apchi.directory" (dict "root" . "directory" "raw") | fromJson)
+  "env" $server.env -}}
+{{- range $name, $data := $secrets }}
+---
+# The Vault Plugin fills in each placeholder.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $release }}-apchi-{{ $name }}
+type: Opaque
+stringData: {{ toJson $data }}
+{{- end }}
+{{- $jobs := list
+  (dict "name" "lock" "hook" "Sync" "wave" "-1")
+  (dict "name" "catalogs" "hook" "PostSync" "wave" "0" "secret" "catalogs")
+  (dict "name" "verify" "hook" "PostSync" "wave" "1")
+  (dict "name" "unlock" "hook" "PostSync" "wave" "2")
+  (dict "name" "report" "hook" "SyncFail" "wave" "0") -}}
+{{- range $job := $jobs }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $release }}-apchi-{{ $job.name }}
+  annotations:
+    argocd.argoproj.io/hook: {{ $job.hook }}
+    argocd.argoproj.io/sync-wave: {{ $job.wave | quote }}
+    # Kept until the next sync, so a failed one's log is there to report.
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        apchi/release: {{ $release }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $.Values.serviceAccount }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: {{ $job.name }}
+          image: {{ $.Values.jobImage }}
+          command:
+            - bash
+            - -c
+            - {{ print (tpl ($.Files.Get "scripts/prelude.sh") $) (tpl ($.Files.Get (printf "scripts/%s.sh" $job.name)) $) | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            {{- if $job.secret }}
+            - {name: config, mountPath: /{{ $job.secret }}}
+            {{- end }}
+            {{- if and (eq $job.name "verify") $.Values.gateway.authorizationSecret }}
+            - {name: gateway, mountPath: /etc/apchi-gateway}
+            {{- end }}
+      volumes:
+        {{- if $job.secret }}
+        - name: config
+          secret:
+            secretName: {{ $release }}-apchi-{{ $job.secret }}
+        {{- end }}
+        {{- if and (eq $job.name "verify") $.Values.gateway.authorizationSecret }}
+        - name: gateway
+          secret:
+            secretName: {{ $.Values.gateway.authorizationSecret }}
+        {{- end }}
+{{- end }}
+{{- end }}

@@ -180,44 +180,15 @@ logging:
   # timing. Never a payload, so it is safe in production; Apchi logs a warning while it is on.
   debug: false
 
-# The Trino clusters: each an Argo CD Application of the official Trino chart
-# (trinodb/charts), whose name is also its Helm release. The coordinator Deployment's image and
-# pull secrets are what the validation probe runs. Changes reach the clusters one at a time.
+# The Trino clusters in this namespace: each an Argo CD Application of the official Trino chart
+# (trinodb/charts) delivered with Apchi's delivery package, whose name is also its Helm release.
+# The validation probe runs the first one's coordinator image.
 clusters:
-  - name: trino
-    coordinator_deployment_name: trino-coordinator
+  - trino
 
-# Where the clusters' Applications are. Apchi reads each one's last sync, and reverts a change
-# whose sync failed.
-argocd:
-  namespace: argocd
-
-# What Apchi renders into delivery/values.yaml, which each cluster's Application passes to the
-# official chart after the platform's own values.
-delivery:
-  # The identity Apchi's Jobs use with Trino, and the only one the generated rules let create
-  # and drop catalogs.
-  trinoUser: apchi
-  # How often Trino re-reads the access-control rules, so a permission change needs no restart.
-  securityRefreshPeriod: 30s
-  # Whether the platform's values make HTTPS authenticate by certificate, so the Certificate
-  # Mapping is delivered.
-  certificateAuthentication: false
-  # The catalog the verify Job queries after each sync.
-  verificationCatalog: system
-  catalogStoreDir: /data/trino/catalogs
-  # How long a coordinator waits for its queries before it stops anyway.
-  drainTimeoutSeconds: 3600
-  # Anything with bash, kubectl, curl and jq.
-  jobImage: alpine/k8s:1.31.4
-  # Trino Gateway, so a coordinator leaves routing before it stops. Empty url: no Gateway.
-  gateway:
-    url: ""
-    # A Secret in Trino's namespace whose `authorization` key is the header the Gateway's API
-    # takes, such as `Bearer <token>`. Empty: none.
-    authorizationSecret: ""
-    # The routing group a cluster's backend joins when it is first added.
-    routingGroup: trino
+# The Trino user delivery's Jobs run as: the delivery package's `trinoUser`. The rules Apchi
+# writes let it alone create and drop catalogs.
+trinoUser: apchi
 
 restrictedPodSecurity: false
 
@@ -284,9 +255,6 @@ certificates:
   # How close to expiry a Client Certificate has to be before Apchi calls it expiring.
   # Renewal is manual for now, so this is the warning an Operator acts on.
   expiringWithinDays: 30
-  # What a Kubernetes Secret may hold. An upload that would exceed it is refused with
-  # that reason rather than as a rejected write from the API server.
-  maxBytes: 1048576
 
 # Anything not covered above, as APCHI_-prefixed names. An escape hatch for a setting
 # newer than this chart.

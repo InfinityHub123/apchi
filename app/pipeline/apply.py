@@ -15,9 +15,10 @@ from app.auth.actor import acting_as, actor
 from app.auth.identity import Identity
 from app.config import Settings
 from app.git import MergeRequest
-from app.pipeline.validation import ValidationFailed, validate_candidate
-from app.sections.base import ValidationFailure
-from app.store import Store
+from app.pipeline.validation import ValidationFailed, validate
+from app.pipeline.watch import Watcher
+from app.repo import Repo
+from app.sections import Failure
 
 logger = logging.getLogger(__name__)
 
@@ -28,14 +29,17 @@ class Outcome:
 
     head: str
     state: Literal["pending", "success", "failure"]
-    failures: list[ValidationFailure] = field(default_factory=list)
-    warnings: list[ValidationFailure] = field(default_factory=list)
+    failures: list[Failure] = field(default_factory=list)
+    warnings: list[Failure] = field(default_factory=list)
 
 
 class Applier:
-    def __init__(self, store: Store, kubernetes: KubernetesAdapter, settings: Settings) -> None:
-        self._store = store
+    def __init__(
+        self, repo: Repo, kubernetes: KubernetesAdapter, watcher: Watcher, settings: Settings
+    ) -> None:
+        self._repo = repo
         self._kubernetes = kubernetes
+        self._watcher = watcher
         self._settings = settings
         self._task: asyncio.Task[None] | None = None
         self.last: Outcome | None = None
@@ -47,7 +51,11 @@ class Applier:
     async def start(self) -> MergeRequest:
         if self.running:
             raise Conflict("An Apply is already running.")
-        request = await self._store.merge_request()
+        if (halted := await self._watcher.halted()) is not None:
+            raise Conflict(
+                f"Delivery is halted, so nothing is applied until an Admin clears it: {halted}"
+            )
+        request = await self._repo.merge_request()
         if request is None:
             raise Conflict("There is nothing to apply: the Candidate has no changes.")
         self.last = Outcome(head=request.head, state="pending")
@@ -56,16 +64,15 @@ class Applier:
 
     async def _run(self, request: MergeRequest, who: Identity) -> None:
         acting_as(who)
-        git = self._store.git
+        git = self._repo.git
         await git.set_status(request.head, "pending", "Validating")
         try:
-            candidate = await self._store.load(request.head)
-            warnings = await validate_candidate(
-                candidate.sections,
-                candidate.admin,
+            candidate = await self._repo.load(request.head)
+            warnings = await validate(
+                candidate.files,
                 self._kubernetes,
                 self._settings,
-                request.head[:12],
+                f"apchi-validate-{request.head[:12]}",
             )
         except ValidationFailed as failed:
             self.last = Outcome(head=request.head, state="failure", failures=failed.failures)
@@ -73,17 +80,19 @@ class Applier:
             logger.warning("validation failed", extra={"head": request.head, "reason": str(failed)})
             return
         except Exception:
+            # Reported as a failure of this Apply rather than lost in a background task.
             self.last = Outcome(
                 head=request.head,
                 state="failure",
-                failures=[ValidationFailure(reason="Validation could not run; see Apchi's log.")],
+                failures=[Failure(reason="Validation could not run; see Apchi's log.")],
             )
             await git.set_status(request.head, "failure", "Validation could not run")
             logger.exception("validation could not run", extra={"head": request.head})
             return
+        # Before the status, which is what readers of the verdict see first.
+        self.last = Outcome(head=request.head, state="success", warnings=warnings)
         await git.set_status(request.head, "success", "Validated")
         await git.merge(request, f"Apply {request.head[:12]}, by {actor().subject}")
-        self.last = Outcome(head=request.head, state="success", warnings=warnings)
         logger.info("merged", extra={"head": request.head})
 
     async def shutdown(self) -> None:

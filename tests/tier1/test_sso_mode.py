@@ -158,7 +158,7 @@ async def test_a_member_of_an_admin_group_is_an_admin(
     await _sign_in(sso, provider)
 
     assert (await sso.get(ME)).json()["role"] == "admin"
-    assert (await sso.get("/api/v1/admin/permissions/enforcement")).status_code == 200
+    assert (await sso.get("/api/v1/admin/files")).status_code == 200
 
 
 async def test_any_other_authenticated_subject_is_an_operator(
@@ -172,7 +172,7 @@ async def test_any_other_authenticated_subject_is_an_operator(
     await _sign_in(sso, provider)
 
     assert (await sso.get(ME)).json()["role"] == "operator"
-    assert (await sso.get("/api/v1/admin/permissions/enforcement")).status_code == 403
+    assert (await sso.get("/api/v1/admin/files")).status_code == 403
 
 
 async def test_a_missing_role_claim_is_an_operator_not_an_admin(

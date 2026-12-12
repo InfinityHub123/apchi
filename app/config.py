@@ -24,17 +24,6 @@ _SERVICE_LINK = re.compile(
 _PREFIX = "APCHI_"
 
 
-class TrinoCluster(BaseModel):
-    """One Trino cluster: an Argo CD Application of the official chart, whose name is also its
-    Helm release."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    name: str
-    #: The coordinator Deployment, whose image and pull secrets the validation probe uses.
-    coordinator_deployment_name: str
-
-
 class AuthMode(StrEnum):
     """How a caller proves who they are (§19, #128).
 
@@ -139,14 +128,9 @@ class Settings(BaseSettings):
     #: refusable.
     oidc_login_seconds: float = 300.0
 
-    #: Whether a Catalog the validation probe cannot connect to fails the Apply.
-    #:
-    #: Off, because the probe's network is not the coordinator's. §6 already warns that a
-    #: validation pod must reach the data sources a catalog references "or catalog validation
-    #: fails for reasons unrelated to the configuration" -- and a firewall between the probe
-    #: and a database would then block every Apply for a configuration that works. So the
-    #: default reports and the Operator decides. Turn it on where the two are known to share
-    #: a network and an unreachable catalog should stop a release.
+    #: Whether a catalog the validation probe cannot connect to fails the Apply. Off, because
+    #: the probe's network may not be the cluster's, and a firewall between the probe and a
+    #: database would then block every Apply of a configuration that works.
     catalog_connectivity_blocks_apply: bool = False
 
     #: A CA to trust **in addition to** the public store, for every outbound TLS connection
@@ -185,63 +169,21 @@ class Settings(BaseSettings):
     vault_token: str | None = None
     vault_role: str = "apchi"
 
-    #: The namespace Apchi reads and writes: the Cluster's own.
+    #: The Trino namespace: the probe runs here, and delivery reports here.
     kubernetes_namespace: str = "default"
 
-    #: The Trino clusters this Apchi manages, in the order an Apply rolls them out. They run
-    #: one configuration -- the same Secrets, Snapshot and Admin values -- so a change
-    #: validated once is rolled out to each in turn and verified there before the next.
-    #: Each default is what the chart renders for a default install, which has one.
-    clusters: list[TrinoCluster] = [
-        TrinoCluster(name="trino", coordinator_deployment_name="trino-coordinator")
-    ]
-    #: The identity Apchi issues DDL as. It is the only identity granted `owner`
-    #: on catalogs, which is what restricts catalog DDL to Apchi.
+    #: The Trino clusters in this namespace. They run one configuration, and delivery rolls it
+    #: out to one at a time. The default is a single cluster installed as `trino`.
+    clusters: list[str] = ["trino"]
+    #: The Trino user delivery's Jobs run as. The access-control rules let it alone create and
+    #: drop catalogs, so nothing changes catalogs behind delivery's record of them.
     trino_user: str = "apchi"
 
-    #: Whether the clusters' HTTPS authenticates clients by certificate, so that the Certificate
-    #: Mapping is delivered. How clients sign in is the platform's choice, in the chart's values.
-    certificate_authentication: bool = False
-    #: How often Trino re-reads the access-control rules. Without it Trino reads them once at
-    #: startup, and every permission change after that never arrives.
-    trino_security_refresh_period: str = "30s"
-
-    #: How close to expiry a certificate has to be before Apchi calls it expiring. Renewal
-    #: is manual for now, so this is the warning an Operator acts on. It covers both a Client
-    #: Certificate, where it decides the `expiring` status an Operator filters on, and the
-    #: certificates Apchi itself presents, where it decides what the Apply path warns about
-    #: in the log (#196) -- one window, because an organisation that renews on a schedule
-    #: renews everything on it.
+    #: How close to expiry a client certificate has to be before Apchi calls it expiring.
     certificate_expiring_within_days: int = 30
-    #: What a Kubernetes Secret may hold. An upload that would exceed it is refused with
-    #: that reason rather than as a rejected write from the API server.
-    client_certificate_max_bytes: int = 1024 * 1024
-
-    #: Trino Gateway's API, so a coordinator leaves routing before it stops and returns when it
-    #: serves. Unset: there is no Gateway, and a restart is not drained.
-    gateway_url: str | None = None
-    #: A Secret, in Trino's namespace, whose `authorization` key is the header the Gateway's API
-    #: takes: `Bearer <token>`, or `Basic <base64>`. Unset: the API asks for none.
-    gateway_authorization_secret: str | None = None
-    #: The Gateway routing group a cluster's backend joins when it is first added.
-    gateway_routing_group: str = "trino"
-    #: How long a coordinator waits for its queries to finish before it stops anyway.
-    drain_timeout_seconds: int = 3600
-    #: What the sync's Jobs run: anything with sh, kubectl, curl and jq.
-    job_image: str = "alpine/k8s:1.31.4"
-
-    #: Where the clusters' Argo CD Applications are, so Apchi can see each sync's outcome.
-    argocd_namespace: str = "argocd"
-    #: How often Apchi looks at them.
+    #: How often Apchi reads delivery's status.
     watch_seconds: float = 15.0
 
-    #: Where the coordinator keeps its dynamic catalog store: an emptyDir, seeded from the
-    #: catalogs' Secret when the pod starts.
-    catalog_store_dir: str = "/data/trino/catalogs"
-
-    #: The catalog the reserved access-control rules let Apchi's Trino identity read, for the
-    #: test query a sync's verify step runs.
-    verification_catalog: str = "system"
     trino_container_name: str = "trino"
     #: The hard timeout on Validation. A coordinator that never starts serving fails
     #: Validation; it must never hang the pipeline.
@@ -309,22 +251,9 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def _refresh_period(self) -> Self:
-        if not self.trino_security_refresh_period.strip():
-            raise ValueError(
-                "trino_security_refresh_period is required: without it Trino reads the "
-                "access-control rules once at startup and never again"
-            )
-        return self
-
-    @model_validator(mode="after")
     def _clusters_apart(self) -> Self:
-        if not self.clusters:
-            raise ValueError("clusters is empty: Apchi manages at least one Trino cluster")
-        for field in ("name", "coordinator_deployment_name"):
-            values = [getattr(cluster, field) for cluster in self.clusters]
-            if len(set(values)) != len(values):
-                raise ValueError(f"two clusters share a {field}: {values}")
+        if not self.clusters or len(set(self.clusters)) != len(self.clusters):
+            raise ValueError(f"clusters must name at least one cluster, each once: {self.clusters}")
         return self
 
     @property
@@ -345,13 +274,9 @@ class Settings(BaseSettings):
 def refuse_unrecognised(environ: Mapping[str, str]) -> None:
     """Stop Apchi starting with an `APCHI_` variable it does not read.
 
-    pydantic-settings maps a variable to a setting by name and passes over any other, and
-    `extra="forbid"` does not change that -- it only judges the sources parsed whole, never a
-    prefixed variable that matched nothing. So a misspelt or invented name runs Apchi on the
-    default it was meant to replace, and says nothing. That is how a real deployment set
-    APCHI_MONGO_CERTIFICATE_FILE and APCHI_MONGO_KEY_FILE before either existed, connected to
-    MongoDB with no client certificate, and spent a day on a 30-second server-selection
-    timeout that never named a setting.
+    pydantic-settings passes over a prefixed variable that matches no setting, and
+    `extra="forbid"` does not change that. So a misspelt name would run Apchi on the default
+    it was meant to replace, and say nothing.
     """
     known = {_PREFIX + name.upper() for name in Settings.model_fields}
     unrecognised = sorted(

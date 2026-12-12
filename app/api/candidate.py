@@ -1,20 +1,20 @@
-"""The Candidate as a whole: what it would change, discarding it, applying it, and history."""
+"""The Candidate as a whole: what it would change, discarding it, applying it, history, and
+delivery."""
 
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request, status
+from fastapi import APIRouter, Query, status
 from pydantic import BaseModel
 
-from app.api.deps import ApplierDep, OperatorMutationAllowed, StoreDep
-from app.git import Commit
-from app.sections.base import ValidationFailure
+from app.api.deps import ApplierDep, OperatorMutationAllowed, RepoDep, WatcherDep
+from app.pipeline.watch import ClusterStatus
+from app.sections import Failure
 
 router = APIRouter(tags=["candidate"])
 
 
 class Change(BaseModel):
-    file: str
-    resource: str
+    path: str
     action: Literal["created", "updated", "removed"]
 
 
@@ -30,17 +30,8 @@ class ApplyStatus(BaseModel):
     head: str | None
     state: Literal["none", "pending", "success", "failure"]
     description: str = ""
-    failures: list[ValidationFailure] = []
-    warnings: list[ValidationFailure] = []
-
-
-class ClusterSync(BaseModel):
-    """One cluster's last sync, as its Argo CD Application reports it."""
-
-    cluster: str
-    revisions: list[str]
-    phase: str | None
-    message: str
+    failures: list[Failure] = []
+    warnings: list[Failure] = []
 
 
 class HistoryEntry(BaseModel):
@@ -50,14 +41,19 @@ class HistoryEntry(BaseModel):
     date: str
 
 
+class Delivery(BaseModel):
+    main: str
+    merged_at: str
+    halted: str | None = None
+    clusters: list[ClusterStatus]
+
+
 @router.get("/review", response_model=Review, summary="What applying would change")
-async def review(store: StoreDep) -> Review:
-    request = await store.merge_request()
+async def review(repo: RepoDep) -> Review:
+    request = await repo.merge_request()
     return Review(
         merge_request=request.url if request else None,
-        changes=[
-            Change(file=c.file, resource=c.resource, action=c.action) for c in await store.review()
-        ],
+        changes=[Change(path=c.path, action=c.action) for c in await repo.review()],
     )
 
 
@@ -67,9 +63,9 @@ async def review(store: StoreDep) -> Review:
     summary="Discard every change",
     dependencies=[OperatorMutationAllowed],
 )
-async def reset(store: StoreDep) -> None:
+async def reset(repo: RepoDep) -> None:
     """Closes the merge request and deletes its branch. Nothing that runs is touched."""
-    await store.reset()
+    await repo.reset()
 
 
 @router.post(
@@ -87,12 +83,12 @@ async def apply(applier: ApplierDep) -> ApplyStatus:
 
 
 @router.get("/apply", response_model=ApplyStatus, summary="The Candidate's validation")
-async def apply_status(store: StoreDep, applier: ApplierDep) -> ApplyStatus:
+async def apply_status(repo: RepoDep, applier: ApplierDep) -> ApplyStatus:
     """The verdict on the merge request's head, read from the Git provider."""
-    request = await store.merge_request()
+    request = await repo.merge_request()
+    last = applier.last
     if request is None:
         # Merged, or about to be: what this Apchi last did is the answer.
-        last = applier.last
         if last is None:
             return ApplyStatus(merge_request=None, head=None, state="none")
         return ApplyStatus(
@@ -102,8 +98,8 @@ async def apply_status(store: StoreDep, applier: ApplierDep) -> ApplyStatus:
             failures=last.failures,
             warnings=last.warnings,
         )
-    verdict = await store.git.status(request.head)
-    last = applier.last if applier.last and applier.last.head == request.head else None
+    verdict = await repo.git.status(request.head)
+    last = last if last and last.head == request.head else None
     return ApplyStatus(
         merge_request=request.url,
         head=request.head,
@@ -116,25 +112,23 @@ async def apply_status(store: StoreDep, applier: ApplierDep) -> ApplyStatus:
 
 @router.get("/history", response_model=list[HistoryEntry], summary="What was applied, newest first")
 async def history(
-    store: StoreDep, limit: int = Query(default=50, ge=1, le=200)
+    repo: RepoDep, limit: int = Query(default=50, ge=1, le=200)
 ) -> list[HistoryEntry]:
-    commits: list[Commit] = await store.git.history(store.main, limit)
     return [
-        HistoryEntry(sha=c.sha, message=c.message, author=c.author, date=c.date) for c in commits
+        HistoryEntry(sha=c.sha, message=c.message, author=c.author, date=c.date)
+        for c in await repo.git.history(repo.main, limit)
     ]
 
 
-@router.get("/delivery", response_model=list[ClusterSync], summary="Each cluster's last sync")
-async def delivery(request: Request) -> list[ClusterSync]:
-    """What Argo CD last did on each cluster: the revision it synced and how it went. A failed
-    sync of the main branch's head is reverted by Apchi."""
-    syncs = await request.app.state.watcher.syncs()
-    return [
-        ClusterSync(
-            cluster=sync.cluster,
-            revisions=list(sync.revisions),
-            phase=sync.phase,
-            message=sync.message,
-        )
-        for sync in syncs
-    ]
+@router.get("/delivery", response_model=Delivery, summary="Where each cluster's delivery is")
+async def delivery(repo: RepoDep, watcher: WatcherDep) -> Delivery:
+    """What delivery last reported for each cluster, against what `main` holds. A cluster
+    whose revision is still not `main` long after `merged_at` was never picked up by Argo CD,
+    whose own UI has the reason."""
+    (head,) = await repo.git.history(repo.main, 1)
+    return Delivery(
+        main=head.sha,
+        merged_at=head.date,
+        halted=await watcher.halted(),
+        clusters=await watcher.statuses(),
+    )

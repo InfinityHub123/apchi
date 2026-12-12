@@ -16,4 +16,4 @@ def test_real_kubernetes_satisfies_the_adapter_interface() -> None:
     to the adapter cannot leave a stand-in behind without failing here. A hand-written
     list is how the tier 2 wrapper came to be missing one.
     """
-    assert isinstance(RealKubernetes(), KubernetesAdapter)
+    assert isinstance(RealKubernetes("trino"), KubernetesAdapter)

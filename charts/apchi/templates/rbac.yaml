@@ -30,6 +30,10 @@ rules:
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get]
+  # Delivery's status, and Apchi's own: the revisions it abandoned, and a halt.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, create, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -47,32 +51,46 @@ subjects:
 {{- end }}
 {{- if .Values.rbac.create }}
 ---
-# Each cluster's Argo CD Application, read for the outcome of its last sync. Nothing else in
-# Argo CD's namespace.
+# The delivery package's hook Jobs, which run in this namespace on every cluster's sync.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: apchi-delivery
+  labels: {{- include "apchi.labels" . | nindent 4 }}
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "apchi.fullname" . }}-applications
-  namespace: {{ .Values.argocd.namespace }}
+  name: apchi-delivery
   labels: {{- include "apchi.labels" . | nindent 4 }}
 rules:
-  - apiGroups: [argoproj.io]
-    resources: [applications]
-    resourceNames: [{{ range $i, $c := .Values.clusters }}{{ if $i }}, {{ end }}{{ $c.name | quote }}{{ end }}]
+  # The lock, each cluster's catalog record and status, and Apchi's abandoned revisions.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, create, patch, update, delete]
+  # Why a sync failed: the failing pods and their logs.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  # How many workers should join.
+  - apiGroups: [apps]
+    resources: [deployments]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "apchi.fullname" . }}-applications
-  namespace: {{ .Values.argocd.namespace }}
+  name: apchi-delivery
   labels: {{- include "apchi.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "apchi.fullname" . }}-applications
+  name: apchi-delivery
 subjects:
   - kind: ServiceAccount
-    name: {{ include "apchi.serviceAccountName" . }}
+    name: apchi-delivery
     namespace: {{ .Release.Namespace }}
 {{- end }}

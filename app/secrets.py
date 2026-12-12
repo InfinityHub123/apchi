@@ -1,90 +1,81 @@
-"""Which values are secrets, and moving them between Git and Vault.
+"""Which parts of a file are secret, and swapping them for Vault placeholders (ADR-0012).
 
-Git never holds a secret value. In its place it holds a reference: the value's Vault path and
-the version it was written as. A value is a secret when its key looks like one -- the rule the
-log redaction uses -- or when it is a Raw File, which can hold anything.
+Git never holds a secret value. In its place a file holds a placeholder naming the value's Vault
+path and the version it was written as, which the Argo CD Vault Plugin fills in on delivery. A
+property is secret when its key looks like one -- the rule log redaction uses -- and a whole file
+is secret when it is a private key or a Raw File, which can hold anything.
 """
 
-from collections.abc import Awaitable, Callable
-from typing import Any
-
+from app import properties
 from app.logging import is_secret_name
+from app.vault import Vault
 
-#: The keys of a reference, which is how one is told apart from an ordinary mapping.
-_REFERENCE = frozenset({"vault", "version"})
-
-
-def is_reference(value: Any) -> bool:
-    return isinstance(value, dict) and set(value) == _REFERENCE
+#: A secret's Vault path, its value, and the placeholder it was written as.
+Known = dict[str, tuple[str, str]]
 
 
-def _segment(key: object) -> str:
-    return str(key).strip("/").replace("/", "_") or "_"
+def is_whole(path: str) -> bool:
+    return path.startswith("raw/") or (path.startswith("certificates/") and path.endswith(".key"))
 
 
-def _walk(
-    node: Any, path: tuple[str, ...], secret: bool, visit: Callable[[tuple[str, ...], Any], Any]
-) -> Any:
-    """`node` with `visit` applied to every secret value, keyed by where it sits."""
-    if is_reference(node) or (secret and isinstance(node, str)):
-        return visit(path, node)
-    if isinstance(node, dict):
-        return {
-            key: _walk(
-                value,
-                (*path, _segment(key)),
-                secret or is_secret_name(str(key)) or key == "raw_files",
-                visit,
-            )
-            for key, value in node.items()
-        }
-    if isinstance(node, list):
-        return [_walk(item, (*path, str(i)), secret, visit) for i, item in enumerate(node)]
-    return node
-
-
-def secrets_in(tree: Any) -> dict[str, Any]:
-    """Every secret value in `tree`, keyed by its Vault path."""
-    found: dict[str, Any] = {}
-
-    def keep(path: tuple[str, ...], value: Any) -> Any:
-        found["/".join(path)] = value
-        return value
-
-    _walk(tree, (), False, keep)
-    return found
-
-
-def replace(tree: Any, values: dict[str, Any]) -> Any:
-    """`tree` with each secret value swapped for the one in `values` at its path."""
-    return _walk(tree, (), False, lambda path, _: values["/".join(path)])
-
-
-async def resolve(tree: Any, read: Callable[[str, int], Awaitable[str]]) -> Any:
-    """`tree` with every reference replaced by the value it names."""
-    values = {
-        path: await read(ref["vault"], ref["version"]) if is_reference(ref) else ref
-        for path, ref in secrets_in(tree).items()
+def secrets_of(path: str, content: str) -> dict[str, str]:
+    """Every secret value in a file, by its Vault path."""
+    if is_whole(path):
+        return {path: content}
+    if not path.endswith(".properties"):
+        return {}
+    stem = path.removesuffix(".properties")
+    return {
+        f"{stem}/{key}": value
+        for key, value in properties.parse(content).items()
+        if is_secret_name(key)
     }
-    return replace(tree, values)
 
 
-async def stash(
-    tree: Any,
-    stored: dict[str, tuple[dict[str, Any], str]],
-    write: Callable[[str, str], Awaitable[int]],
-) -> Any:
-    """`tree` with every secret value replaced by a reference, ready for Git.
+def refusal(path: str, content: str) -> str | None:
+    """Why a file cannot be delivered as written.
 
-    `stored` is what the branch held: each secret's reference and the value it named. A value
-    that has not changed keeps its reference, so an edit elsewhere writes no new version.
+    The Vault Plugin fills in any placeholder it finds, so one written by hand could deliver a
+    secret Apchi never stored here. And Helm templates the values these files become, so `{{`
+    would be run.
     """
-    references: dict[str, Any] = {}
-    for path, value in secrets_in(tree).items():
-        if is_reference(value):
-            references[path] = value
-        elif path in stored and stored[path][1] == value:
-            references[path] = stored[path][0]
+    if "<path:" in content:
+        return f"{path}: '<path:' is how a Vault secret is named, and cannot be written directly"
+    if "{{" in content:
+        return f"{path}: '{{{{' is Helm's template syntax, and cannot be written"
+    return None
+
+
+async def open_files(stored: dict[str, str], vault: Vault) -> tuple[dict[str, str], Known]:
+    """The files with every placeholder replaced by its value, and what each one named."""
+    known: Known = {}
+    opened: dict[str, str] = {}
+    for path, content in stored.items():
+        for text, secret, version in vault.placeholders(content):
+            value = await vault.read(secret, version)
+            known[secret] = (value, text)
+            content = content.replace(text, value)
+        opened[path] = content
+    return opened, known
+
+
+async def seal(path: str, content: str, known: Known, vault: Vault) -> str:
+    """The file as Git holds it. A value that has not changed keeps its placeholder, so an edit
+    elsewhere writes no new version."""
+    placeholders: dict[str, str] = {}
+    for secret, value in secrets_of(path, content).items():
+        if secret in known and known[secret][0] == value:
+            placeholders[secret] = known[secret][1]
         else:
-            references[path] = {"vault": path, "version": await write(path, value)}
-    return replace(tree, references)
+            placeholders[secret] = vault.placeholder(secret, await vault.write(secret, value))
+    if is_whole(path):
+        return placeholders.get(path, content)
+    if not placeholders:
+        return content
+    stem = path.removesuffix(".properties")
+    return properties.render(
+        {
+            key: placeholders.get(f"{stem}/{key}", value)
+            for key, value in properties.parse(content).items()
+        }
+    )

@@ -39,8 +39,8 @@ class Conflict(Exception):
 
 
 class GitProvider(Protocol):
-    async def read(self, ref: str, path: str) -> tuple[str, str] | None:
-        """A file's content and blob id at `ref`, or None when it is not there."""
+    async def files(self, ref: str) -> dict[str, tuple[str, str]]:
+        """Every file at `ref`: its content and blob id, by path."""
         ...
 
     async def head(self, branch: str) -> str | None:

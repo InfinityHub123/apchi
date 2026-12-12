@@ -1,0 +1,50 @@
+# Set by render.sh for each render.
+# `values`: the official chart's values for this configuration. `manifests`: what goes beside it.
+mode: manifests
+# The commit being delivered, so the hook Jobs report on it and skip a reverted one.
+revision: ""
+
+# The platform's choices.
+# The Trino user the Jobs run as; Apchi's `trinoUser` setting must match.
+trinoUser: apchi
+# Anything with bash, kubectl, curl and jq.
+jobImage: alpine/k8s:1.31.4
+# The ServiceAccount Apchi's chart creates for these Jobs.
+serviceAccount: apchi-delivery
+# How often Trino re-reads the access-control rules, so a permission change needs no restart.
+accessControlRefreshPeriod: 30s
+# Whether clients sign in by certificate, so the certificate mapping is Trino's.
+certificateAuthentication: false
+# How long a coordinator waits for its queries before it stops anyway. With a Gateway only.
+drainTimeoutSeconds: 3600
+gateway:
+  # Trino Gateway's API. Empty: no Gateway, and a restart is a plain Recreate.
+  url: ""
+  # A Secret whose `authorization` key is the header the Gateway's API takes.
+  authorizationSecret: ""
+  # The routing group a cluster's backend joins when verify first adds it.
+  routingGroup: trino
+# Properties the configuration may not set: this delivery, or the platform's values, set them.
+owned:
+  - coordinator
+  - discovery.uri
+  - http-server.http.port
+  - http-server.https.enabled
+  - http-server.https.port
+  - http-server.https.keystore.path
+  - http-server.process-forwarded
+  - internal-communication.shared-secret
+  - query.max-memory
+  - query.max-memory-per-node
+  - memory.heap-headroom-per-node
+  - shutdown.grace-period
+  - node.environment
+  - node.data-dir
+  - node.id
+  - plugin.dir
+  - access-control.config-files
+  - event-listener.config-files
+  - catalog.management
+  - catalog.store
+  - catalog.config-dir
+  - management.user

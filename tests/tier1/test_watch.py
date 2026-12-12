@@ -1,120 +1,105 @@
-"""A failed sync of `main`'s head is reverted, once."""
-
-import logging
-from typing import Any
+"""Reverting a failed sync, from delivery's status, and halting when the revert fails too."""
 
 import pytest
 from httpx import AsyncClient
 
 from app.config import Settings
-from tests.conftest import FakeKubernetes, applied, store_for
+from app.pipeline.watch import CONTROL, Watcher
+from app.repo import REVERT_PREFIX, Repo
+from tests.conftest import FakeKubernetes, repo_for
 
-GOOD = {"name": "tiny", "connector": "tpch", "properties": {"tpch.splits-per-node": "1"}}
+API = "/api/v1"
 
 
-def _synced(revision: str, phase: str, message: str = "") -> dict[str, Any]:
-    return {
-        "status": {
-            "operationState": {
-                "phase": phase,
-                "message": message,
-                "syncResult": {"revisions": ["1.45.0", revision]},
-            }
-        }
+@pytest.fixture
+def repo(settings: Settings) -> Repo:
+    return repo_for(settings)
+
+
+@pytest.fixture
+def watcher(repo: Repo, fake_kubernetes: FakeKubernetes, settings: Settings) -> Watcher:
+    return Watcher(repo, fake_kubernetes, settings.model_copy(update={"clusters": ["a", "b"]}))
+
+
+async def _merged(repo: Repo, files: dict[str, str | None]) -> str:
+    await repo.save(await repo.load(), files)
+    request = await repo.merge_request()
+    assert request is not None
+    await repo.git.merge(request, "Apply")
+    return (await repo.git.history(repo.main, 1))[0].sha
+
+
+def _report(kubernetes: FakeKubernetes, cluster: str, revision: str, phase: str) -> None:
+    kubernetes.config_maps[f"apchi-delivery-{cluster}"] = {
+        "revision": revision,
+        "phase": phase,
+        "step": "verify",
+        "message": "failed at verify: 1 of 2 workers joined",
+        "logs": "connection-password=hunter2",
     }
 
 
-async def _merged(client: AsyncClient, settings: Settings) -> str:
-    await client.post("/api/v1/catalogs", json=GOOD)
-    assert (await applied(client))["state"] == "success"
-    store = store_for(settings)
-    return (await store.git.history(store.main, 1))[0].sha
-
-
-async def test_a_failed_sync_of_the_head_is_reverted(
-    applying_client: AsyncClient, settings: Settings, fake_kubernetes: FakeKubernetes
+async def test_a_failed_sync_of_mains_head_is_reverted_and_abandoned(
+    repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
 ) -> None:
-    """The configuration and its delivery both go back to the commit before."""
-    await _merged(applying_client, settings)
-    await applying_client.post("/api/v1/catalogs", json={**GOOD, "name": "second"})
-    assert (await applied(applying_client))["state"] == "success"
-    store = store_for(settings)
-    head = (await store.git.history(store.main, 1))[0].sha
-    fake_kubernetes.applications["trino"] = _synced(head, "Failed", "verify: 0 of 1 workers")
+    await _merged(repo, {"raw/a": "1"})
+    head = await _merged(repo, {"raw/a": "2"})
+    _report(fake_kubernetes, "a", head, "failed")
+    _report(fake_kubernetes, "b", head, "waiting")
 
-    await applying_client._transport.app.state.watcher.once()  # type: ignore[attr-defined]
-
-    reverted = (await store.git.history(store.main, 1))[0]
-    assert reverted.message.startswith(f"Revert {head[:12]}: trino: verify: 0 of 1 workers")
-    assert reverted.author == "apchi"
-    assert set((await store.load(store.main)).resources("catalogs")) == {"tiny"}
-    values = await store.git.read(store.main, "delivery/values.yaml")
-    assert values is not None
-    assert "tiny.properties" in values[0] and "second.properties" not in values[0]
-
-
-async def test_a_failed_revert_is_not_reverted_again(
-    applying_client: AsyncClient,
-    settings: Settings,
-    fake_kubernetes: FakeKubernetes,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    head = await _merged(applying_client, settings)
-    watcher = applying_client._transport.app.state.watcher  # type: ignore[attr-defined]
-    fake_kubernetes.applications["trino"] = _synced(head, "Failed", "first")
     await watcher.once()
-    store = store_for(settings)
-    revert = (await store.git.history(store.main, 1))[0]
-    fake_kubernetes.applications["trino"] = _synced(revert.sha, "Failed", "second")
 
-    with caplog.at_level(logging.ERROR):
-        await watcher.once()
-
-    assert (await store.git.history(store.main, 1))[0].sha == revert.sha
-    assert "failed to sync too, so Apchi stops" in caplog.text
+    reverted = (await repo.git.history(repo.main, 1))[0]
+    assert reverted.message.startswith(f"{REVERT_PREFIX}{head[:12]}")
+    assert "a: failed at verify" in reverted.message
+    assert (await repo.load(repo.main)).files["raw/a"] == "1"
+    # A sync of the reverted commit still waiting for the lock must not roll it out.
+    assert fake_kubernetes.config_maps[CONTROL]["abandoned"].split() == [head]
 
 
-@pytest.mark.parametrize("phase", ["Succeeded", "Running"])
-async def test_a_sync_that_has_not_failed_is_left_alone(
-    applying_client: AsyncClient,
-    settings: Settings,
-    fake_kubernetes: FakeKubernetes,
-    phase: str,
+async def test_a_failure_of_an_older_revision_changes_nothing(
+    repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
 ) -> None:
-    head = await _merged(applying_client, settings)
-    fake_kubernetes.applications["trino"] = _synced(head, phase)
+    older = await _merged(repo, {"raw/a": "1"})
+    head = await _merged(repo, {"raw/a": "2"})
+    _report(fake_kubernetes, "a", older, "failed")
 
-    await applying_client._transport.app.state.watcher.once()  # type: ignore[attr-defined]
+    await watcher.once()
 
-    store = store_for(settings)
-    assert (await store.git.history(store.main, 1))[0].sha == head
+    assert (await repo.git.history(repo.main, 1))[0].sha == head
 
 
-async def test_a_failure_of_an_older_revision_is_left_alone(
-    applying_client: AsyncClient, settings: Settings, fake_kubernetes: FakeKubernetes
+async def test_a_failed_revert_halts_until_an_admin_clears_it(
+    client: AsyncClient, repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
 ) -> None:
-    """Argo CD has moved on to the head, or will: the old failure is not the head's."""
-    head = await _merged(applying_client, settings)
-    fake_kubernetes.applications["trino"] = _synced("0" * 40, "Failed")
+    await _merged(repo, {"raw/a": "1"})
+    head = await _merged(repo, {"raw/a": "2"})
+    _report(fake_kubernetes, "a", head, "failed")
+    await watcher.once()
+    revert = (await repo.git.history(repo.main, 1))[0].sha
+    _report(fake_kubernetes, "a", revert, "failed")
 
-    await applying_client._transport.app.state.watcher.once()  # type: ignore[attr-defined]
+    await watcher.once()
 
-    store = store_for(settings)
-    assert (await store.git.history(store.main, 1))[0].sha == head
+    assert (await repo.git.history(repo.main, 1))[0].sha == revert
+    assert "failed to sync too" in (await watcher.halted() or "")
+    await client.put(f"{API}/catalogs/x", json={"connector": "memory"})
+    refused = await client.post(f"{API}/apply")
+    assert refused.status_code == 409 and "halted" in refused.text
+
+    assert (await client.delete(f"{API}/admin/halt")).status_code == 204
+    assert await watcher.halted() is None
 
 
-async def test_each_clusters_last_sync_is_reported(
-    client: AsyncClient, fake_kubernetes: FakeKubernetes
+async def test_delivery_shows_each_cluster_with_its_logs_redacted(
+    client: AsyncClient, repo: Repo, fake_kubernetes: FakeKubernetes
 ) -> None:
-    fake_kubernetes.applications["trino"] = _synced("abc", "Succeeded", "successfully synced")
+    head = await _merged(repo, {"raw/a": "1"})
+    _report(fake_kubernetes, "trino", head, "failed")
 
-    reported = (await client.get("/api/v1/delivery")).json()
+    delivery = (await client.get(f"{API}/delivery")).json()
 
-    assert reported == [
-        {
-            "cluster": "trino",
-            "revisions": ["1.45.0", "abc"],
-            "phase": "Succeeded",
-            "message": "successfully synced",
-        }
-    ]
+    assert delivery["main"] == head
+    (cluster,) = delivery["clusters"]
+    assert cluster["phase"] == "failed" and cluster["revision"] == head
+    assert "hunter2" not in cluster["logs"]

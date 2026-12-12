@@ -1,14 +1,11 @@
 Apchi is installed as {{ include "apchi.fullname" . }} in namespace {{ .Release.Namespace }}.
 
-It keeps the configuration in {{ .Values.git.repository }} and its secrets in Vault. Each change
-it merges is delivered by Argo CD, one cluster at a time, through each cluster's Application of
-the official Trino chart:
+It keeps Trino's configuration files in {{ .Values.git.repository }}, and their secrets in Vault.
+Each change it merges is delivered by Argo CD, one cluster at a time, through each cluster's
+Application of the official Trino chart and Apchi's delivery package:
 {{- range .Values.clusters }}
-  {{ .name }}
+  {{ . }}
 {{- end }}
-
-Each Application passes delivery/values.yaml from that repository after the platform's own
-values, and uses the Argo CD Vault Plugin.
 
 Reach the API:
 
@@ -18,8 +15,8 @@ Reach the API:
 Then localhost:8000/docs is the interactive API reference.
 {{- if not .Values.rbac.create }}
 
-NOTE: rbac.create is off, so nothing granted this release the pods and Secrets the validation
-probe needs. Bind an equivalent Role to {{ include "apchi.serviceAccountName" . }}.
+NOTE: rbac.create is off, so nothing granted this release what the validation probe and delivery
+status need, nor created the apchi-delivery ServiceAccount the delivery Jobs run as.
 {{- end }}
 {{- if eq .Values.auth.mode "none" }}
 

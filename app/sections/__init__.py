@@ -1,26 +1,18 @@
-"""Sections: the managed areas of a Configuration Candidate.
+"""Sections: Trino's native files, as Apchi edits them.
 
-A Section provides exactly four things to the pipeline -- a model, a configuration
-generator, an apply strategy, and whether it requires a restart. That contract is
-`app.sections.base`, and `app.sections.registry` is the list the pipeline walks, so
-adding a Section is adding a module and registering it rather than changing the
-pipeline.
-
-This module holds only the vocabulary. The registry imports the Section implementations,
-which is why it cannot live here: a Section that had to import the registry to learn its
-own name would be a cycle.
+Each module models one kind of file in the configuration repository: it reads the file, writes
+it, and says what is wrong with it before a coordinator is asked. The validation probe is the
+authority on everything else.
 """
 
-from typing import Literal
+from pydantic import BaseModel
 
-SectionName = Literal[
-    "catalogs",
-    "client_certificates",
-    "certificate_mapping",
-    "permissions",
-    "resource_groups",
-]
 
-# The registry lives in app.sections.registry, which imports the Section
-# implementations -- so it cannot live here without a cycle. SECTIONS is derived there
-# from what is actually registered.
+class Failure(BaseModel):
+    """One reason a configuration should not be applied, named well enough to fix."""
+
+    file: str | None = None
+    reason: str
+
+    def __str__(self) -> str:
+        return f"{self.file}: {self.reason}" if self.file else self.reason
