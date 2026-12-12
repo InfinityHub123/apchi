@@ -1,12 +1,14 @@
 """Forgejo and Gitea, through their shared `/api/v1`."""
 
+import asyncio
 import base64
 import ssl
+import time
 from typing import Any
 
 import httpx
 
-from app.git import STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
+from app.git import SETTLE_SECONDS, STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
 
 
 class Forgejo:
@@ -105,15 +107,22 @@ class Forgejo:
         return None
 
     async def merge(self, request: MergeRequest, message: str) -> None:
-        await self._send(
-            "POST",
-            f"/pulls/{request.number}/merge",
-            {
-                "Do": "merge",
-                "MergeTitleField": message,
-                "head_commit_id": request.head,
-            },
-        )
+        # Forgejo checks a new request's mergeability in the background, and refuses to merge
+        # it (404 or 405) until it has; and it updates the target branch in the background too.
+        deadline = time.monotonic() + SETTLE_SECONDS
+        body = {"Do": "merge", "MergeTitleField": message, "head_commit_id": request.head}
+        while True:
+            response = await self._http.post(
+                f"{self._repo}/pulls/{request.number}/merge", json=body
+            )
+            if response.status_code not in (404, 405) or time.monotonic() > deadline:
+                response.raise_for_status()
+                break
+            await asyncio.sleep(1)
+        while not (await self._get(f"/pulls/{request.number}") or {}).get("merged"):
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Forgejo did not finish merging request {request.number}")
+            await asyncio.sleep(1)
 
     async def close(self, request: MergeRequest) -> None:
         await self._send("PATCH", f"/pulls/{request.number}", {"state": "closed"})

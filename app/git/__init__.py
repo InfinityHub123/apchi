@@ -72,7 +72,8 @@ class GitProvider(Protocol):
         ...
 
     async def merge(self, request: MergeRequest, message: str) -> None:
-        """Merge. The source branch stays until it is deleted."""
+        """Merge, and return once the target branch holds the merge. The source branch stays
+        until it is deleted."""
         ...
 
     async def close(self, request: MergeRequest) -> None:
@@ -89,6 +90,9 @@ class GitProvider(Protocol):
 
     async def aclose(self) -> None: ...
 
+
+#: How long a provider is given to finish what it does in the background around a merge.
+SETTLE_SECONDS = 60.0
 
 #: The context every status Apchi posts is filed under.
 STATUS_CONTEXT = "apchi/validation"

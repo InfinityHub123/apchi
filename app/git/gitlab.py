@@ -1,12 +1,14 @@
 """GitLab, through `/api/v4`."""
 
+import asyncio
 import ssl
+import time
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
-from app.git import STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
+from app.git import SETTLE_SECONDS, STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
 
 #: GitLab's names for the states Apchi posts.
 _POSTED: dict[State, str] = {"pending": "pending", "success": "success", "failure": "failed"}
@@ -128,13 +130,16 @@ class GitLab:
         return self._request(found[0]) if found else None
 
     async def merge(self, request: MergeRequest, message: str) -> None:
+        # GitLab checks a new request's mergeability in the background, and refuses to merge it
+        # until it has.
+        deadline = time.monotonic() + SETTLE_SECONDS
+        path = f"/merge_requests/{request.number}"
+        while (await self._get(path) or {}).get("merge_status") in ("unchecked", "checking"):
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"GitLab did not finish checking merge request {request.number}")
+            await asyncio.sleep(1)
         await self._send(
-            "PUT",
-            f"/merge_requests/{request.number}/merge",
-            {
-                "merge_commit_message": message,
-                "sha": request.head,
-            },
+            "PUT", f"{path}/merge", {"merge_commit_message": message, "sha": request.head}
         )
 
     async def close(self, request: MergeRequest) -> None:
