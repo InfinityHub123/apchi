@@ -1,12 +1,14 @@
 """Forgejo and Gitea, through their shared `/api/v1`."""
 
+import asyncio
 import base64
 import ssl
+import time
 from typing import Any
 
 import httpx
 
-from app.git import STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
+from app.git import SETTLE_SECONDS, STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
 
 
 class Forgejo:
@@ -33,11 +35,16 @@ class Forgejo:
         response.raise_for_status()
         return response.json() if response.content else None
 
-    async def read(self, ref: str, path: str) -> tuple[str, str] | None:
-        found = await self._get(f"/contents/{path}", ref=ref)
-        if found is None:
-            return None
-        return base64.b64decode(found["content"]).decode(), found["sha"]
+    async def files(self, ref: str) -> dict[str, tuple[str, str]]:
+        tree = await self._get(f"/git/trees/{ref}", recursive="true", per_page=10000)
+        files: dict[str, tuple[str, str]] = {}
+        for entry in (tree or {}).get("tree", []):
+            if entry["type"] == "blob":
+                response = await self._http.get(f"{self._repo}/git/blobs/{entry['sha']}")
+                response.raise_for_status()
+                content = base64.b64decode(response.json()["content"]).decode()
+                files[entry["path"]] = (content, entry["sha"])
+        return files
 
     async def head(self, branch: str) -> str | None:
         found = await self._get(f"/branches/{branch}")
@@ -84,6 +91,7 @@ class Forgejo:
         return MergeRequest(
             number=found["number"],
             branch=found["head"]["ref"],
+            target=found["base"]["ref"],
             head=found["head"]["sha"],
             url=found["html_url"],
         )
@@ -92,23 +100,29 @@ class Forgejo:
         found = await self._send("POST", "/pulls", {"head": branch, "base": target, "title": title})
         return self._request(found)
 
-    async def merge_request(self, branch: str) -> MergeRequest | None:
-        for found in await self._get("/pulls", state="open", limit=50) or []:
-            if found["head"]["ref"] == branch:
-                return self._request(found)
-        return None
+    async def merge_requests(self) -> list[MergeRequest]:
+        found = await self._get("/pulls", state="open", limit=50) or []
+        # Just after a merge, a merged request can still be listed as open.
+        return [self._request(pull) for pull in found if not pull.get("merged")]
 
     async def merge(self, request: MergeRequest, message: str) -> None:
-        await self._send(
-            "POST",
-            f"/pulls/{request.number}/merge",
-            {
-                "Do": "merge",
-                "MergeTitleField": message,
-                "head_commit_id": request.head,
-                "delete_branch_after_merge": True,
-            },
-        )
+        # Forgejo checks a new request's mergeability in the background, and refuses to merge
+        # it (404 or 405) until it has; and it updates the target branch in the background too.
+        deadline = time.monotonic() + SETTLE_SECONDS
+        before = await self.head(request.target)
+        body = {"Do": "merge", "MergeTitleField": message, "head_commit_id": request.head}
+        while True:
+            response = await self._http.post(
+                f"{self._repo}/pulls/{request.number}/merge", json=body
+            )
+            if response.status_code not in (404, 405) or time.monotonic() > deadline:
+                response.raise_for_status()
+                break
+            await asyncio.sleep(1)
+        while await self.head(request.target) == before:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Forgejo did not finish merging request {request.number}")
+            await asyncio.sleep(1)
 
     async def close(self, request: MergeRequest) -> None:
         await self._send("PATCH", f"/pulls/{request.number}", {"state": "closed"})
