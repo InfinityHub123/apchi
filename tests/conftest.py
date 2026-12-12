@@ -169,7 +169,9 @@ class FakeKubernetes:
     created since, as a real pod takes them with it. ConfigMaps are a dict."""
 
     def __init__(self, validation: DockerContainer | None = None) -> None:
-        self.spec: dict[str, Any] = {"containers": [{"name": "trino", "image": TRINO_IMAGE}]}
+        self.spec: dict[str, Any] = {
+            "containers": [{"name": "trino-coordinator", "image": TRINO_IMAGE}]
+        }
         self.pods: dict[str, dict[str, Any]] = {}
         self.secrets: dict[str, dict[str, str]] = {}
         self.labels: dict[str, dict[str, str]] = {}

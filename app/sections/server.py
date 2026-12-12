@@ -40,6 +40,14 @@ OWNED: Final = frozenset(
         "catalog.store",
         "catalog.config-dir",
         "management.user",
+        "node-scheduler.include-coordinator",
+        "jmx.rmiregistry.port",
+        "jmx.rmiserver.port",
+        "access-control.name",
+        "security.config-file",
+        "security.refresh-period",
+        "exchange-manager.name",
+        "exchange.base-directories",
     }
 )
 #: A key a Java properties parser reads as one key.

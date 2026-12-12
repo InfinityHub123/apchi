@@ -48,6 +48,40 @@ jobs:
         # runner's own timeout with nothing to point at.
         run: uv run pytest tests/tier1 -q --timeout=300 --timeout-method=signal
 
+  # ADR-0012 end to end on kind: Forgejo, Vault, Argo CD with the delivery package as its
+  # plugin, the Trino Gateway and two clusters. See tests/e2e/setup.sh.
+  e2e:
+    name: End to end on kind
+    if: startsWith(github.base_ref, 'gitops')
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --extra dev
+      - uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - name: The environment
+        env:
+          KUBECONFIG: ${{ runner.temp }}/kubeconfig
+        run: tests/e2e/setup.sh
+      - name: The scenarios
+        env:
+          E2E_STATE: ${{ runner.temp }}/e2e.env
+        run: uv run pytest tests/e2e -v --timeout=1800 --timeout-method=signal
+      - name: What the cluster says
+        if: failure()
+        env:
+          KUBECONFIG: ${{ runner.temp }}/kubeconfig
+        run: |
+          kubectl get pods -A
+          kubectl -n trino get configmaps -o yaml | grep -v '^\s*$' | head -300
+          kubectl -n trino logs deploy/apchi --tail=200
+          kubectl -n argocd get applications -o yaml | grep -A12 operationState
+
   docs:
     name: The documentation site builds
     runs-on: ubuntu-latest

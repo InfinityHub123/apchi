@@ -1,13 +1,13 @@
 """Apchi's entrypoint: HTTP, and HTTPS beside it when it is configured, in one process.
 
-One process because an Apply is in-process state -- the runner holds the task and the
-Candidate lock -- so a second process would run a second pipeline against the same Cluster
-(§22). Two listeners because each is reached by something different: HTTP by the probes and
-whatever runs in the namespace, HTTPS by a router that passes TLS through or re-encrypts it.
+One process because an Apply is in-process state -- it freezes edits while it validates and
+merges -- and a second process would not see it. Two listeners because each is reached by
+something different: HTTP by the probes and whatever runs in the namespace, HTTPS by a router
+that passes TLS through or re-encrypts it.
 
 The application starts once, before either listener takes a request, and shuts down once,
 after both have finished theirs. Neither listener runs it: two would run it twice, and one
-would close MongoDB while the other was still serving.
+would close the Git and Vault clients while the other was still serving.
 """
 
 import asyncio

@@ -1,0 +1,42 @@
+# The delivery package as Argo CD's config management plugin: a sidecar of the repo server with
+# helm and the Vault Plugin, the package mounted from ConfigMaps setup.sh makes.
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: vault-plugin
+          image: alpine/k8s:1.31.4
+          command:
+            - sh
+            - -c
+            - >-
+              curl -fsSL -o /tools/argocd-vault-plugin
+              https://github.com/argoproj-labs/argocd-vault-plugin/releases/download/v1.18.1/argocd-vault-plugin_1.18.1_linux_amd64
+              && chmod +x /tools/argocd-vault-plugin
+          volumeMounts:
+            - {name: tools, mountPath: /tools}
+      containers:
+        - name: apchi-delivery
+          image: alpine/k8s:1.31.4
+          command: [/var/run/argocd/argocd-cmp-server]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+          env:
+            - {name: AVP_TYPE, value: vault}
+            - {name: AVP_AUTH_TYPE, value: token}
+            - {name: VAULT_ADDR, value: "http://vault.e2e:8200"}
+            - {name: VAULT_TOKEN, value: e2e}
+            - {name: HOME, value: /tmp}
+          volumeMounts:
+            - {name: var-files, mountPath: /var/run/argocd}
+            - {name: plugins, mountPath: /home/argocd/cmp-server/plugins}
+            - {name: cmp-tmp, mountPath: /tmp}
+            - {name: apchi-delivery-plugin, mountPath: /home/argocd/cmp-server/config/plugin.yaml, subPath: plugin.yaml}
+            - {name: apchi-delivery, mountPath: /home/argocd/apchi-delivery}
+            - {name: tools, mountPath: /usr/local/bin/argocd-vault-plugin, subPath: argocd-vault-plugin}
+      volumes:
+        - {name: tools, emptyDir: {}}
+        - {name: cmp-tmp, emptyDir: {}}
+        - {name: apchi-delivery-plugin, configMap: {name: apchi-delivery-plugin}}
+        - {name: apchi-delivery, configMap: {name: apchi-delivery, defaultMode: 0755}}

@@ -25,7 +25,7 @@ _PREFIX = "APCHI_"
 
 
 class AuthMode(StrEnum):
-    """How a caller proves who they are (§19, #128).
+    """How a caller proves who they are.
 
     `NONE` is the default so that a new install answers with nothing to set up first; the
     chart's install notes say what it means, and `password` or `sso` is for anything other
@@ -111,7 +111,7 @@ class Settings(BaseSettings):
     oidc_scopes: str = "openid profile email groups"
     #: Which claim names the person. `sub` is the only claim OIDC guarantees is stable, but
     #: it is routinely an opaque blob -- Dex returns `Cg0wLTM4NS0yODA4OS0wEgRtb2Nr` -- and
-    #: §20's audit records an actor somebody has to be able to read. So: a login name, and a
+    #: a commit is named after an actor somebody has to be able to read. So: a login name, and a
     #: login whose token lacks that claim is refused rather than recorded under a blob.
     #:
     #: The consequence, stated because it is not recoverable afterwards: this value is the
@@ -184,7 +184,6 @@ class Settings(BaseSettings):
     #: How often Apchi reads delivery's status.
     watch_seconds: float = 15.0
 
-    trino_container_name: str = "trino"
     #: The hard timeout on Validation. A coordinator that never starts serving fails
     #: Validation; it must never hang the pipeline.
     validation_timeout_seconds: float = 300.0
@@ -207,7 +206,7 @@ class Settings(BaseSettings):
     #: exactly that one. So under this setting Apchi builds its Validation pod with no
     #: `fsGroup` and a writable data directory, and credentials stay 0640, readable through
     #: the group the platform gives. The rest of the securityContext such a cluster demands
-    #: it adds itself. §13.2.
+    #: it adds itself.
     restricted_pod_security: bool = False
 
     # None means INFO and console lines; an explicit value always wins, so the level can be

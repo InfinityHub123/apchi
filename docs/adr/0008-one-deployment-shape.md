@@ -1,5 +1,7 @@
 # Apchi supports one deployment shape: file by file
 
+**Superseded by [ADR-0012](0012-git-holds-the-configuration-argo-cd-delivers-it.md).** Apchi deploys nothing; the official chart and the delivery package do.
+
 Supersedes [ADR-0007](0007-the-deployment-owns-the-pinned-pointers.md).
 
 Apchi supports only a Trino coordinator that mounts `/etc/trino` file by file, as its own

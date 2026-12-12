@@ -6,7 +6,7 @@ configuration files, kept in Git with their secrets in Vault; the platform team'
 Argo CD, the official Trino chart and the package in `delivery/` -- applies them (ADR-0012).
 Apchi owns what Trino is configured to do, the platform how it is delivered. Everything for that
 approach goes on `gitops`, never on `main`. Design and the reasoning behind every
-choice below: `apchi_implementation.md`, §22 (technology) and §23 (conventions).
+choice below: `apchi_implementation.md`, §9 (technology) and §10 (conventions).
 Vocabulary: `CONTEXT.md`.
 
 ## Agent skills
@@ -53,8 +53,10 @@ before a coordinator is asked. The validation probe is the authority on everythi
 
 ## Vocabulary
 
-`CONTEXT.md` is the glossary, and its terms are the identifiers. It still describes the
-MongoDB-era model and is rewritten with the docs in #353; until then the code's names win.
+`CONTEXT.md` is the glossary, and its terms are the identifiers. Where it defines a term, use
+that term and no synonym for it. Two pairs are easy to conflate: `Identity` is an Apchi caller,
+a Trino Identity is whoever runs a query; a Revert is a commit, a Halt is what follows a Revert
+that failed too.
 
 ## Libraries
 
@@ -131,7 +133,7 @@ could not infer from the code, and the section that argues it:
 ```python
 # kubelet takes up to syncFrequency (60s) to project a ConfigMap change into the
 # pod, and Trino then re-reads the rules file on its own security.refresh-period
-# timer. The two delays add. See §7.5.
+# timer. The two delays add. See apchi_implementation.md §5.
 await self._wait_for_rules_reload()
 ```
 

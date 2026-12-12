@@ -1,5 +1,7 @@
 # All client certificates live in one Kubernetes Secret
 
+**Superseded in part by [ADR-0012](0012-git-holds-the-configuration-argo-cd-delivers-it.md).** Certificates are files in the configuration repository; delivery still mounts them as one Secret.
+
 Every Client Certificate Apchi manages is stored as keys in a single Kubernetes Secret,
 mounted once at a fixed directory on the coordinator and on workers. Adding a certificate
 adds keys to that Secret; the pod spec never changes.

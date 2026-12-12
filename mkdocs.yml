@@ -72,12 +72,11 @@ hooks:
 nav:
   - Home: index.md
   - Getting started: getting-started.md
-  - Concepts: concepts.md
   - Glossary: glossary.md
   - Changelog: changelog.md
   - Deploying:
+      - Delivery: deploying/delivery.md
       - OpenShift and restricted clusters: deploying/openshift.md
-      - Argo CD: deploying/argo-cd.md
   - Reference:
       - HTTP API: reference/api.md
       - The chart: reference/apchi-chart.md

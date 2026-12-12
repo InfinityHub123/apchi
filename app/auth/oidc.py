@@ -67,8 +67,8 @@ class OidcError(Exception):
 
 class OidcNotConfigured(OidcError):
     """`sso` mode without the settings it needs. Raised on every request rather than at
-    startup, because a pod that refuses to start takes `/health` down with it and §19's
-    answer to a broken configuration is a Cluster that says so, not one that is gone."""
+    startup, because a pod that refuses to start takes `/health` down with it, and a broken
+    configuration should be an Apchi that says so, not one that is gone."""
 
 
 @dataclass(frozen=True)
@@ -323,7 +323,7 @@ class OidcProvider:
         """The person's Apchi username, from the configured claim.
 
         A missing claim fails the login. The alternative -- falling back to `sub` -- would
-        record §20's audit under whatever opaque string the provider uses for a primary key
+        name commits after whatever opaque string the provider uses for a primary key
         (Dex returns `Cg0wLTM4NS0yODA4OS0wEgRtb2Nr`), which is an actor nobody can look up.
         """
         claim = self._settings.oidc_username_claim

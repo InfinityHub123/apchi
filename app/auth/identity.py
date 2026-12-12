@@ -16,7 +16,7 @@ Role = Literal["operator", "admin"]
 Via = Literal["none", "password", "sso"]
 
 #: What a caller is called when the mode asks nobody to authenticate. A real name rather than
-#: an empty string, so an audit record from such a Cluster reads as "anonymous did this"
+#: an empty string, so a commit made in that mode reads as "anonymous did this"
 #: instead of looking like a record that lost its actor.
 ANONYMOUS = "anonymous"
 

@@ -28,9 +28,9 @@ or a Raw File is a placeholder in its entirety. A secret in a server file reache
 
 ## What a sync does
 
-Each cluster is one Argo CD Application ([`application.yaml`](application.yaml)) rendered by
-[`render.sh`](render.sh): the official chart with the platform's values and then this
-configuration's, and [`chart/`](chart) beside it.
+Each cluster is one Argo CD Application (`application.yaml`) rendered by
+`render.sh`: the official chart with the platform's values and then this
+configuration's, and `chart/` beside it.
 
 1. **lock** (Sync hook, wave −1): take ConfigMap `apchi-rollout-lock`. Exactly one cluster
    holds it, so clusters change one at a time. A revision Apchi has reverted stops here.
@@ -55,13 +55,13 @@ configuration's, and [`chart/`](chart) beside it.
 ## Installing it
 
 - A sidecar of `argocd-repo-server` with `helm` and `argocd-vault-plugin`, with this directory
-  at `/home/argocd/apchi-delivery` and [`plugin.yaml`](plugin.yaml) as its plugin config.
+  at `/home/argocd/apchi-delivery` and `plugin.yaml` as its plugin config.
 - Each Application: `retry.limit: 0`, because Apchi reverts a failed sync instead; automated
   sync on.
 - Vault keeps enough versions (`max_versions`) for the commits a revert may return to.
 - Apchi's chart creates the `apchi-delivery` ServiceAccount the Jobs run as.
 
-The platform's values must not set the lists [`chart/templates/trino-values.yaml`](chart/templates/trino-values.yaml)
+The platform's values must not set the lists `chart/templates/trino-values.yaml`
 sets, since a later values file replaces a list whole. The properties in `owned` in
-[`chart/values.yaml`](chart/values.yaml) are the platform's, and a configuration that sets one
+`chart/values.yaml` are the platform's, and a configuration that sets one
 fails to render.

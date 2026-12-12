@@ -6,6 +6,15 @@
   "certificates" (include "apchi.directory" (dict "root" . "directory" "certificates") | fromJson)
   "raw" (include "apchi.directory" (dict "root" . "directory" "raw") | fromJson)
   "env" $server.env -}}
+---
+# Every commit changes this, so every cluster syncs every commit and its status names it -- a
+# revert would otherwise leave a cluster that never took the reverted change with nothing to do.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $release }}-apchi-revision
+data:
+  revision: {{ .Values.revision | quote }}
 {{- range $name, $data := $secrets }}
 ---
 # The Vault Plugin fills in each placeholder.
@@ -27,18 +36,23 @@ stringData: {{ toJson $data }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $release }}-apchi-{{ $job.name }}
+  # A new Job every sync: Argo CD reads an existing Job of the same name, from an earlier
+  # sync, as this one's result.
+  generateName: {{ $release }}-apchi-{{ $job.name }}-
   annotations:
     argocd.argoproj.io/hook: {{ $job.hook }}
     argocd.argoproj.io/sync-wave: {{ $job.wave | quote }}
-    # Kept until the next sync, so a failed one's log is there to report.
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded
 spec:
   backoffLimit: 0
+  # A failed one stays a day, so report can read its log.
+  ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:
         apchi/release: {{ $release }}
+        apchi/hook: {{ $job.name }}
+        apchi/revision: {{ $.Values.revision | trunc 12 | quote }}
     spec:
       restartPolicy: Never
       serviceAccountName: {{ $.Values.serviceAccount }}

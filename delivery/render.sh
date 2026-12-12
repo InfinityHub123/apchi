@@ -14,7 +14,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp -r "$here/chart" "$work/chart"
+# -L: the package may be mounted from a ConfigMap, whose files are symlinks.
+cp -rL "$here/chart" "$work/chart"
 mkdir -p "$work/chart/config"
 for directory in catalogs server access-control resource-groups certificate-mapping certificates raw; do
   if [ -d "$directory" ]; then cp -r "$directory" "$work/chart/config/"; fi

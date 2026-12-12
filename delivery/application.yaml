@@ -10,6 +10,7 @@ spec:
     # The configuration repository Apchi writes.
     repoURL: https://gitlab.example.com/data/trino-configuration.git
     targetRevision: main
+    path: .
     plugin:
       name: apchi-delivery
       env:

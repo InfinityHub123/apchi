@@ -40,6 +40,8 @@ _CONFIG: Final = {
     "discovery.uri": "http://localhost:8080",
     "catalog.management": "dynamic",
 }
+#: The official chart's coordinator container, whose image the probe runs.
+_CONTAINER: Final = "trino-coordinator"
 _NODE: Final = {"node.environment": "apchi_probe", "node.data-dir": "/data/trino"}
 #: How much of a failed probe's log to read. A bootstrap failure prints its cause, then every
 #: property Trino knows: on 483 the cause sat 3,000 lines from the end.
@@ -143,9 +145,7 @@ def manifest(
     mount that never updates never needs to. The image's example catalogs are hidden, so a
     catalog named `memory` does not already exist.
     """
-    image = next(
-        c["image"] for c in spec["containers"] if c["name"] == settings.trino_container_name
-    )
+    image = next(c["image"] for c in spec["containers"] if c["name"] == _CONTAINER)
     mounts: list[dict[str, Any]] = [{"name": "no-catalogs", "mountPath": f"{TRINO}/catalog"}]
     mounts += [
         {"name": "files", "mountPath": path, "subPath": f"f{i}", "readOnly": True}

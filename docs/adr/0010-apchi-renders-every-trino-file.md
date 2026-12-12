@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # Apchi renders every Trino file; the chart renders none
+
+**Superseded by [ADR-0012](0012-git-holds-the-configuration-argo-cd-delivers-it.md).** Apchi writes Trino's files to Git; delivery maps them onto the official chart.
 
 Apchi writes every file under `/etc/trino`: `config.properties`, `jvm.config`,
 `node.properties` and `log.properties` for the coordinator and the workers, alongside the

@@ -1,5 +1,7 @@
 # A single Configuration Candidate, not per-user transactions
 
+**Superseded in part by [ADR-0012](0012-git-holds-the-configuration-argo-cd-delivers-it.md).** The single Candidate stands, as one merge request; Snapshots are Git commits.
+
 Operators edit one mutable Configuration Candidate per Cluster, derived from the latest
 Snapshot. Resource changes (`POST /catalogs`, `PUT /resource-groups`) land in it directly;
 `POST /applies` promotes it through the lifecycle. There is no transaction object to create,

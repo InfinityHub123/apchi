@@ -1,5 +1,7 @@
 # Coordinator rollout uses RollingUpdate, and a rollout destroys running queries
 
+**Superseded by [ADR-0012](0012-git-holds-the-configuration-argo-cd-delivers-it.md).** Delivery restarts the coordinator with `Recreate`, after it has left the Gateway's routing and drained.
+
 Trino cannot drain a coordinator: `NodeStateManager.transitionState()` throws
 `UnsupportedOperationException("Cannot drain coordinator")`, and the graceful shutdown API
 is documented as usable "exclusively on workers". There is no coordinator HA

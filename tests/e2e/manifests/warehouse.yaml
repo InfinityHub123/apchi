@@ -1,0 +1,33 @@
+# A database a catalog reaches, with a password kept in Vault.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: warehouse
+spec:
+  selector:
+    matchLabels: {app: warehouse}
+  template:
+    metadata:
+      labels: {app: warehouse}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17.6
+          env:
+            - {name: POSTGRES_DB, value: warehouse}
+            - {name: POSTGRES_USER, value: reader}
+            - {name: POSTGRES_PASSWORD, value: warehouse-password}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, reader]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: warehouse
+spec:
+  selector: {app: warehouse}
+  ports:
+    - port: 5432

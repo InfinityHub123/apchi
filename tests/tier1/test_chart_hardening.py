@@ -63,7 +63,7 @@ def test_the_validation_pod_apchi_builds_is_restricted() -> None:
     """Apchi creates this one itself, so no chart value could fix it: a namespace enforcing the
     restricted level would refuse it, and every validation fail before Trino had run. Its files
     hold keys, so they are group-readable only."""
-    spec = {"containers": [{"name": "trino", "image": "trinodb/trino:484"}]}
+    spec = {"containers": [{"name": "trino-coordinator", "image": "trinodb/trino:484"}]}
     files = {"/etc/trino/x": "y"}
 
     pod = manifest("p", spec, files, Settings())["spec"]

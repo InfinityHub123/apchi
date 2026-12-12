@@ -4,7 +4,7 @@ What changed between releases, for whoever automates against Apchi's API.
 
 While Apchi is `0.x` a breaking change may land in any minor release, and each one is named
 under `## Breaking` below. The contract firms up at 1.0. There is no `/api/v2` planned and no
-deprecation window; §19 of `apchi_implementation.md` argues why.
+deprecation window.
 
 `## Breaking` is the only part of an entry that has to be here. `openapi.json` is the contract
 itself and the release notes carry the commit log, so neither is worth repeating.
@@ -16,9 +16,26 @@ Two breaks the committed contract cannot show you, and which belong here when th
 - A response *value* can move with no schema change. A Client Certificate's
   `valid`/`expiring`/`expired` is recomputed on every read against
   `certificate_expiring_within_days`, so a client branching on it reads a different answer once
-  an Admin changes that setting (§13.2).
+  an Admin changes that setting.
 
-## Unreleased
+## Unreleased (the `gitops` branch)
+
+### Breaking
+
+Apchi manages Trino's native configuration files in Git, with their secrets in Vault, and the
+platform's Argo CD delivers them with the official Trino chart and the package in `delivery/`
+(ADR-0012). There is no migration: nobody runs the earlier design.
+
+- MongoDB, Snapshots, rollback, local users and API tokens are gone. History is the Git
+  repository's; a failed sync is reverted.
+- Apchi's chart installs no Trino and needs a Git provider and Vault (`git.*`, `vault.*`);
+  `clusters` is a list of names.
+- The API speaks Trino's formats: `PUT /catalogs/{name}`, `GET`/`PUT /permissions`,
+  `PUT /resource-groups` and `PUT /certificate-mapping` with Trino's JSON,
+  `PUT /client-certificates/{name}`, `PUT /admin/server/{file}`, `PUT /admin/files/{name}`.
+  `POST /apply` validates and merges; `GET /delivery` reports each cluster.
+
+The rest of this section describes the design on `main`.
 
 `trino.https.clientCa` takes the CA client certificates are checked against from a Secret or
 ConfigMap of its own, for an issuer that keeps only the server's certificate in
