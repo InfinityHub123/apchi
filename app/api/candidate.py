@@ -100,10 +100,12 @@ async def apply_status(repo: RepoDep, applier: ApplierDep) -> ApplyStatus:
         )
     verdict = await repo.git.status(request.head)
     last = last if last and last.head == request.head else None
+    # Validated but not yet merged is still pending.
+    state = "pending" if last and last.state == "pending" else verdict.state if verdict else "none"
     return ApplyStatus(
         merge_request=request.url,
         head=request.head,
-        state=verdict.state if verdict else "none",
+        state=state,
         description=verdict.description if verdict else "",
         failures=last.failures if last else [],
         warnings=last.warnings if last else [],

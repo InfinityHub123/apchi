@@ -89,10 +89,10 @@ class Applier:
             await git.set_status(request.head, "failure", "Validation could not run")
             logger.exception("validation could not run", extra={"head": request.head})
             return
-        # Before the status, which is what readers of the verdict see first.
-        self.last = Outcome(head=request.head, state="success", warnings=warnings)
+        self.last = Outcome(head=request.head, state="pending", warnings=warnings)
         await git.set_status(request.head, "success", "Validated")
         await self._repo.merge(request, f"Apply {request.head[:12]}, by {actor().subject}")
+        self.last = Outcome(head=request.head, state="success", warnings=warnings)
         logger.info("merged", extra={"head": request.head})
 
     async def shutdown(self) -> None:
