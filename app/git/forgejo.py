@@ -112,7 +112,6 @@ class Forgejo:
                 "Do": "merge",
                 "MergeTitleField": message,
                 "head_commit_id": request.head,
-                "delete_branch_after_merge": True,
             },
         )
 

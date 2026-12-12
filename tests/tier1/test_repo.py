@@ -85,7 +85,7 @@ async def _merged(repo: Repo, files: dict[str, str | None]) -> None:
     await repo.save(await repo.load(), files)
     request = await repo.merge_request()
     assert request is not None
-    await repo.git.merge(request, "Apply")
+    await repo.merge(request, "Apply")
 
 
 async def test_a_revert_restores_the_files_and_secrets_before_a_commit(repo: Repo) -> None:

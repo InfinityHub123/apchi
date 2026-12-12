@@ -72,7 +72,7 @@ class GitProvider(Protocol):
         ...
 
     async def merge(self, request: MergeRequest, message: str) -> None:
-        """Merge, deleting the source branch."""
+        """Merge. The source branch stays until it is deleted."""
         ...
 
     async def close(self, request: MergeRequest) -> None:

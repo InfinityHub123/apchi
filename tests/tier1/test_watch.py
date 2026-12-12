@@ -25,7 +25,7 @@ async def _merged(repo: Repo, files: dict[str, str | None]) -> str:
     await repo.save(await repo.load(), files)
     request = await repo.merge_request()
     assert request is not None
-    await repo.git.merge(request, "Apply")
+    await repo.merge(request, "Apply")
     return (await repo.git.history(repo.main, 1))[0].sha
 
 

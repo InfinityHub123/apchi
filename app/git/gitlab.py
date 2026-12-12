@@ -134,7 +134,6 @@ class GitLab:
             {
                 "merge_commit_message": message,
                 "sha": request.head,
-                "should_remove_source_branch": True,
             },
         )
 

@@ -116,6 +116,13 @@ class Repo:
     async def merge_request(self) -> MergeRequest | None:
         return await self.git.merge_request(self.branch)
 
+    async def merge(self, request: MergeRequest, message: str) -> None:
+        """Merge the Candidate into `main`, and delete its branch at once. Left to the Git
+        provider, the branch goes asynchronously, and an edit in between would commit onto a
+        branch about to be deleted."""
+        await self.git.merge(request, message)
+        await self.git.delete_branch(self.branch)
+
     async def reset(self) -> None:
         """Discard every change: close the merge request and delete the working branch."""
         if (request := await self.merge_request()) is not None:

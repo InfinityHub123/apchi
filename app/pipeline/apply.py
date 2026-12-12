@@ -92,7 +92,7 @@ class Applier:
         # Before the status, which is what readers of the verdict see first.
         self.last = Outcome(head=request.head, state="success", warnings=warnings)
         await git.set_status(request.head, "success", "Validated")
-        await git.merge(request, f"Apply {request.head[:12]}, by {actor().subject}")
+        await self._repo.merge(request, f"Apply {request.head[:12]}, by {actor().subject}")
         logger.info("merged", extra={"head": request.head})
 
     async def shutdown(self) -> None:
