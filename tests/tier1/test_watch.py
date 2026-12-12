@@ -28,7 +28,10 @@ async def _merged(repo: Repo, files: dict[str, str | None]) -> str:
         pulls = await repo.git._get("/pulls", state="all")  # type: ignore[attr-defined]
         branch = await repo.git.head(repo.branch)
         raise AssertionError(
-            [(p["number"], p["state"], p.get("merged"), p["head"]["ref"], p["head"]["sha"]) for p in pulls]
+            [
+                (p["number"], p["state"], p.get("merged"), p["head"]["ref"], p["head"]["sha"])
+                for p in pulls
+            ]
             + [branch]
         )
     await repo.merge(request, "Apply")
