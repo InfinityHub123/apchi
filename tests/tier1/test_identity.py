@@ -17,7 +17,6 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from starlette.routing import Route
 
-from app.adapters.trino import Trino
 from app.api.deps import caller
 from app.auth.identity import NOBODY, Identity
 from app.config import AuthMode, Settings
@@ -110,12 +109,11 @@ async def _status(http: AsyncClient, method: str, path: str) -> int:
 async def _serving(app: FastAPI, fake_kubernetes: FakeKubernetes) -> AsyncIterator[AsyncClient]:
     """The `client` fixture's wiring, over an app the caller built.
 
-    The lifespan matters: the stores live on `app.state`, and without it a gated route fails
-    on a missing store rather than on the gate -- which would make these tests pass for the
+    The lifespan matters: the repository lives on `app.state`, and without it a gated route fails
+    on a missing repository rather than on the gate -- which would make these tests pass for the
     wrong reason.
     """
     app.state.kubernetes = fake_kubernetes
-    app.state.trinos = [Trino(url="http://127.0.0.1:1")]
     async with (
         AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
         app.router.lifespan_context(app),
@@ -167,7 +165,7 @@ def test_nobody_is_an_admin() -> None:
 def test_the_contract_is_not_empty() -> None:
     """The coverage tests below iterate the contract, so an unreadable or empty one would
     make them pass by testing nothing."""
-    assert sum(1 for _ in _operations()) > 40
+    assert sum(1 for _ in _operations()) > 30
 
 
 async def test_every_route_but_health_requires_an_identity(
@@ -239,7 +237,7 @@ async def test_health_needs_no_identity(unauthenticatable: AsyncClient) -> None:
 
 async def test_an_operator_is_refused_every_admin_route(as_operator: AsyncClient) -> None:
     """All of /admin/*, not a sample: these inject low-level configuration and freeze mutation
-    (§3), and PUT /admin/permissions/enforcement can open a Cluster to every identity without
+    (§3), and PUT /admin/permissions/enforced can open a Cluster to every identity without
     a grant."""
     reachable = [
         f"{method.upper()} {path}"
@@ -262,6 +260,6 @@ async def test_an_operator_reaches_the_operator_surface(as_operator: AsyncClient
 async def test_an_admin_reaches_the_admin_surface(client: AsyncClient) -> None:
     """`none` mode, the default, resolves to an Admin -- so the existing suite exercising
     /admin/* is itself the proof this slice changed no behaviour."""
-    response = await client.get("/api/v1/admin/maintenance-mode")
+    response = await client.get("/api/v1/admin/files")
 
     assert response.status_code == 200, response.text

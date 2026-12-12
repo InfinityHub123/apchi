@@ -1,0 +1,37 @@
+# One Trino cluster. Its name is the Helm release, and Apchi's `clusters` lists it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: trino-a
+  namespace: argocd
+spec:
+  project: default
+  source:
+    # The configuration repository Apchi writes.
+    repoURL: https://gitlab.example.com/data/trino-configuration.git
+    targetRevision: main
+    plugin:
+      name: apchi-delivery
+      env:
+        - name: CHART_VERSION
+          value: 1.45.0
+        - name: HELM_VALUES
+          value: |
+            server:
+              workers: 3
+            coordinator:
+              resources:
+                requests: {cpu: "2", memory: 8Gi}
+        - name: DELIVERY_VALUES
+          value: |
+            gateway:
+              url: http://trino-gateway.gateway:8080
+              routingGroup: analytics
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: trino
+  syncPolicy:
+    automated: {}
+    # Apchi reverts a failed sync; a retry would deliver what it is about to revert.
+    retry:
+      limit: 0

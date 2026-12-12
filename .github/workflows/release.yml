@@ -93,8 +93,8 @@ jobs:
           cat > /tmp/notes.md <<EOF
           \`\`\`sh
           helm install apchi oci://$REGISTRY/$owner/charts/apchi --version $version \\
-            --namespace trino --set mongodb.uri=mongodb://your-mongo:27017 \\
-            --set trino.https.existingSecret=trino-tls
+            --namespace trino --set git.url=https://gitlab.example.com \\
+            --set git.repository=data/trino-configuration --set vault.url=https://vault.example.com
           \`\`\`
 
           Image: \`$REGISTRY/$owner/apchi:$version\` (linux/amd64, linux/arm64)

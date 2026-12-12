@@ -1,13 +1,7 @@
-"""The caller, resolved to one of §3's two Apchi roles.
+"""The caller, resolved to one of Apchi's two roles.
 
-§3 has exactly two: Operators own all six Sections, and Admins do everything Operators can
-plus inject low-level configuration and freeze mutation. End Users are never Apchi users --
-they are the subject of permissions and resource groups and have no identity here at all, so
-there is no role for them to hold.
-
-Shaped for §20 as much as for §19. Audit records an actor, and `subject` plus `via` is what
-makes "who changed this" answerable in a way that survives a token being revoked or a user
-being disabled: the record says what authenticated, not just who claimed to.
+Operators own the Sections; Admins can also set the Admin values. The commit that records a
+change is named after `subject`.
 """
 
 from typing import Literal
@@ -19,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 Role = Literal["operator", "admin"]
 
 #: How the caller proved who they are. `none` is the mode where nobody proves anything.
-Via = Literal["none", "password", "sso", "token"]
+Via = Literal["none", "password", "sso"]
 
 #: What a caller is called when the mode asks nobody to authenticate. A real name rather than
 #: an empty string, so an audit record from such a Cluster reads as "anonymous did this"
@@ -35,9 +29,6 @@ class Identity(BaseModel):
     subject: str
     role: Role
     via: Via
-    #: Set when `via` is "token": which token, so a revocation has something to name and an
-    #: audit trail distinguishes an automation from the person who minted it.
-    token_id: str | None = None
 
     @property
     def is_admin(self) -> bool:

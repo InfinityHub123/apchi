@@ -1,0 +1,7 @@
+apiVersion: v2
+name: apchi-delivery
+description: >-
+  Delivers an Apchi configuration repository to a Trino cluster installed with the official
+  trinodb/charts chart: the values that chart is given, and the Secrets and hook Jobs beside it.
+type: application
+version: 0.1.0

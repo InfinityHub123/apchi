@@ -1,4 +1,4 @@
-"""Logging: correlation by Apply id, and redaction that is never conditional.
+"""Logging: redaction that is never conditional.
 
 The redaction filter runs at every level in every environment. A filter that is
 switched on per environment is one configuration mistake away from not redacting,
@@ -8,16 +8,10 @@ and non-production credentials are credentials to real systems.
 import json
 import logging
 import re
-from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
 from app.config import Settings
-
-# Set for the duration of an Apply so one identifier yields the whole story of a
-# failure. Several things poll concurrently during an Apply; without this their
-# lines interleave and no log level makes them readable.
-apply_id_var: ContextVar[str | None] = ContextVar("apply_id", default=None)
 
 REDACTED = "[redacted]"
 
@@ -41,22 +35,17 @@ _SECRET_NAMES = (
     "keytab",
 )
 
-# Credentials embedded in a URL, e.g. mongodb://user:pass@host:27017. The property
-# name (mongodb.connection-url) matches no secret pattern, so the value has to be
-# inspected rather than the key.
+# Credentials embedded in a URL, e.g. jdbc:postgresql://user:pass@host/db. The property name
+# (connection-url) matches no secret pattern, so the value has to be inspected rather than the
+# key.
 _URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@")
 
-# An Apchi token, by value. The names below catch a secret sitting next to a field name that
-# looks secret-bearing; a token logged on its own -- in a message, in a URL, in an exception
-# from something that was handed one -- has no such neighbour. The `apchi_` prefix exists so
-# this rule can exist, which is the same trick as the URL credentials above.
-_TOKEN_VALUE = re.compile(r"\bapchi_[A-Za-z0-9_-]{16,}")
 _INLINE = re.compile(
     r"(?i)\b(" + "|".join(re.escape(n) for n in _SECRET_NAMES) + r")\b(\s*[=:]\s*)(\S+)"
 )
 
 
-def _is_secret_name(name: str) -> bool:
+def is_secret_name(name: str) -> bool:
     lowered = name.lower()
     return any(s in lowered for s in _SECRET_NAMES)
 
@@ -65,22 +54,13 @@ def redact(value: Any) -> Any:
     """Recursively replace secret-bearing values. Used by the filter and by callers
     building structured log payloads."""
     if isinstance(value, dict):
-        return {k: (REDACTED if _is_secret_name(str(k)) else redact(v)) for k, v in value.items()}
+        return {k: (REDACTED if is_secret_name(str(k)) else redact(v)) for k, v in value.items()}
     if isinstance(value, list):
         return [redact(v) for v in value]
     if isinstance(value, str):
         value = _INLINE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", value)
-        value = _URL_CREDENTIALS.sub(lambda m: f"{m.group(1)}{m.group(2)}:{REDACTED}@", value)
-        return _TOKEN_VALUE.sub(REDACTED, value)
+        return _URL_CREDENTIALS.sub(lambda m: f"{m.group(1)}{m.group(2)}:{REDACTED}@", value)
     return value
-
-
-class ApplyIdFilter(logging.Filter):
-    """Injects the in-flight Apply's identifier into every record."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.apply_id = apply_id_var.get()
-        return True
 
 
 class RedactionFilter(logging.Filter):
@@ -97,12 +77,11 @@ class RedactionFilter(logging.Filter):
         for key, value in list(record.__dict__.items()):
             if key in _RESERVED:
                 continue
-            record.__dict__[key] = REDACTED if _is_secret_name(key) else redact(value)
+            record.__dict__[key] = REDACTED if is_secret_name(key) else redact(value)
         return True
 
 
 _RESERVED = frozenset(logging.LogRecord("", 0, "", 0, "", None, None).__dict__) | {
-    "apply_id",
     "message",
     "asctime",
     "taskName",
@@ -137,13 +116,10 @@ class JsonFormatter(logging.Formatter):
         }
         if self._debug:
             payload["line"] = record.lineno
-        apply_id = getattr(record, "apply_id", None)
-        if apply_id:
-            payload["apply_id"] = apply_id
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         for key, value in record.__dict__.items():
-            if key not in _RESERVED and key != "apply_id":
+            if key not in _RESERVED:
                 payload[key] = value
         return json.dumps(payload, default=str)
 
@@ -154,10 +130,8 @@ class ConsoleFormatter(logging.Formatter):
         self._debug = debug
 
     def format(self, record: logging.LogRecord) -> str:
-        apply_id = getattr(record, "apply_id", None)
-        prefix = f"[{apply_id}] " if apply_id else ""
         origin = f"{record.name}:{record.lineno} " if self._debug else ""
-        line = f"{timestamp(record)} {record.levelname:<7} {origin}{prefix}{record.getMessage()}"
+        line = f"{timestamp(record)} {record.levelname:<7} {origin}{record.getMessage()}"
         # `format` is overridden whole, so the base class never appends the traceback; every
         # `logger.exception` printed its message and lost its stack trace.
         if record.exc_info:
@@ -174,7 +148,6 @@ def configure_logging(settings: Settings) -> None:
     formatter = JsonFormatter if settings.effective_log_json else ConsoleFormatter
     handler = logging.StreamHandler()
     handler.setFormatter(formatter(debug=settings.debug))
-    handler.addFilter(ApplyIdFilter())
     handler.addFilter(RedactionFilter())
 
     root = logging.getLogger()
@@ -188,11 +161,9 @@ def configure_logging(settings: Settings) -> None:
     # drowns the signal the level was raised to find.
     #
     # Debugging mode does not change that. The obvious debugging mode -- every library at
-    # DEBUG -- is the one that leaks: `pymongo.command` prints each document Apchi sends, and
-    # the Kubernetes client prints every response body, Secrets included. Neither can be
-    # redacted, because a BSON document and a base64 Secret have no field names for the
-    # filter to recognise. So Apchi logs its own outbound calls instead, by name and timing,
-    # in the adapters.
+    # DEBUG -- is the one that leaks: the Kubernetes client prints every response body, Secrets
+    # included, and a base64 Secret has no field names for the filter to recognise. So Apchi
+    # logs its own outbound calls instead, by name and timing, in the adapters.
     root.setLevel(logging.WARNING)
     logging.getLogger("app").setLevel(settings.effective_log_level)
 
