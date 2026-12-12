@@ -1,13 +1,14 @@
 """GitLab, through `/api/v4`."""
 
-import base64
+import asyncio
 import ssl
+import time
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
-from app.git import STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
+from app.git import SETTLE_SECONDS, STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
 
 #: GitLab's names for the states Apchi posts.
 _POSTED: dict[State, str] = {"pending": "pending", "success": "success", "failure": "failed"}
@@ -37,11 +38,24 @@ class GitLab:
         response.raise_for_status()
         return response.json() if response.content else None
 
-    async def read(self, ref: str, path: str) -> tuple[str, str] | None:
-        found = await self._get(f"/repository/files/{quote(path, safe='')}", ref=ref)
-        if found is None:
-            return None
-        return base64.b64decode(found["content"]).decode(), found["blob_id"]
+    async def _blobs(self, ref: str) -> dict[str, str]:
+        """Every file's blob id at `ref`, by path."""
+        blobs: dict[str, str] = {}
+        page = 1
+        while entries := await self._get(
+            "/repository/tree", ref=ref, recursive="true", per_page=100, page=page
+        ):
+            blobs |= {entry["path"]: entry["id"] for entry in entries if entry["type"] == "blob"}
+            page += 1
+        return blobs
+
+    async def files(self, ref: str) -> dict[str, tuple[str, str]]:
+        files: dict[str, tuple[str, str]] = {}
+        for path, blob in (await self._blobs(ref)).items():
+            response = await self._http.get(f"{self._project}/repository/blobs/{blob}/raw")
+            response.raise_for_status()
+            files[path] = (response.text, blob)
+        return files
 
     async def head(self, branch: str) -> str | None:
         found = await self._get(f"/repository/branches/{quote(branch, safe='')}")
@@ -58,12 +72,11 @@ class GitLab:
         # GitLab checks a file's last commit rather than its blob, so the blob id is compared
         # here, just before the write. Between the two a write can still slip in; GitLab gives
         # no blob precondition to close that.
+        current = await self._blobs(start or branch)
         actions = []
         for path, (content, blob) in sorted(files.items()):
-            if blob is not None:
-                current = await self.read(start or branch, path)
-                if current is None or current[1] != blob:
-                    raise Conflict(f"{path} changed on {branch}")
+            if current.get(path) != blob:
+                raise Conflict(f"{path} changed on {branch}")
             if content is None:
                 actions.append({"action": "delete", "file_path": path})
             else:
@@ -95,6 +108,7 @@ class GitLab:
         return MergeRequest(
             number=found["iid"],
             branch=found["source_branch"],
+            target=found["target_branch"],
             head=found["sha"],
             url=found["web_url"],
         )
@@ -112,19 +126,21 @@ class GitLab:
         )
         return self._request(found)
 
-    async def merge_request(self, branch: str) -> MergeRequest | None:
-        found = await self._get("/merge_requests", state="opened", source_branch=branch)
-        return self._request(found[0]) if found else None
+    async def merge_requests(self) -> list[MergeRequest]:
+        found = await self._get("/merge_requests", state="opened", per_page=100) or []
+        return [self._request(request) for request in found]
 
     async def merge(self, request: MergeRequest, message: str) -> None:
+        # GitLab checks a new request's mergeability in the background, and refuses to merge it
+        # until it has.
+        deadline = time.monotonic() + SETTLE_SECONDS
+        path = f"/merge_requests/{request.number}"
+        while (await self._get(path) or {}).get("merge_status") in ("unchecked", "checking"):
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"GitLab did not finish checking merge request {request.number}")
+            await asyncio.sleep(1)
         await self._send(
-            "PUT",
-            f"/merge_requests/{request.number}/merge",
-            {
-                "merge_commit_message": message,
-                "sha": request.head,
-                "should_remove_source_branch": True,
-            },
+            "PUT", f"{path}/merge", {"merge_commit_message": message, "sha": request.head}
         )
 
     async def close(self, request: MergeRequest) -> None:

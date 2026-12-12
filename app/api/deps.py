@@ -1,10 +1,9 @@
-"""Shared request dependencies: the store, the caller, and the gates every route passes."""
+"""Shared request dependencies: the repository, the caller, and the gates every route passes."""
 
 from typing import Annotated
 
 from fastapi import Depends, Request
 
-from app.adapters.kubernetes import KubernetesAdapter
 from app.api.errors import Conflict, Forbidden, Unauthenticated
 from app.auth.actor import acting_as
 from app.auth.identity import NOBODY, Identity
@@ -12,7 +11,8 @@ from app.auth.oidc import OidcProvider
 from app.auth.signed import SESSION_COOKIE, read
 from app.config import AuthMode, Settings
 from app.pipeline.apply import Applier
-from app.store import Store
+from app.pipeline.watch import Watcher
+from app.repo import Repo
 
 
 def settings_of(request: Request) -> Settings:
@@ -23,12 +23,20 @@ def settings_of(request: Request) -> Settings:
 SettingsDep = Annotated[Settings, Depends(settings_of)]
 
 
-def store_of(request: Request) -> Store:
-    store: Store = request.app.state.store
-    return store
+def repo_of(request: Request) -> Repo:
+    repo: Repo = request.app.state.repo
+    return repo
 
 
-StoreDep = Annotated[Store, Depends(store_of)]
+RepoDep = Annotated[Repo, Depends(repo_of)]
+
+
+def watcher_of(request: Request) -> Watcher:
+    watcher: Watcher = request.app.state.watcher
+    return watcher
+
+
+WatcherDep = Annotated[Watcher, Depends(watcher_of)]
 
 
 def applier_of(request: Request) -> Applier:
@@ -37,14 +45,6 @@ def applier_of(request: Request) -> Applier:
 
 
 ApplierDep = Annotated[Applier, Depends(applier_of)]
-
-
-def kubernetes_of(request: Request) -> KubernetesAdapter:
-    kubernetes: KubernetesAdapter = request.app.state.kubernetes
-    return kubernetes
-
-
-KubernetesDep = Annotated[KubernetesAdapter, Depends(kubernetes_of)]
 
 
 def oidc_of(request: Request) -> OidcProvider:

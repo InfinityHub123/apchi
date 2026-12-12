@@ -37,6 +37,7 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
           helm lint charts/apchi --values charts/apchi/ci/https.yaml
+          helm lint delivery/chart
           uv run python scripts/check_chart_env.py
 
       # A real Forgejo, a real Vault and a real Trino via Testcontainers; only Kubernetes is
@@ -44,8 +45,7 @@ jobs:
       - name: Tier 1 -- behavioural
         # A per-test limit so a test that stops making progress names itself. Without it a
         # suite that stalls looks like a suite that is working, and the job dies on the
-        # runner's own timeout with nothing to point at. Generous: the slowest test here
-        # genuinely restarts a Trino container.
+        # runner's own timeout with nothing to point at.
         run: uv run pytest tests/tier1 -q --timeout=300 --timeout-method=signal
 
   docs:

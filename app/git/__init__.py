@@ -15,6 +15,7 @@ State = Literal["pending", "success", "failure"]
 class MergeRequest:
     number: int
     branch: str
+    target: str
     head: str
     url: str
 
@@ -39,8 +40,8 @@ class Conflict(Exception):
 
 
 class GitProvider(Protocol):
-    async def read(self, ref: str, path: str) -> tuple[str, str] | None:
-        """A file's content and blob id at `ref`, or None when it is not there."""
+    async def files(self, ref: str) -> dict[str, tuple[str, str]]:
+        """Every file at `ref`: its content and blob id, by path."""
         ...
 
     async def head(self, branch: str) -> str | None:
@@ -67,12 +68,13 @@ class GitProvider(Protocol):
 
     async def open_merge_request(self, branch: str, target: str, title: str) -> MergeRequest: ...
 
-    async def merge_request(self, branch: str) -> MergeRequest | None:
-        """The open merge request from `branch`, if there is one."""
+    async def merge_requests(self) -> list[MergeRequest]:
+        """Every open merge request."""
         ...
 
     async def merge(self, request: MergeRequest, message: str) -> None:
-        """Merge, deleting the source branch."""
+        """Merge, and return once the target branch holds the merge. The source branch stays
+        until it is deleted."""
         ...
 
     async def close(self, request: MergeRequest) -> None:
@@ -89,6 +91,9 @@ class GitProvider(Protocol):
 
     async def aclose(self) -> None: ...
 
+
+#: How long a provider is given to finish what it does in the background around a merge.
+SETTLE_SECONDS = 60.0
 
 #: The context every status Apchi posts is filed under.
 STATUS_CONTEXT = "apchi/validation"

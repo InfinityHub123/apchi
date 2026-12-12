@@ -134,8 +134,8 @@ spec:
                   key: {{ .Values.git.existingSecretKey | quote }}
             - name: APCHI_GIT_MAIN_BRANCH
               value: {{ .Values.git.mainBranch | quote }}
-            - name: APCHI_GIT_CANDIDATE_BRANCH
-              value: {{ .Values.git.candidateBranch | quote }}
+            - name: APCHI_GIT_CANDIDATE_PREFIX
+              value: {{ .Values.git.candidatePrefix | quote }}
             # Where secret values are kept.
             - name: APCHI_VAULT_URL
               value: {{ required "vault.url is required" .Values.vault.url | quote }}
@@ -159,36 +159,11 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
             # The clusters: each an Argo CD Application of the official Trino chart, whose
-            # name is also its release.
+            # name is also its release and the name delivery reports its status under.
             - name: APCHI_CLUSTERS
               value: {{ .Values.clusters | toJson | quote }}
-            - name: APCHI_ARGOCD_NAMESPACE
-              value: {{ .Values.argocd.namespace | quote }}
-            # What Apchi renders for Argo CD to deliver.
             - name: APCHI_TRINO_USER
-              value: {{ .Values.delivery.trinoUser | quote }}
-            - name: APCHI_TRINO_SECURITY_REFRESH_PERIOD
-              value: {{ .Values.delivery.securityRefreshPeriod | quote }}
-            - name: APCHI_CERTIFICATE_AUTHENTICATION
-              value: {{ .Values.delivery.certificateAuthentication | quote }}
-            - name: APCHI_VERIFICATION_CATALOG
-              value: {{ .Values.delivery.verificationCatalog | quote }}
-            - name: APCHI_CATALOG_STORE_DIR
-              value: {{ .Values.delivery.catalogStoreDir | quote }}
-            - name: APCHI_DRAIN_TIMEOUT_SECONDS
-              value: {{ .Values.delivery.drainTimeoutSeconds | int64 | quote }}
-            - name: APCHI_JOB_IMAGE
-              value: {{ .Values.delivery.jobImage | quote }}
-            {{- with .Values.delivery.gateway.url }}
-            - name: APCHI_GATEWAY_URL
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.delivery.gateway.authorizationSecret }}
-            - name: APCHI_GATEWAY_AUTHORIZATION_SECRET
-              value: {{ . | quote }}
-            {{- end }}
-            - name: APCHI_GATEWAY_ROUTING_GROUP
-              value: {{ .Values.delivery.gateway.routingGroup | quote }}
+              value: {{ .Values.trinoUser | quote }}
             - name: APCHI_CATALOG_CONNECTIVITY_BLOCKS_APPLY
               value: {{ .Values.validation.catalogConnectivityBlocksApply | quote }}
             - name: APCHI_VALIDATION_TIMEOUT_SECONDS
@@ -208,8 +183,6 @@ spec:
             {{- end }}
             - name: APCHI_CERTIFICATE_EXPIRING_WITHIN_DAYS
               value: {{ .Values.certificates.expiringWithinDays | int64 | quote }}
-            - name: APCHI_CLIENT_CERTIFICATE_MAX_BYTES
-              value: {{ .Values.certificates.maxBytes | int64 | quote }}
             {{- with .Values.logging.level }}
             - name: APCHI_LOG_LEVEL
               value: {{ . | quote }}

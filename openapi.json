@@ -60,7 +60,7 @@
           "failures": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/ValidationFailure"
+              "$ref": "#/components/schemas/Failure"
             },
             "title": "Failures",
             "type": "array"
@@ -100,7 +100,7 @@
           "warnings": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/ValidationFailure"
+              "$ref": "#/components/schemas/Failure"
             },
             "title": "Warnings",
             "type": "array"
@@ -114,62 +114,31 @@
         "title": "ApplyStatus",
         "type": "object"
       },
-      "Body_upload_certificate_api_v1_certificates_post": {
+      "Body_put_certificate_api_v1_client_certificates__name__put": {
         "properties": {
           "archive": {
             "contentMediaType": "application/octet-stream",
-            "description": "A ZIP holding the certificate and its private key, in any order and under any member names -- Apchi works out which member is which and proves they are a pair. PEM or DER, and an encrypted key needs its passphrase removed first.",
+            "description": "A ZIP holding a certificate and its private key.",
             "title": "Archive",
-            "type": "string"
-          },
-          "name": {
-            "description": "What Catalogs will reference it by. A Catalog names this, never a path, so renewing a certificate under the same name re-points every Catalog using it.",
-            "examples": [
-              "finance-client"
-            ],
-            "maxLength": 63,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-            "title": "Name",
             "type": "string"
           }
         },
         "required": [
-          "name",
           "archive"
         ],
-        "title": "Body_upload_certificate_api_v1_certificates_post",
+        "title": "Body_put_certificate_api_v1_client_certificates__name__put",
         "type": "object"
       },
       "Catalog": {
-        "description": "A Catalog as it is stored and returned.",
+        "additionalProperties": false,
         "examples": [
           {
-            "connector": "postgresql",
-            "name": "finance_pg",
-            "properties": {
-              "connection-password": "the-password-goes-here",
-              "connection-url": "jdbc:postgresql://pg.finance.svc.cluster.local:5432/ledger?sslmode=verify-full",
-              "connection-user": "trino_reader"
-            },
-            "supported": true
+            "connector": "memory",
+            "name": "scratch",
+            "properties": {}
           }
         ],
         "properties": {
-          "certificate": {
-            "anyOf": [
-              {
-                "maxLength": 63,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Certificate"
-          },
           "connector": {
             "pattern": "^[a-z][a-z0-9_-]{0,62}$",
             "title": "Connector",
@@ -184,120 +153,46 @@
             "additionalProperties": {
               "type": "string"
             },
+            "description": "The connector's properties. Secret ones are kept in Vault.",
             "title": "Properties",
             "type": "object"
-          },
-          "supported": {
-            "description": "False when the connector has no curated schema. Its properties passed through unvalidated and are checked only by Trino at Apply.",
-            "title": "Supported",
-            "type": "boolean"
           }
         },
         "required": [
-          "name",
           "connector",
-          "supported"
+          "name"
         ],
         "title": "Catalog",
         "type": "object"
       },
-      "CatalogUpdate": {
-        "additionalProperties": false,
-        "description": "A partial update, by named fields (\u00a719).\n\nOmitted means unchanged; present means replaces; `null` clears the fields that can be\ncleared. The name is immutable -- renaming is a drop and a create, which is a different\nand more destructive operation.",
-        "properties": {
-          "certificate": {
-            "anyOf": [
-              {
-                "maxLength": 63,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Omit to keep the current Client Certificate. Send null to stop using one -- the certificate itself is unaffected and stays available to other Catalogs.",
-            "title": "Certificate"
-          },
-          "connector": {
-            "anyOf": [
-              {
-                "pattern": "^[a-z][a-z0-9_-]{0,62}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Omit to keep the current connector. It cannot be cleared.",
-            "title": "Connector"
-          },
-          "properties": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "**Replaces** the property map rather than merging into it: a PATCH naming one property discards the others. Omit to keep the current ones; they cannot be cleared.",
-            "title": "Properties"
-          }
-        },
-        "title": "CatalogUpdate",
-        "type": "object"
-      },
       "CatalogWrite": {
         "additionalProperties": false,
-        "description": "What an Operator sends.",
         "examples": [
           {
             "connector": "postgresql",
-            "name": "finance_pg",
             "properties": {
               "connection-password": "the-password-goes-here",
-              "connection-url": "jdbc:postgresql://pg.finance.svc.cluster.local:5432/ledger?sslmode=verify-full",
+              "connection-url": "jdbc:postgresql://pg.finance:5432/ledger",
               "connection-user": "trino_reader"
             }
           }
         ],
         "properties": {
-          "certificate": {
-            "anyOf": [
-              {
-                "maxLength": 63,
-                "minLength": 1,
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A Client Certificate this Catalog presents. Apchi puts it into the properties the way this connector expects, so no path is ever typed. Only for connectors Apchi knows how to wire; elsewhere use ${cert:name} and ${key:name} in the property the connector documents.",
-            "title": "Certificate"
-          },
           "connector": {
             "pattern": "^[a-z][a-z0-9_-]{0,62}$",
             "title": "Connector",
             "type": "string"
           },
-          "name": {
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
-            "title": "Name",
-            "type": "string"
-          },
           "properties": {
-            "additionalProperties": true,
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The connector's properties. Secret ones are kept in Vault.",
             "title": "Properties",
             "type": "object"
           }
         },
         "required": [
-          "name",
           "connector"
         ],
         "title": "CatalogWrite",
@@ -305,90 +200,31 @@
       },
       "CertificateMapping": {
         "additionalProperties": false,
-        "description": "The pattern as it is stored and returned.",
         "examples": [
           {
-            "case": "lower",
-            "pattern": "CN=([^,]+), OU=analytics.*",
-            "user": "$1"
+            "rules": [
+              {
+                "case": "lower",
+                "pattern": "CN=([^,]+),OU=analytics.*"
+              }
+            ]
           }
         ],
         "properties": {
-          "case": {
-            "default": "keep",
-            "description": "Whether to fold the derived identity's case.",
-            "enum": [
-              "keep",
-              "lower",
-              "upper"
-            ],
-            "title": "Case",
-            "type": "string"
-          },
-          "pattern": {
-            "description": "A regular expression matched against the subject the caller presents.",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Pattern",
-            "type": "string"
-          },
-          "user": {
-            "default": "$1",
-            "description": "The identity to derive. $1 is the pattern's first capturing group.",
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "User",
-            "type": "string"
+          "rules": {
+            "description": "First match wins.",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            },
+            "minItems": 1,
+            "title": "Rules",
+            "type": "array"
           }
         },
         "required": [
-          "pattern"
+          "rules"
         ],
         "title": "CertificateMapping",
-        "type": "object"
-      },
-      "CertificateMappingWrite": {
-        "additionalProperties": false,
-        "description": "What an Operator sends.",
-        "examples": [
-          {
-            "case": "lower",
-            "pattern": "CN=([^,]+), OU=analytics.*",
-            "user": "$1"
-          }
-        ],
-        "properties": {
-          "case": {
-            "default": "keep",
-            "description": "Whether to fold the derived identity's case.",
-            "enum": [
-              "keep",
-              "lower",
-              "upper"
-            ],
-            "title": "Case",
-            "type": "string"
-          },
-          "pattern": {
-            "description": "A regular expression matched against the subject the caller presents.",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Pattern",
-            "type": "string"
-          },
-          "user": {
-            "default": "$1",
-            "description": "The identity to derive. $1 is the pattern's first capturing group.",
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "User",
-            "type": "string"
-          }
-        },
-        "required": [
-          "pattern"
-        ],
-        "title": "CertificateMappingWrite",
         "type": "object"
       },
       "Change": {
@@ -402,59 +238,37 @@
             "title": "Action",
             "type": "string"
           },
-          "file": {
-            "title": "File",
-            "type": "string"
-          },
-          "resource": {
-            "title": "Resource",
+          "path": {
+            "title": "Path",
             "type": "string"
           }
         },
         "required": [
-          "file",
-          "resource",
+          "path",
           "action"
         ],
         "title": "Change",
         "type": "object"
       },
       "ClientCertificate": {
-        "additionalProperties": false,
-        "description": "A certificate as it is listed and returned.",
-        "examples": [
-          {
-            "common_name": "trino-reader.finance.acme.internal",
-            "fingerprint": "a12038ec184ace7cc0fb262b40d6c6b70d5624fa8e40c0414b8f575d6c2a37a3",
-            "issuer": "C=GB,O=Acme,CN=Acme Internal Issuing CA",
-            "name": "finance-client",
-            "not_after": "2027-03-14T09:12:07Z",
-            "not_before": "2026-03-14T09:12:07Z",
-            "status": "valid",
-            "subject": "C=GB,O=Acme,OU=analytics,CN=trino-reader.finance.acme.internal"
-          }
-        ],
+        "description": "A certificate as it is listed. Never the key.",
         "properties": {
-          "common_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The subject's CN, if it has one.",
-            "title": "Common Name"
+          "certificate_path": {
+            "description": "What a catalog property names it by.",
+            "title": "Certificate Path",
+            "type": "string"
           },
           "fingerprint": {
-            "description": "SHA-256 of the certificate, for matching it elsewhere.",
+            "description": "SHA-256 of the certificate.",
             "title": "Fingerprint",
             "type": "string"
           },
           "issuer": {
-            "description": "Who signed it.",
             "title": "Issuer",
+            "type": "string"
+          },
+          "key_path": {
+            "title": "Key Path",
             "type": "string"
           },
           "name": {
@@ -465,18 +279,12 @@
             "type": "string"
           },
           "not_after": {
-            "description": "When it stops being accepted.",
             "format": "date-time",
             "title": "Not After",
             "type": "string"
           },
-          "not_before": {
-            "format": "date-time",
-            "title": "Not Before",
-            "type": "string"
-          },
           "status": {
-            "description": "valid, expiring within the configured window, or already expired.",
+            "description": "valid, expiring within the configured window, or expired.",
             "enum": [
               "valid",
               "expiring",
@@ -486,17 +294,16 @@
             "type": "string"
           },
           "subject": {
-            "description": "Who the certificate identifies.",
             "title": "Subject",
             "type": "string"
           }
         },
         "required": [
           "name",
-          "common_name",
+          "certificate_path",
+          "key_path",
           "subject",
           "issuer",
-          "not_before",
           "not_after",
           "status",
           "fingerprint"
@@ -504,16 +311,34 @@
         "title": "ClientCertificate",
         "type": "object"
       },
-      "ClusterSync": {
-        "description": "One cluster's last sync, as its Argo CD Application reports it.",
+      "ClusterStatus": {
+        "description": "What delivery last reported for one cluster.",
         "properties": {
           "cluster": {
             "title": "Cluster",
             "type": "string"
           },
+          "logs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logs"
+          },
           "message": {
-            "title": "Message",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
           },
           "phase": {
             "anyOf": [
@@ -526,21 +351,55 @@
             ],
             "title": "Phase"
           },
-          "revisions": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Revisions",
-            "type": "array"
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "updated": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated"
           }
         },
         "required": [
-          "cluster",
-          "revisions",
-          "phase",
-          "message"
+          "cluster"
         ],
-        "title": "ClusterSync",
+        "title": "ClusterStatus",
         "type": "object"
       },
       "Credentials": {
@@ -572,102 +431,70 @@
         "title": "Credentials",
         "type": "object"
       },
-      "Grant": {
-        "additionalProperties": false,
-        "description": "A grant as it is stored and returned, with the key that addresses it.",
-        "examples": [
-          {
-            "catalog": "finance_pg",
-            "identity": "analytics-team",
-            "key": "analytics-team:finance_pg:reporting:*",
-            "privileges": [
-              "SELECT"
-            ],
-            "schema": "reporting"
-          }
-        ],
+      "Delivery": {
         "properties": {
-          "catalog": {
-            "description": "The catalog the grant applies to.",
-            "maxLength": 256,
-            "minLength": 1,
-            "pattern": "^[^:]+$",
-            "title": "Catalog",
-            "type": "string"
-          },
-          "identity": {
-            "description": "The Trino Identity being granted access.",
-            "maxLength": 256,
-            "minLength": 1,
-            "pattern": "^[^:]+$",
-            "title": "Identity",
-            "type": "string"
-          },
-          "key": {
-            "description": "The identifier this grant is addressed by.",
-            "title": "Key",
-            "type": "string"
-          },
-          "privileges": {
-            "description": "What the identity may do. At least one.",
+          "clusters": {
             "items": {
-              "enum": [
-                "SELECT",
-                "INSERT",
-                "UPDATE",
-                "DELETE",
-                "OWNERSHIP",
-                "GRANT_SELECT"
-              ],
-              "type": "string"
+              "$ref": "#/components/schemas/ClusterStatus"
             },
-            "minItems": 1,
-            "title": "Privileges",
+            "title": "Clusters",
             "type": "array"
           },
-          "schema": {
+          "halted": {
             "anyOf": [
               {
-                "maxLength": 256,
-                "minLength": 1,
-                "pattern": "^[^:]+$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The schema, or omitted for every schema in the catalog.",
-            "title": "Schema"
+            "title": "Halted"
           },
-          "table": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "minLength": 1,
-                "pattern": "^[^:]+$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The table, or omitted for every table in the schema.",
-            "title": "Table"
+          "main": {
+            "title": "Main",
+            "type": "string"
+          },
+          "merged_at": {
+            "title": "Merged At",
+            "type": "string"
           }
         },
         "required": [
-          "identity",
-          "catalog",
-          "privileges",
-          "key"
+          "main",
+          "merged_at",
+          "clusters"
         ],
-        "title": "Grant",
+        "title": "Delivery",
         "type": "object"
       },
-      "GrantWrite": {
+      "Failure": {
+        "description": "One reason a configuration should not be applied, named well enough to fix.",
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "Failure",
+        "type": "object"
+      },
+      "Grant": {
         "additionalProperties": false,
-        "description": "A grant as an Operator sends it.",
         "examples": [
           {
             "catalog": "finance_pg",
@@ -680,23 +507,19 @@
         ],
         "properties": {
           "catalog": {
-            "description": "The catalog the grant applies to.",
             "maxLength": 256,
             "minLength": 1,
-            "pattern": "^[^:]+$",
             "title": "Catalog",
             "type": "string"
           },
           "identity": {
-            "description": "The Trino Identity being granted access.",
+            "description": "The Trino user being granted access.",
             "maxLength": 256,
             "minLength": 1,
-            "pattern": "^[^:]+$",
             "title": "Identity",
             "type": "string"
           },
           "privileges": {
-            "description": "What the identity may do. At least one.",
             "items": {
               "enum": [
                 "SELECT",
@@ -717,14 +540,13 @@
               {
                 "maxLength": 256,
                 "minLength": 1,
-                "pattern": "^[^:]+$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The schema, or omitted for every schema in the catalog.",
+            "description": "Omit for every schema.",
             "title": "Schema"
           },
           "table": {
@@ -732,14 +554,13 @@
               {
                 "maxLength": 256,
                 "minLength": 1,
-                "pattern": "^[^:]+$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The table, or omitted for every table in the schema.",
+            "description": "Omit for every table in the schema.",
             "title": "Table"
           }
         },
@@ -748,7 +569,273 @@
           "catalog",
           "privileges"
         ],
-        "title": "GrantWrite",
+        "title": "Grant",
+        "type": "object"
+      },
+      "Group-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "hardConcurrencyLimit": {
+            "minimum": 0.0,
+            "title": "Hardconcurrencylimit",
+            "type": "integer"
+          },
+          "hardCpuLimit": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hardcpulimit"
+          },
+          "jmxExport": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jmxexport"
+          },
+          "maxQueued": {
+            "minimum": 0.0,
+            "title": "Maxqueued",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^.]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "schedulingPolicy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fair",
+                  "weighted",
+                  "weighted_fair",
+                  "query_priority"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedulingpolicy"
+          },
+          "schedulingWeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedulingweight"
+          },
+          "softConcurrencyLimit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Softconcurrencylimit"
+          },
+          "softCpuLimit": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Softcpulimit"
+          },
+          "softMemoryLimit": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Softmemorylimit"
+          },
+          "subGroups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Group-Input"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subgroups"
+          }
+        },
+        "required": [
+          "name",
+          "hardConcurrencyLimit",
+          "maxQueued"
+        ],
+        "title": "Group",
+        "type": "object"
+      },
+      "Group-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "hardConcurrencyLimit": {
+            "minimum": 0.0,
+            "title": "Hardconcurrencylimit",
+            "type": "integer"
+          },
+          "hardCpuLimit": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hardcpulimit"
+          },
+          "jmxExport": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jmxexport"
+          },
+          "maxQueued": {
+            "minimum": 0.0,
+            "title": "Maxqueued",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^.]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "schedulingPolicy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fair",
+                  "weighted",
+                  "weighted_fair",
+                  "query_priority"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedulingpolicy"
+          },
+          "schedulingWeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedulingweight"
+          },
+          "softConcurrencyLimit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Softconcurrencylimit"
+          },
+          "softCpuLimit": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Softcpulimit"
+          },
+          "softMemoryLimit": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Softmemorylimit"
+          },
+          "subGroups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Group-Output"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subgroups"
+          }
+        },
+        "required": [
+          "name",
+          "hardConcurrencyLimit",
+          "maxQueued"
+        ],
+        "title": "Group",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -838,92 +925,44 @@
         "title": "Identity",
         "type": "object"
       },
-      "PermissionEnforcement": {
+      "Permissions": {
         "additionalProperties": false,
-        "description": "Whether a Trino Identity may reach only what it has been granted.",
-        "examples": [
-          {
-            "enforced": true
-          }
-        ],
         "properties": {
           "enforced": {
-            "description": "False leaves the generated rules ending in a catch-all that allows everything to everyone, which is what a Cluster did before Apchi was installed.",
+            "default": false,
+            "description": "False: everything no grant names stays allowed to everyone, as before any grant was written. True: an identity reaches only what it is granted. Admin only.",
             "title": "Enforced",
             "type": "boolean"
-          }
-        },
-        "required": [
-          "enforced"
-        ],
-        "title": "PermissionEnforcement",
-        "type": "object"
-      },
-      "PreservedMappings": {
-        "description": "The patterns a Cluster ran before Apchi, kept alive while its clients migrate.",
-        "examples": [
-          {
-            "patterns": [
-              {
-                "case": "lower",
-                "pattern": "CN=([^,]+), OU=legacy.*",
-                "user": "$1"
-              }
-            ]
-          }
-        ],
-        "properties": {
-          "patterns": {
-            "description": "Evaluated in the order given, beneath the Operator's pattern, so a subject matching both resolves to the convention being migrated to.",
+          },
+          "grants": {
+            "description": "First match wins.",
             "items": {
-              "$ref": "#/components/schemas/CertificateMappingWrite"
+              "$ref": "#/components/schemas/Grant"
             },
-            "maxItems": 20,
-            "title": "Patterns",
+            "title": "Grants",
             "type": "array"
           }
         },
-        "title": "PreservedMappings",
+        "title": "Permissions",
         "type": "object"
       },
-      "PrivilegesWrite": {
-        "additionalProperties": false,
-        "description": "What a staged grant can be changed to.",
-        "examples": [
-          {
-            "privileges": [
-              "SELECT",
-              "INSERT"
-            ]
-          }
-        ],
+      "Properties": {
         "properties": {
-          "privileges": {
-            "items": {
-              "enum": [
-                "SELECT",
-                "INSERT",
-                "UPDATE",
-                "DELETE",
-                "OWNERSHIP",
-                "GRANT_SELECT"
-              ],
+          "properties": {
+            "additionalProperties": {
               "type": "string"
             },
-            "minItems": 1,
-            "title": "Privileges",
-            "type": "array"
+            "title": "Properties",
+            "type": "object"
           }
         },
         "required": [
-          "privileges"
+          "properties"
         ],
-        "title": "PrivilegesWrite",
+        "title": "Properties",
         "type": "object"
       },
       "RawFile": {
-        "additionalProperties": false,
-        "description": "A raw file as it is listed back, without its content.",
         "properties": {
           "bytes": {
             "title": "Bytes",
@@ -934,6 +973,7 @@
             "type": "string"
           },
           "path": {
+            "description": "Where Trino reads it.",
             "title": "Path",
             "type": "string"
           }
@@ -948,7 +988,6 @@
       },
       "RawFileWrite": {
         "additionalProperties": false,
-        "description": "What an Admin sends. The name is in the URL; this is the content.",
         "examples": [
           {
             "content": "{\"rules\": []}\n"
@@ -956,7 +995,7 @@
         ],
         "properties": {
           "content": {
-            "description": "The file's exact contents, delivered as written. Never returned or logged.",
+            "description": "Never returned or logged.",
             "maxLength": 262144,
             "title": "Content",
             "type": "string"
@@ -968,26 +1007,26 @@
         "title": "RawFileWrite",
         "type": "object"
       },
-      "ResourceGroup": {
+      "ResourceGroups-Input": {
         "additionalProperties": false,
-        "description": "A group as it is stored and returned, with the path that addresses it.",
         "examples": [
           {
-            "hard_concurrency_limit": 10,
-            "max_queued": 100,
-            "path": "global.etl",
-            "scheduling_policy": "fair",
-            "soft_memory_limit": "40%"
+            "rootGroups": [
+              {
+                "hardConcurrencyLimit": 100,
+                "maxQueued": 1000,
+                "name": "global"
+              }
+            ],
+            "selectors": [
+              {
+                "group": "global"
+              }
+            ]
           }
         ],
         "properties": {
-          "hard_concurrency_limit": {
-            "description": "How many queries may run in this group at once.",
-            "minimum": 0.0,
-            "title": "Hard Concurrency Limit",
-            "type": "integer"
-          },
-          "hard_cpu_limit": {
+          "cpuQuotaPeriod": {
             "anyOf": [
               {
                 "maxLength": 32,
@@ -998,141 +1037,47 @@
                 "type": "null"
               }
             ],
-            "description": "CPU time per quota period beyond which queries are refused.",
-            "title": "Hard Cpu Limit"
+            "title": "Cpuquotaperiod"
           },
-          "jmx_export": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Whether this group's statistics are exported over JMX.",
-            "title": "Jmx Export"
+          "rootGroups": {
+            "items": {
+              "$ref": "#/components/schemas/Group-Input"
+            },
+            "title": "Rootgroups",
+            "type": "array"
           },
-          "max_queued": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How many queries may wait. Trino's own default applies when unset.",
-            "title": "Max Queued"
-          },
-          "path": {
-            "description": "The dotted path from a root group down to this one.",
-            "maxLength": 512,
-            "minLength": 1,
-            "pattern": "^[^.#]+(\\.[^.#]+)*$",
-            "title": "Path",
-            "type": "string"
-          },
-          "scheduling_policy": {
-            "anyOf": [
-              {
-                "enum": [
-                  "fair",
-                  "weighted",
-                  "weighted_fair",
-                  "query_priority"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How this group picks which of its queued queries runs next.",
-            "title": "Scheduling Policy"
-          },
-          "scheduling_weight": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "This group's share among its siblings under a weighted policy.",
-            "title": "Scheduling Weight"
-          },
-          "soft_concurrency_limit": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Concurrency beyond which queries are deprioritised.",
-            "title": "Soft Concurrency Limit"
-          },
-          "soft_cpu_limit": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "CPU time per quota period beyond which queries slow down.",
-            "title": "Soft Cpu Limit"
-          },
-          "soft_memory_limit": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Memory beyond which new queries queue, absolute (10GB) or a share (80%).",
-            "title": "Soft Memory Limit"
+          "selectors": {
+            "description": "First match wins.",
+            "items": {
+              "$ref": "#/components/schemas/Selector"
+            },
+            "title": "Selectors",
+            "type": "array"
           }
         },
-        "required": [
-          "hard_concurrency_limit",
-          "path"
-        ],
-        "title": "ResourceGroup",
+        "title": "ResourceGroups",
         "type": "object"
       },
-      "ResourceGroupCreate": {
+      "ResourceGroups-Output": {
         "additionalProperties": false,
-        "description": "A group and where it belongs. The parent must already be staged.",
         "examples": [
           {
-            "hard_concurrency_limit": 10,
-            "max_queued": 100,
-            "path": "global.etl",
-            "scheduling_policy": "fair",
-            "soft_memory_limit": "40%"
+            "rootGroups": [
+              {
+                "hardConcurrencyLimit": 100,
+                "maxQueued": 1000,
+                "name": "global"
+              }
+            ],
+            "selectors": [
+              {
+                "group": "global"
+              }
+            ]
           }
         ],
         "properties": {
-          "hard_concurrency_limit": {
-            "description": "How many queries may run in this group at once.",
-            "minimum": 0.0,
-            "title": "Hard Concurrency Limit",
-            "type": "integer"
-          },
-          "hard_cpu_limit": {
+          "cpuQuotaPeriod": {
             "anyOf": [
               {
                 "maxLength": 32,
@@ -1143,280 +1088,25 @@
                 "type": "null"
               }
             ],
-            "description": "CPU time per quota period beyond which queries are refused.",
-            "title": "Hard Cpu Limit"
+            "title": "Cpuquotaperiod"
           },
-          "jmx_export": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Whether this group's statistics are exported over JMX.",
-            "title": "Jmx Export"
+          "rootGroups": {
+            "items": {
+              "$ref": "#/components/schemas/Group-Output"
+            },
+            "title": "Rootgroups",
+            "type": "array"
           },
-          "max_queued": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How many queries may wait. Trino's own default applies when unset.",
-            "title": "Max Queued"
-          },
-          "path": {
-            "maxLength": 512,
-            "minLength": 1,
-            "pattern": "^[^.#]+(\\.[^.#]+)*$",
-            "title": "Path",
-            "type": "string"
-          },
-          "scheduling_policy": {
-            "anyOf": [
-              {
-                "enum": [
-                  "fair",
-                  "weighted",
-                  "weighted_fair",
-                  "query_priority"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How this group picks which of its queued queries runs next.",
-            "title": "Scheduling Policy"
-          },
-          "scheduling_weight": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "This group's share among its siblings under a weighted policy.",
-            "title": "Scheduling Weight"
-          },
-          "soft_concurrency_limit": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Concurrency beyond which queries are deprioritised.",
-            "title": "Soft Concurrency Limit"
-          },
-          "soft_cpu_limit": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "CPU time per quota period beyond which queries slow down.",
-            "title": "Soft Cpu Limit"
-          },
-          "soft_memory_limit": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Memory beyond which new queries queue, absolute (10GB) or a share (80%).",
-            "title": "Soft Memory Limit"
+          "selectors": {
+            "description": "First match wins.",
+            "items": {
+              "$ref": "#/components/schemas/Selector"
+            },
+            "title": "Selectors",
+            "type": "array"
           }
         },
-        "required": [
-          "hard_concurrency_limit",
-          "path"
-        ],
-        "title": "ResourceGroupCreate",
-        "type": "object"
-      },
-      "ResourceGroupSettings": {
-        "additionalProperties": false,
-        "description": "What the file says outside any group. One thing, so far.\n\n`cpu_quota_period` is not optional decoration: a real coordinator refuses to start when\na group sets a CPU limit without it -- \"cpuQuotaPeriod must be specified to use CPU\nlimits on group: etl\" -- so a Section offering CPU limits has to offer this too.",
-        "examples": [
-          {
-            "cpu_quota_period": "1h"
-          }
-        ],
-        "properties": {
-          "cpu_quota_period": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How often each group's CPU limits reset, as Trino spells a duration (1h). Required by Trino before any group may set a CPU limit.",
-            "title": "Cpu Quota Period"
-          }
-        },
-        "title": "ResourceGroupSettings",
-        "type": "object"
-      },
-      "ResourceGroupWrite": {
-        "additionalProperties": false,
-        "description": "A group's own configuration. Its name and place in the hierarchy are its path.",
-        "examples": [
-          {
-            "hard_concurrency_limit": 10,
-            "max_queued": 100,
-            "scheduling_policy": "fair",
-            "soft_memory_limit": "40%"
-          }
-        ],
-        "properties": {
-          "hard_concurrency_limit": {
-            "description": "How many queries may run in this group at once.",
-            "minimum": 0.0,
-            "title": "Hard Concurrency Limit",
-            "type": "integer"
-          },
-          "hard_cpu_limit": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "CPU time per quota period beyond which queries are refused.",
-            "title": "Hard Cpu Limit"
-          },
-          "jmx_export": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Whether this group's statistics are exported over JMX.",
-            "title": "Jmx Export"
-          },
-          "max_queued": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How many queries may wait. Trino's own default applies when unset.",
-            "title": "Max Queued"
-          },
-          "scheduling_policy": {
-            "anyOf": [
-              {
-                "enum": [
-                  "fair",
-                  "weighted",
-                  "weighted_fair",
-                  "query_priority"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "How this group picks which of its queued queries runs next.",
-            "title": "Scheduling Policy"
-          },
-          "scheduling_weight": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "This group's share among its siblings under a weighted policy.",
-            "title": "Scheduling Weight"
-          },
-          "soft_concurrency_limit": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Concurrency beyond which queries are deprioritised.",
-            "title": "Soft Concurrency Limit"
-          },
-          "soft_cpu_limit": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "CPU time per quota period beyond which queries slow down.",
-            "title": "Soft Cpu Limit"
-          },
-          "soft_memory_limit": {
-            "anyOf": [
-              {
-                "maxLength": 32,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Memory beyond which new queries queue, absolute (10GB) or a share (80%).",
-            "title": "Soft Memory Limit"
-          }
-        },
-        "required": [
-          "hard_concurrency_limit"
-        ],
-        "title": "ResourceGroupWrite",
+        "title": "ResourceGroups",
         "type": "object"
       },
       "Review": {
@@ -1448,20 +1138,44 @@
         "title": "Review",
         "type": "object"
       },
-      "Selector": {
+      "Rule": {
         "additionalProperties": false,
-        "description": "One rule choosing a group for a query. First match wins, so position matters.\n\nEvery field but `group` is optional and every one given must match. An empty selector\ntherefore matches everything, which is the usual last rule.",
-        "examples": [
-          {
-            "client_tags": [
-              "batch"
-            ],
-            "group": "global.etl",
-            "user": "etl_.*"
-          }
-        ],
         "properties": {
-          "authenticated_user": {
+          "allow": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow"
+          },
+          "case": {
+            "anyOf": [
+              {
+                "enum": [
+                  "keep",
+                  "lower",
+                  "upper"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case"
+          },
+          "pattern": {
+            "description": "A Java regular expression matched against the certificate's subject.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Pattern",
+            "type": "string"
+          },
+          "user": {
             "anyOf": [
               {
                 "type": "string"
@@ -1470,10 +1184,31 @@
                 "type": "null"
               }
             ],
-            "description": "Regex matched against the authenticated principal.",
-            "title": "Authenticated User"
+            "description": "The user; $1 by default.",
+            "title": "User"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "title": "Rule",
+        "type": "object"
+      },
+      "Selector": {
+        "additionalProperties": false,
+        "properties": {
+          "authenticatedUser": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authenticateduser"
           },
-          "client_tags": {
+          "clientTags": {
             "anyOf": [
               {
                 "items": {
@@ -1485,18 +1220,14 @@
                 "type": "null"
               }
             ],
-            "description": "Every tag listed must be present on the query.",
-            "title": "Client Tags"
+            "title": "Clienttags"
           },
           "group": {
-            "description": "The group queries matching this rule run in.",
-            "maxLength": 512,
-            "minLength": 1,
-            "pattern": "^[^.#]+(\\.[^.#]+)*$",
+            "description": "The dotted path of the group a matching query runs in.",
             "title": "Group",
             "type": "string"
           },
-          "original_user": {
+          "originalUser": {
             "anyOf": [
               {
                 "type": "string"
@@ -1505,10 +1236,9 @@
                 "type": "null"
               }
             ],
-            "description": "Regex matched against the user before impersonation.",
-            "title": "Original User"
+            "title": "Originaluser"
           },
-          "query_text": {
+          "queryText": {
             "anyOf": [
               {
                 "type": "string"
@@ -1517,32 +1247,18 @@
                 "type": "null"
               }
             ],
-            "description": "Regex matched against the query text itself.",
-            "title": "Query Text"
+            "title": "Querytext"
           },
-          "query_type": {
+          "queryType": {
             "anyOf": [
               {
-                "enum": [
-                  "SELECT",
-                  "INSERT",
-                  "DELETE",
-                  "UPDATE",
-                  "MERGE",
-                  "ANALYZE",
-                  "EXPLAIN",
-                  "DESCRIBE",
-                  "DATA_DEFINITION",
-                  "ALTER_TABLE_EXECUTE"
-                ],
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Only queries of this kind match.",
-            "title": "Query Type"
+            "title": "Querytype"
           },
           "source": {
             "anyOf": [
@@ -1553,7 +1269,6 @@
                 "type": "null"
               }
             ],
-            "description": "Regex matched against the query source.",
             "title": "Source"
           },
           "user": {
@@ -1565,10 +1280,9 @@
                 "type": "null"
               }
             ],
-            "description": "Regex matched against the user.",
             "title": "User"
           },
-          "user_group": {
+          "userGroup": {
             "anyOf": [
               {
                 "type": "string"
@@ -1577,157 +1291,13 @@
                 "type": "null"
               }
             ],
-            "description": "Regex matched against the user's groups.",
-            "title": "User Group"
+            "title": "Usergroup"
           }
         },
         "required": [
           "group"
         ],
         "title": "Selector",
-        "type": "object"
-      },
-      "Selectors": {
-        "additionalProperties": false,
-        "description": "The whole ordered list, read and replaced as one.\n\nPositional meaning is why there is no endpoint for one selector: editing a rule in place\nwould let an Operator change what matches without seeing what now shadows it.",
-        "examples": [
-          {
-            "selectors": [
-              {
-                "group": "global.etl",
-                "user": "etl_.*"
-              },
-              {
-                "group": "global.interactive",
-                "source": "dashboard"
-              },
-              {
-                "group": "global.adhoc"
-              }
-            ]
-          }
-        ],
-        "properties": {
-          "selectors": {
-            "description": "Evaluated top to bottom.",
-            "items": {
-              "$ref": "#/components/schemas/Selector"
-            },
-            "maxItems": 200,
-            "title": "Selectors",
-            "type": "array"
-          }
-        },
-        "title": "Selectors",
-        "type": "object"
-      },
-      "ServerConfiguration": {
-        "additionalProperties": false,
-        "description": "The Admin's properties, each field one of the official chart's values.",
-        "properties": {
-          "config_properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "config.properties on every node.",
-            "title": "Config Properties",
-            "type": "object"
-          },
-          "coordinator_config_properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "config.properties on the coordinator only.",
-            "title": "Coordinator Config Properties",
-            "type": "object"
-          },
-          "event_listener_properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "The Event Listener. Empty is none. `event-listener.name` names the plugin and the rest are its own properties.",
-            "title": "Event Listener Properties",
-            "type": "object"
-          },
-          "log_properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Log levels by logger name: {\"io.trino.plugin.postgresql\": \"DEBUG\"}.",
-            "title": "Log Properties",
-            "type": "object"
-          },
-          "node_properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Node Properties",
-            "type": "object"
-          },
-          "worker_config_properties": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "config.properties on the workers only.",
-            "title": "Worker Config Properties",
-            "type": "object"
-          }
-        },
-        "title": "ServerConfiguration",
-        "type": "object"
-      },
-      "SystemRule": {
-        "description": "One rule Apchi owns, shown to Operators and editable by nobody.",
-        "examples": [
-          {
-            "rule": "Only Apchi may create or drop a catalog.",
-            "why": "Catalogs are applied as DDL, and Apchi is the only identity with the owner access mode that CREATE CATALOG needs. Without it an End User could create a catalog Apchi does not know about, which the next Apply would then remove."
-          }
-        ],
-        "properties": {
-          "rule": {
-            "description": "What the rule does, in Apchi's words.",
-            "title": "Rule",
-            "type": "string"
-          },
-          "why": {
-            "description": "Why it exists, and what breaks without it.",
-            "title": "Why",
-            "type": "string"
-          }
-        },
-        "required": [
-          "rule",
-          "why"
-        ],
-        "title": "SystemRule",
-        "type": "object"
-      },
-      "SystemRules": {
-        "description": "The rules Apchi generates for itself.\n\nVisible on purpose. An Operator who cannot see them cannot understand why catalog DDL is\nrefused to them, and \u00a713.4 asks for the same of the queries block: a system-owned rule an\nOperator can read and reason about, not a silent default.",
-        "examples": [
-          {
-            "rules": [
-              {
-                "rule": "Only Apchi may create or drop a catalog.",
-                "why": "Catalogs are applied as DDL, and Apchi is the only identity with the owner access mode that CREATE CATALOG needs. Without it an End User could create a catalog Apchi does not know about, which the next Apply would then remove."
-              }
-            ]
-          }
-        ],
-        "properties": {
-          "rules": {
-            "items": {
-              "$ref": "#/components/schemas/SystemRule"
-            },
-            "title": "Rules",
-            "type": "array"
-          }
-        },
-        "required": [
-          "rules"
-        ],
-        "title": "SystemRules",
         "type": "object"
       },
       "ValidationError": {
@@ -1769,49 +1339,6 @@
         ],
         "title": "ValidationError",
         "type": "object"
-      },
-      "ValidationFailure": {
-        "description": "One reason a configuration should not be applied, named well enough to fix.",
-        "properties": {
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "resource": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resource"
-          },
-          "section": {
-            "anyOf": [
-              {
-                "enum": [
-                  "catalogs",
-                  "client_certificates",
-                  "certificate_mapping",
-                  "permissions",
-                  "resource_groups"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Section"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "ValidationFailure",
-        "type": "object"
       }
     }
   },
@@ -1822,110 +1349,9 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/v1/admin/certificate-mapping/preserved": {
-      "get": {
-        "operationId": "get_preserved_mappings_api_v1_admin_certificate_mapping_preserved_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PreservedMappings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          }
-        },
-        "summary": "Mapping patterns preserved through a migration",
-        "tags": [
-          "admin"
-        ]
-      },
-      "put": {
-        "operationId": "set_preserved_mappings_api_v1_admin_certificate_mapping_preserved_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PreservedMappings"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PreservedMappings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Replace the preserved mapping patterns",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
     "/api/v1/admin/files": {
       "get": {
-        "description": "Which files exist and how big they are, never their content.",
-        "operationId": "list_raw_files_api_v1_admin_files_get",
+        "operationId": "list_files_api_v1_admin_files_get",
         "responses": {
           "200": {
             "content": {
@@ -1934,7 +1360,7 @@
                   "items": {
                     "$ref": "#/components/schemas/RawFile"
                   },
-                  "title": "Response List Raw Files Api V1 Admin Files Get",
+                  "title": "Response List Files Api V1 Admin Files Get",
                   "type": "array"
                 }
               }
@@ -1962,7 +1388,7 @@
             "description": "Authenticated, but not an Admin."
           }
         },
-        "summary": "Raw files an Admin has written",
+        "summary": "Every Raw File, without content",
         "tags": [
           "admin"
         ]
@@ -1970,13 +1396,14 @@
     },
     "/api/v1/admin/files/{name}": {
       "delete": {
-        "operationId": "delete_raw_file_api_v1_admin_files__name__delete",
+        "operationId": "delete_file_api_v1_admin_files__name__delete",
         "parameters": [
           {
             "in": "path",
             "name": "name",
             "required": true,
             "schema": {
+              "pattern": "[A-Za-z0-9][A-Za-z0-9._-]{0,252}",
               "title": "Name",
               "type": "string"
             }
@@ -2017,20 +1444,20 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Remove a raw file",
+        "summary": "Remove a Raw File",
         "tags": [
           "admin"
         ]
       },
       "put": {
-        "description": "Delivered as written to /etc/trino/raw/{name}; the probe judges it at Apply. The\ncontent is a secret, kept in Vault.",
-        "operationId": "write_raw_file_api_v1_admin_files__name__put",
+        "operationId": "put_file_api_v1_admin_files__name__put",
         "parameters": [
           {
             "in": "path",
             "name": "name",
             "required": true,
             "schema": {
+              "pattern": "[A-Za-z0-9][A-Za-z0-9._-]{0,252}",
               "title": "Name",
               "type": "string"
             }
@@ -2088,24 +1515,18 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Write a raw file into /etc/trino/raw",
+        "summary": "Write a Raw File",
         "tags": [
           "admin"
         ]
       }
     },
-    "/api/v1/admin/permissions/enforcement": {
-      "get": {
-        "operationId": "get_enforcement_api_v1_admin_permissions_enforcement_get",
+    "/api/v1/admin/halt": {
+      "delete": {
+        "description": "After a revert failed to sync too, once the platform has fixed the cause.",
+        "operationId": "clear_halt_api_v1_admin_halt_delete",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PermissionEnforcement"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
@@ -2129,30 +1550,33 @@
             "description": "Authenticated, but not an Admin."
           }
         },
-        "summary": "Whether grants are enforced",
+        "summary": "Clear a halted delivery",
         "tags": [
           "admin"
         ]
-      },
+      }
+    },
+    "/api/v1/admin/permissions/enforced": {
       "put": {
-        "description": "On a Cluster already serving users, turning this on denies every identity without a\ngrant everything it had, so it is an Admin's decision.",
-        "operationId": "set_enforcement_api_v1_admin_permissions_enforcement_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PermissionEnforcement"
-              }
+        "description": "Enforcing denies every identity what no grant gives it, on a cluster already serving\nthem.",
+        "operationId": "put_enforced_api_v1_admin_permissions_enforced_put",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "enforced",
+            "required": true,
+            "schema": {
+              "title": "Enforced",
+              "type": "boolean"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PermissionEnforcement"
+                  "$ref": "#/components/schemas/Permissions"
                 }
               }
             },
@@ -2189,71 +1613,40 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Decide whether grants are enforced",
+        "summary": "Enforce the grants, or stop enforcing them",
         "tags": [
           "admin"
         ]
       }
     },
-    "/api/v1/admin/server-configuration": {
+    "/api/v1/admin/server/{name}": {
       "get": {
-        "operationId": "get_server_configuration_api_v1_admin_server_configuration_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ServerConfiguration"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "Authenticated, but not an Admin."
-          }
-        },
-        "summary": "The Admin's properties for Trino's own files",
-        "tags": [
-          "admin"
-        ]
-      },
-      "put": {
-        "description": "What the chart or Apchi sets is refused by the model. Everything else Trino judges, on\nthe validation probe at Apply.",
-        "operationId": "set_server_configuration_api_v1_admin_server_configuration_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ServerConfiguration"
-              }
+        "operationId": "get_server_api_v1_admin_server__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config",
+                "coordinator",
+                "worker",
+                "node",
+                "log",
+                "event-listener"
+              ],
+              "title": "Name",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServerConfiguration"
+                  "$ref": "#/components/schemas/Properties"
                 }
               }
             },
@@ -2290,7 +1683,86 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Replace the Admin's properties for Trino's own files",
+        "summary": "One of Trino's own files",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Empty removes the file. Trino reads these only at startup, so a change restarts it.",
+        "operationId": "put_server_api_v1_admin_server__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "enum": [
+                "config",
+                "coordinator",
+                "worker",
+                "node",
+                "log",
+                "event-listener"
+              ],
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Properties"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Properties"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "No usable credential."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Authenticated, but not an Admin."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace one of Trino's own files",
         "tags": [
           "admin"
         ]
@@ -2638,96 +2110,7 @@
             "description": "No usable credential."
           }
         },
-        "summary": "List staged Catalogs",
-        "tags": [
-          "catalogs"
-        ]
-      },
-      "post": {
-        "operationId": "create_catalog_api_v1_catalogs_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "examples": {
-                "certificate": {
-                  "description": "Name a Client Certificate and Apchi puts it into the properties the way this connector expects, so no path is ever typed. The `sslmode` is yours to choose and is required: a certificate does nothing until the connection is told to use TLS, and Apchi will not pick between `require` and `verify-full` for you.",
-                  "summary": "Presenting a Client Certificate",
-                  "value": {
-                    "certificate": "finance-client",
-                    "connector": "postgresql",
-                    "name": "finance_pg",
-                    "properties": {
-                      "connection-url": "jdbc:postgresql://pg.finance.svc.cluster.local:5432/ledger?sslmode=verify-full",
-                      "connection-user": "trino_reader"
-                    }
-                  }
-                },
-                "postgresql": {
-                  "description": "A curated connector, so every property here is checked against a schema and a typo like `connection-uri` is refused now rather than at Apply.",
-                  "summary": "A PostgreSQL catalog",
-                  "value": {
-                    "connector": "postgresql",
-                    "name": "finance_pg",
-                    "properties": {
-                      "connection-password": "the-password-goes-here",
-                      "connection-url": "jdbc:postgresql://pg.finance.svc.cluster.local:5432/ledger?sslmode=verify-full",
-                      "connection-user": "trino_reader"
-                    }
-                  }
-                },
-                "uncurated": {
-                  "description": "Properties pass through unchecked and the Catalog comes back with `supported: false`, so nothing but the ephemeral coordinator at Validation will judge them. The connector itself is still checked: it has to be one this Trino actually has.",
-                  "summary": "A connector Apchi has no schema for",
-                  "value": {
-                    "connector": "clickhouse",
-                    "name": "events",
-                    "properties": {
-                      "connection-url": "jdbc:clickhouse://clickhouse.svc.cluster.local:8123/",
-                      "connection-user": "trino_reader"
-                    }
-                  }
-                }
-              },
-              "schema": {
-                "$ref": "#/components/schemas/CatalogWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Catalog"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Stage a new Catalog",
+        "summary": "Every catalog",
         "tags": [
           "catalogs"
         ]
@@ -2742,6 +2125,7 @@
             "name": "name",
             "required": true,
             "schema": {
+              "pattern": "^[a-z][a-z0-9_]{0,62}$",
               "title": "Name",
               "type": "string"
             }
@@ -2772,7 +2156,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Remove a staged Catalog",
+        "summary": "Remove a catalog",
         "tags": [
           "catalogs"
         ]
@@ -2785,6 +2169,7 @@
             "name": "name",
             "required": true,
             "schema": {
+              "pattern": "^[a-z][a-z0-9_]{0,62}$",
               "title": "Name",
               "type": "string"
             }
@@ -2822,19 +2207,20 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Fetch a staged Catalog",
+        "summary": "One catalog",
         "tags": [
           "catalogs"
         ]
       },
-      "patch": {
-        "operationId": "update_catalog_api_v1_catalogs__name__patch",
+      "put": {
+        "operationId": "put_catalog_api_v1_catalogs__name__put",
         "parameters": [
           {
             "in": "path",
             "name": "name",
             "required": true,
             "schema": {
+              "pattern": "^[a-z][a-z0-9_]{0,62}$",
               "title": "Name",
               "type": "string"
             }
@@ -2843,33 +2229,8 @@
         "requestBody": {
           "content": {
             "application/json": {
-              "examples": {
-                "clear-certificate": {
-                  "description": "`null` clears it, where omitting the field would keep it. The certificate itself is untouched and stays available to other Catalogs.",
-                  "summary": "Stop presenting a Client Certificate",
-                  "value": {}
-                },
-                "connector": {
-                  "description": "Refused if this Trino has no such connector. It cannot be cleared either: a Catalog without a connector is not a Catalog, so sending null is refused and omitting the field keeps the current one. A Catalog holding a `certificate` can only move to a connector Apchi knows how to wire one into; otherwise clear the certificate in the same breath and reference it by hand.",
-                  "summary": "Change the connector",
-                  "value": {
-                    "connector": "mysql"
-                  }
-                },
-                "rotate": {
-                  "description": "`properties` **replaces** the whole map rather than merging into it, so every property the Catalog should keep has to be here. `connector` and `certificate` are omitted, which means unchanged.",
-                  "summary": "Rotate the password, keep everything else",
-                  "value": {
-                    "properties": {
-                      "connection-password": "the-new-password",
-                      "connection-url": "jdbc:postgresql://pg.finance.svc.cluster.local:5432/ledger?sslmode=verify-full",
-                      "connection-user": "trino_reader"
-                    }
-                  }
-                }
-              },
               "schema": {
-                "$ref": "#/components/schemas/CatalogUpdate"
+                "$ref": "#/components/schemas/CatalogWrite"
               }
             }
           },
@@ -2907,7 +2268,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Edit a staged Catalog",
+        "summary": "Create or replace a catalog",
         "tags": [
           "catalogs"
         ]
@@ -2915,8 +2276,7 @@
     },
     "/api/v1/certificate-mapping": {
       "delete": {
-        "description": "Removing it does not remove the file. Trino's authenticator refuses to start without\none, so what Apchi writes instead is the rule that leaves every name as presented --\nwhich is how Trino behaves with no mapping configured at all.\nTo take **every** Section back to one Snapshot instead of just this one, use\n`POST /candidate/rollback` -- a Full Rollback.",
-        "operationId": "clear_certificate_mapping_api_v1_certificate_mapping_delete",
+        "operationId": "delete_certificate_mapping_api_v1_certificate_mapping_delete",
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -2932,7 +2292,7 @@
             "description": "No usable credential."
           }
         },
-        "summary": "Remove the Certificate Mapping Pattern",
+        "summary": "Remove the certificate mapping",
         "tags": [
           "certificate mapping"
         ]
@@ -2961,45 +2321,18 @@
             "description": "No usable credential."
           }
         },
-        "summary": "The staged Certificate Mapping Pattern",
+        "summary": "How certificate subjects become Trino users",
         "tags": [
           "certificate mapping"
         ]
       },
       "put": {
-        "operationId": "set_certificate_mapping_api_v1_certificate_mapping_put",
+        "operationId": "put_certificate_mapping_api_v1_certificate_mapping_put",
         "requestBody": {
           "content": {
             "application/json": {
-              "examples": {
-                "common-name": {
-                  "description": "The common case: everything up to the first comma is the CN, and `$1` is that capture. Any certificate the Cluster's truststore accepts maps, so this is the right pattern when the truststore is the access decision.",
-                  "summary": "Take the identity from the CN",
-                  "value": {
-                    "pattern": "CN=([^,]+).*",
-                    "user": "$1"
-                  }
-                },
-                "folded": {
-                  "description": "For a CA that issues mixed-case names while the grants in Permissions are written in lower case. Trino folds after the substitution, so `case` applies to the result of `user` rather than to the subject.",
-                  "summary": "Fold the derived identity to lower case",
-                  "value": {
-                    "case": "lower",
-                    "pattern": "CN=([^,]+), OU=analytics, .*",
-                    "user": "$1"
-                  }
-                },
-                "scoped": {
-                  "description": "Pins the OU as well, so a certificate from another unit matches nothing here. That is not a denial -- Apchi's generated file ends in a rule that leaves an unmatched name as presented, because what a caller may *do* is Permissions' answer, not this Section's.",
-                  "summary": "Only certificates from one team",
-                  "value": {
-                    "pattern": "CN=([^,]+), OU=analytics, .*",
-                    "user": "$1"
-                  }
-                }
-              },
               "schema": {
-                "$ref": "#/components/schemas/CertificateMappingWrite"
+                "$ref": "#/components/schemas/CertificateMapping"
               }
             }
           },
@@ -3037,19 +2370,18 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Set the Certificate Mapping Pattern",
+        "summary": "Replace the certificate mapping",
         "tags": [
           "certificate mapping"
         ]
       }
     },
-    "/api/v1/certificates": {
+    "/api/v1/client-certificates": {
       "get": {
-        "description": "Expiry is first-class: `?status=expiring` is how an Operator finds what to renew\nbefore a Catalog stops connecting.",
-        "operationId": "list_certificates_api_v1_certificates_get",
+        "description": "`?status=expiring` finds what to renew before a catalog stops connecting.",
+        "operationId": "list_certificates_api_v1_client_certificates_get",
         "parameters": [
           {
-            "description": "Only certificates in this state.",
             "in": "query",
             "name": "status",
             "required": false,
@@ -3067,7 +2399,6 @@
                   "type": "null"
                 }
               ],
-              "description": "Only certificates in this state.",
               "title": "Status"
             }
           }
@@ -3080,7 +2411,7 @@
                   "items": {
                     "$ref": "#/components/schemas/ClientCertificate"
                   },
-                  "title": "Response List Certificates Api V1 Certificates Get",
+                  "title": "Response List Certificates Api V1 Client Certificates Get",
                   "type": "array"
                 }
               }
@@ -3108,26 +2439,87 @@
             "description": "Validation Error"
           }
         },
-        "summary": "The staged certificates",
+        "summary": "Every client certificate",
+        "tags": [
+          "client certificates"
+        ]
+      }
+    },
+    "/api/v1/client-certificates/{name}": {
+      "delete": {
+        "operationId": "delete_certificate_api_v1_client_certificates__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 63,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "No usable credential."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove a client certificate",
         "tags": [
           "client certificates"
         ]
       },
-      "post": {
-        "description": "Uploading under a name that is already staged replaces it, which is how renewal\nworks: the Catalogs referencing it reference the name.",
-        "operationId": "upload_certificate_api_v1_certificates_post",
+      "put": {
+        "operationId": "put_certificate_api_v1_client_certificates__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 63,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_upload_certificate_api_v1_certificates_post"
+                "$ref": "#/components/schemas/Body_put_certificate_api_v1_client_certificates__name__put"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "201": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3164,116 +2556,16 @@
         ]
       }
     },
-    "/api/v1/certificates/{name}": {
-      "delete": {
-        "description": "Refused while a Catalog still presents it. Removing it would leave that Catalog\npointing at a file that is about to disappear, and the failure would surface as a\nconnection error with nothing pointing back at this request.\nTo take **every** Section back to one Snapshot instead of just this one, use\n`POST /candidate/rollback` -- a Full Rollback.",
-        "operationId": "delete_certificate_api_v1_certificates__name__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove a certificate",
-        "tags": [
-          "client certificates"
-        ]
-      },
-      "get": {
-        "operationId": "get_certificate_api_v1_certificates__name__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClientCertificate"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "One certificate",
-        "tags": [
-          "client certificates"
-        ]
-      }
-    },
     "/api/v1/delivery": {
       "get": {
-        "description": "What Argo CD last did on each cluster: the revision it synced and how it went. A failed\nsync of the main branch's head is reverted by Apchi.",
+        "description": "What delivery last reported for each cluster, against what `main` holds. A cluster\nwhose revision is still not `main` long after `merged_at` was never picked up by Argo CD,\nwhose own UI has the reason.",
         "operationId": "delivery_api_v1_delivery_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ClusterSync"
-                  },
-                  "title": "Response Delivery Api V1 Delivery Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/Delivery"
                 }
               }
             },
@@ -3290,7 +2582,7 @@
             "description": "No usable credential."
           }
         },
-        "summary": "Each cluster's last sync",
+        "summary": "Where each cluster's delivery is",
         "tags": [
           "candidate"
         ]
@@ -3378,17 +2670,13 @@
     },
     "/api/v1/permissions": {
       "get": {
-        "operationId": "list_grants_api_v1_permissions_get",
+        "operationId": "get_permissions_api_v1_permissions_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Grant"
-                  },
-                  "title": "Response List Grants Api V1 Permissions Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/Permissions"
                 }
               }
             },
@@ -3405,278 +2693,24 @@
             "description": "No usable credential."
           }
         },
-        "summary": "The staged grants",
-        "tags": [
-          "permissions"
-        ]
-      },
-      "post": {
-        "operationId": "add_grant_api_v1_permissions_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "examples": {
-                "one-schema": {
-                  "description": "`table` omitted means every table in the schema, including tables that do not exist yet. Keyed `analytics-team:finance_pg:reporting:*`.",
-                  "summary": "Every table in one schema",
-                  "value": {
-                    "catalog": "finance_pg",
-                    "identity": "analytics-team",
-                    "privileges": [
-                      "SELECT"
-                    ],
-                    "schema": "reporting"
-                  }
-                },
-                "one-table": {
-                  "description": "The narrowest grant there is. `schema` is required alongside `table` -- a table without its schema names either `orders` in some schema or every schema's `orders`, and neither is what anybody meant, so it is refused.",
-                  "summary": "One table in one schema",
-                  "value": {
-                    "catalog": "finance_pg",
-                    "identity": "analytics-team",
-                    "privileges": [
-                      "SELECT"
-                    ],
-                    "schema": "reporting",
-                    "table": "daily_revenue"
-                  }
-                },
-                "whole-catalog": {
-                  "description": "Both levels omitted, so this reaches every table in every schema the catalog has or gains. The widest grant an Operator can write, and worth being sure about: the identity is a Trino Identity -- whoever runs the query -- not an Apchi login.",
-                  "summary": "Every schema in a catalog",
-                  "value": {
-                    "catalog": "finance_pg",
-                    "identity": "etl_service",
-                    "privileges": [
-                      "SELECT",
-                      "INSERT"
-                    ]
-                  }
-                }
-              },
-              "schema": {
-                "$ref": "#/components/schemas/GrantWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Grant"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Grant an identity privileges",
+        "summary": "The grants, and whether they are enforced",
         "tags": [
           "permissions"
         ]
       }
     },
-    "/api/v1/permissions/system": {
-      "get": {
-        "description": "Visible on purpose. An Operator who cannot see these cannot understand why catalog\nDDL is refused to them -- or, depending on the posture an Admin has set, why a grant\ndoes not narrow anyone's access yet.",
-        "operationId": "get_system_rules_api_v1_permissions_system_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SystemRules"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          }
-        },
-        "summary": "The rules Apchi owns and nobody may edit",
-        "tags": [
-          "permissions"
-        ]
-      }
-    },
-    "/api/v1/permissions/{key}": {
-      "delete": {
-        "operationId": "delete_grant_api_v1_permissions__key__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "title": "Key",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove a grant",
-        "tags": [
-          "permissions"
-        ]
-      },
-      "get": {
-        "operationId": "get_grant_api_v1_permissions__key__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "title": "Key",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Grant"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "One grant",
-        "tags": [
-          "permissions"
-        ]
-      },
+    "/api/v1/permissions/grants": {
       "put": {
-        "description": "The privileges are what changes. Where a grant applies is its identity -- moving it\nis removing one grant and adding another, which is what an Operator means anyway.\nTo take **every** Section back to one Snapshot instead of just this one, use\n`POST /candidate/rollback` -- a Full Rollback.",
-        "operationId": "set_privileges_api_v1_permissions__key__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "title": "Key",
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "put_grants_api_v1_permissions_grants_put",
         "requestBody": {
           "content": {
             "application/json": {
-              "examples": {
-                "delegating": {
-                  "description": "`GRANT_SELECT` is the privilege to pass `SELECT` on. It does not imply `SELECT`, so both belong in the list for an identity that should read as well as delegate.",
-                  "summary": "Read, and let the identity grant reading to others",
-                  "value": {
-                    "privileges": [
-                      "SELECT",
-                      "GRANT_SELECT"
-                    ]
-                  }
-                },
-                "read-only": {
-                  "description": "What most grants are. Sending this over a wider grant is how one is narrowed.",
-                  "summary": "Read, and nothing else",
-                  "value": {
-                    "privileges": [
-                      "SELECT"
-                    ]
-                  }
-                },
-                "read-write": {
-                  "description": "`DELETE` here is row deletion, not dropping the table -- dropping is `OWNERSHIP`. An identity that should load a table and correct it needs all four.",
-                  "summary": "Read and write rows",
-                  "value": {
-                    "privileges": [
-                      "SELECT",
-                      "INSERT",
-                      "UPDATE",
-                      "DELETE"
-                    ]
-                  }
-                }
-              },
               "schema": {
-                "$ref": "#/components/schemas/PrivilegesWrite"
+                "items": {
+                  "$ref": "#/components/schemas/Grant"
+                },
+                "title": "Grants",
+                "type": "array"
               }
             }
           },
@@ -3687,7 +2721,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Grant"
+                  "$ref": "#/components/schemas/Permissions"
                 }
               }
             },
@@ -3714,365 +2748,15 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Change what a grant allows",
+        "summary": "Replace the grants",
         "tags": [
           "permissions"
         ]
       }
     },
     "/api/v1/resource-groups": {
-      "get": {
-        "operationId": "list_resource_groups_api_v1_resource_groups_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ResourceGroup"
-                  },
-                  "title": "Response List Resource Groups Api V1 Resource Groups Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          }
-        },
-        "summary": "The staged resource groups",
-        "tags": [
-          "resource groups"
-        ]
-      },
-      "post": {
-        "operationId": "add_resource_group_api_v1_resource_groups_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "examples": {
-                "child": {
-                  "description": "`global` has to be staged already. `scheduling_weight` is this group's share among its siblings, and it means nothing unless the **parent** sets `scheduling_policy` to `weighted` or `weighted_fair` -- the policy governs how a group picks between its children.",
-                  "summary": "A child group, sharing its parent by weight",
-                  "value": {
-                    "hard_concurrency_limit": 10,
-                    "max_queued": 100,
-                    "path": "global.etl",
-                    "scheduling_weight": 3,
-                    "soft_memory_limit": "40%"
-                  }
-                },
-                "cpu-limited": {
-                  "description": "The two CPU limits come as a pair: a soft limit without a hard one stops the coordinator starting with \"Must specify hard CPU limit in addition to soft limit\", so Apchi refuses it here instead. This also needs `cpu_quota_period` on `PUT /resource-groups/settings` -- without it Trino refuses to start with \"cpuQuotaPeriod must be specified to use CPU limits on group: adhoc\".",
-                  "summary": "A group with CPU limits",
-                  "value": {
-                    "hard_concurrency_limit": 20,
-                    "hard_cpu_limit": "1h",
-                    "max_queued": 200,
-                    "path": "global.adhoc",
-                    "soft_cpu_limit": "30m",
-                    "soft_memory_limit": "20%"
-                  }
-                },
-                "root": {
-                  "description": "No dot in the path, so this is a root. Memory as a share rather than a byte count, so resizing the cluster does not mean rewriting every group.",
-                  "summary": "A root group",
-                  "value": {
-                    "hard_concurrency_limit": 100,
-                    "max_queued": 1000,
-                    "path": "global",
-                    "soft_memory_limit": "80%"
-                  }
-                }
-              },
-              "schema": {
-                "$ref": "#/components/schemas/ResourceGroupCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResourceGroup"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Add a resource group",
-        "tags": [
-          "resource groups"
-        ]
-      }
-    },
-    "/api/v1/resource-groups/selectors": {
-      "get": {
-        "operationId": "get_selectors_api_v1_resource_groups_selectors_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Selectors"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          }
-        },
-        "summary": "The staged selectors, in order",
-        "tags": [
-          "resource groups"
-        ]
-      },
-      "put": {
-        "description": "Whole-list replacement is the contract. A selector naming a group that is not staged\nyet is accepted here and refused at Validate, so an Operator can write the rule before\nthe group it points at.",
-        "operationId": "set_selectors_api_v1_resource_groups_selectors_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "examples": {
-                "by-kind-of-query": {
-                  "description": "Every field given must match, so this first rule needs both. `query_type` is one of Trino's own -- `DATA_DEFINITION` covers the DDL statements -- and `client_tags` requires every tag listed to be present on the query.",
-                  "summary": "Route by query type and client tags",
-                  "value": {
-                    "selectors": [
-                      {
-                        "group": "global.ddl",
-                        "query_type": "DATA_DEFINITION"
-                      },
-                      {
-                        "client_tags": [
-                          "batch"
-                        ],
-                        "group": "global.etl",
-                        "user": "etl_.*"
-                      },
-                      {
-                        "group": "global.adhoc"
-                      }
-                    ]
-                  }
-                },
-                "ordered": {
-                  "description": "Read top to bottom. The last entry matches everything left over, and leaving it out is what makes Trino reject a query with \"No matching resource group found with the configured selection rules\" -- so a list whose final rule is narrow refuses work rather than queueing it.",
-                  "summary": "Narrow rules first, a catch-all last",
-                  "value": {
-                    "selectors": [
-                      {
-                        "group": "global.etl",
-                        "user": "etl_.*"
-                      },
-                      {
-                        "group": "global.interactive",
-                        "source": "dashboard"
-                      },
-                      {
-                        "group": "global.adhoc"
-                      }
-                    ]
-                  }
-                }
-              },
-              "schema": {
-                "$ref": "#/components/schemas/Selectors"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Selectors"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Replace the selectors",
-        "tags": [
-          "resource groups"
-        ]
-      }
-    },
-    "/api/v1/resource-groups/settings": {
-      "get": {
-        "operationId": "get_settings_api_v1_resource_groups_settings_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResourceGroupSettings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          }
-        },
-        "summary": "The Section's own settings",
-        "tags": [
-          "resource groups"
-        ]
-      },
-      "put": {
-        "description": "The CPU quota period governs the whole file rather than any one group, and Trino\nrefuses to start when a group sets a CPU limit without it.",
-        "operationId": "set_settings_api_v1_resource_groups_settings_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "examples": {
-                "cleared": {
-                  "description": "An empty body, which is the same configuration as never having set one. Safe only while no group sets a CPU limit -- Trino refuses to start otherwise.",
-                  "summary": "Carry no settings",
-                  "value": {}
-                },
-                "cpu-quota": {
-                  "description": "How often every group's CPU limits reset, as Trino spells a duration. Required before any group may set a CPU limit at all, which is why it governs the file rather than a group.",
-                  "summary": "Set the CPU quota period",
-                  "value": {
-                    "cpu_quota_period": "1h"
-                  }
-                }
-              },
-              "schema": {
-                "$ref": "#/components/schemas/ResourceGroupSettings"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResourceGroupSettings"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            },
-            "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Replace the Section's own settings",
-        "tags": [
-          "resource groups"
-        ]
-      }
-    },
-    "/api/v1/resource-groups/{path}": {
       "delete": {
-        "description": "Refused while it still has subgroups: deleting a parent would take its whole subtree\nwith it, and an Operator should do that deliberately.\n\nRemoving the last group is allowed on every deployment shape. Where Apchi owns the mounts\nit takes them away and Trino falls back to its legacy manager; where the deployment owns\nthe pointer Apchi writes that fallback out instead (#125). Either way the Cluster ends up\nbehaving the same, so there is nothing here to refuse.\n\nTo take **every** Section back to one Snapshot instead of just this one, use\n`POST /candidate/rollback` -- a Full Rollback.",
-        "operationId": "delete_resource_group_api_v1_resource_groups__path__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "path",
-            "required": true,
-            "schema": {
-              "title": "Path",
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "delete_resource_groups_api_v1_resource_groups_delete",
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -4086,42 +2770,21 @@
               }
             },
             "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Remove a resource group",
+        "summary": "Stop using resource groups",
         "tags": [
           "resource groups"
         ]
       },
       "get": {
-        "operationId": "get_resource_group_api_v1_resource_groups__path__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "path",
-            "required": true,
-            "schema": {
-              "title": "Path",
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "get_resource_groups_api_v1_resource_groups_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResourceGroup"
+                  "$ref": "#/components/schemas/ResourceGroups-Output"
                 }
               }
             },
@@ -4136,62 +2799,20 @@
               }
             },
             "description": "No usable credential."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "One resource group",
+        "summary": "The resource groups",
         "tags": [
           "resource groups"
         ]
       },
       "put": {
-        "operationId": "edit_resource_group_api_v1_resource_groups__path__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "path",
-            "required": true,
-            "schema": {
-              "title": "Path",
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "put_resource_groups_api_v1_resource_groups_put",
         "requestBody": {
           "content": {
             "application/json": {
-              "examples": {
-                "raise-the-ceiling": {
-                  "description": "`soft_memory_limit` is resent unchanged. Leaving it out would not keep it -- it would clear it, and the group would be left with Trino's own default rather than the share it had.",
-                  "summary": "Raise the limits, keep the rest",
-                  "value": {
-                    "hard_concurrency_limit": 20,
-                    "max_queued": 200,
-                    "soft_memory_limit": "40%"
-                  }
-                },
-                "weighted-parent": {
-                  "description": "Set on the **parent**: the policy decides how this group picks which of its queued queries -- or which child -- runs next. `fair` is the default and round-robins; `weighted` honours each child's `scheduling_weight`.",
-                  "summary": "Share this group between its children by weight",
-                  "value": {
-                    "hard_concurrency_limit": 100,
-                    "max_queued": 1000,
-                    "scheduling_policy": "weighted",
-                    "soft_memory_limit": "80%"
-                  }
-                }
-              },
               "schema": {
-                "$ref": "#/components/schemas/ResourceGroupWrite"
+                "$ref": "#/components/schemas/ResourceGroups-Input"
               }
             }
           },
@@ -4202,7 +2823,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ResourceGroup"
+                  "$ref": "#/components/schemas/ResourceGroups-Output"
                 }
               }
             },
@@ -4229,7 +2850,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Replace a resource group's configuration",
+        "summary": "Replace the resource groups",
         "tags": [
           "resource groups"
         ]

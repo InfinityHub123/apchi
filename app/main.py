@@ -13,25 +13,22 @@ from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
 from app.api.candidate import router as candidate_router
 from app.api.catalogs import router as catalogs_router
-from app.api.certificate_mapping import router as certificate_mapping_router
 from app.api.client_certificates import router as certificates_router
 from app.api.deps import AdminOnly, Authenticated
 from app.api.docs import install_docs
+from app.api.documents import router as documents_router
 from app.api.health import router as health_router
 from app.api.permissions import router as permissions_router
-from app.api.resource_groups import router as resource_groups_router
 from app.auth.oidc import OidcProvider
-from app.changes import Files
 from app.config import Settings, get_settings
-from app.delivery import VALUES_PATH, dump, render
 from app.git import GitProvider
 from app.git.forgejo import Forgejo
 from app.git.gitlab import GitLab
 from app.logging import configure_logging
 from app.pipeline.apply import Applier
-from app.pipeline.validation import VALIDATION_SELECTOR
+from app.pipeline.validation import SELECTOR
 from app.pipeline.watch import Watcher
-from app.store import Store
+from app.repo import Repo
 from app.trust import verification
 from app.vault import Vault
 from app.version import VERSION
@@ -67,47 +64,35 @@ def vault(settings: Settings) -> Vault:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
-    if not hasattr(app.state, "store"):
-        secrets = vault(settings)
-
-        def deliver(stored: Files) -> tuple[str, str]:
-            return VALUES_PATH, dump(render(stored, settings, secrets.placeholder))
-
-        app.state.store = Store(
+    if not hasattr(app.state, "repo"):
+        app.state.repo = Repo(
             git_provider(settings),
-            secrets,
+            vault(settings),
             main=settings.git_main_branch,
-            branch=settings.git_candidate_branch,
-            deliver=deliver,
+            prefix=settings.git_candidate_prefix,
         )
     if not hasattr(app.state, "kubernetes"):
-        app.state.kubernetes = RealKubernetes(namespace=settings.kubernetes_namespace)
+        app.state.kubernetes = RealKubernetes(settings.kubernetes_namespace)
     if not hasattr(app.state, "oidc"):
         app.state.oidc = OidcProvider(settings)
-    app.state.applier = Applier(app.state.store, app.state.kubernetes, settings)
-    app.state.watcher = Watcher(app.state.store, app.state.kubernetes, settings)
+    app.state.watcher = Watcher(app.state.repo, app.state.kubernetes, settings)
+    app.state.applier = Applier(app.state.repo, app.state.kubernetes, app.state.watcher, settings)
     if settings.watch_seconds > 0:
         app.state.watcher.start()
-    logger.info("apchi starting")
-
-    # A crash mid-validation leaves a probe behind, and Trino pods are not cheap.
     try:
-        orphans = await app.state.kubernetes.delete_pods(VALIDATION_SELECTOR)
-        stale = await app.state.kubernetes.delete_secrets(VALIDATION_SELECTOR)
+        # A probe left behind by an Apchi that died mid-validation.
+        if orphans := await app.state.kubernetes.delete(SELECTOR):
+            logger.warning("deleted orphaned validation objects", extra={"objects": orphans})
     except Exception:
+        # Apchi still serves; the probes stop themselves at their deadline.
         logger.exception("could not sweep orphaned validation objects")
-    else:
-        if orphans or stale:
-            logger.warning(
-                "deleted orphaned validation objects", extra={"pods": orphans, "secrets": stale}
-            )
-
+    logger.info("apchi starting")
     yield
     await app.state.applier.shutdown()
     await app.state.watcher.shutdown()
     await app.state.oidc.close()
-    await app.state.store.git.aclose()
-    await app.state.store.vault.aclose()
+    await app.state.repo.git.aclose()
+    await app.state.repo.vault.aclose()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -119,8 +104,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=VERSION,
         summary="Control plane for configuring Trino, kept in Git",
         lifespan=lifespan,
-        # Served by install_docs from the image: FastAPI's own pages load their assets from a
-        # public CDN and are blank on a network without one.
         docs_url=None,
         redoc_url=None,
     )
@@ -134,16 +117,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         403: {"model": errors.ApiError, "description": "Authenticated, but not an Admin."}
     }
 
-    # /health has no gate: it is the chart's readiness and liveness probe.
     app.include_router(health_router, prefix="/api/v1")
-    # Signing in cannot require being signed in.
     app.include_router(auth_router, prefix="/api/v1", responses=unauthenticated)
     for router in (
         catalogs_router,
-        certificate_mapping_router,
         certificates_router,
+        documents_router,
         permissions_router,
-        resource_groups_router,
         candidate_router,
     ):
         app.include_router(

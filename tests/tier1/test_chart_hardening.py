@@ -8,7 +8,8 @@ from typing import Any
 import pytest
 import yaml
 
-from app.pipeline.validation import validation_manifest
+from app.config import Settings
+from app.pipeline.validation import manifest
 
 CHART = Path(__file__).resolve().parents[2] / "charts" / "apchi"
 RESTRICTED = {
@@ -60,10 +61,17 @@ def test_under_restricted_pod_security_no_group_is_pinned_and_the_key_stays_0640
 
 def test_the_validation_pod_apchi_builds_is_restricted() -> None:
     """Apchi creates this one itself, so no chart value could fix it: a namespace enforcing the
-    restricted level would refuse it, and every Validation fail before Trino had run."""
-    manifest = validation_manifest("p", "trinodb/trino:484", 360, {"/etc/trino/x": "y"})
+    restricted level would refuse it, and every validation fail before Trino had run. Its files
+    hold keys, so they are group-readable only."""
+    spec = {"containers": [{"name": "trino", "image": "trinodb/trino:484"}]}
+    files = {"/etc/trino/x": "y"}
 
-    for container in manifest["spec"]["containers"]:
-        assert container["securityContext"] == {**RESTRICTED, "runAsUser": 1000}
-    restricted = validation_manifest("p", "trinodb/trino:484", 360, {}, restricted=True)
-    assert restricted["spec"]["containers"][0]["securityContext"] == RESTRICTED
+    pod = manifest("p", spec, files, Settings())["spec"]
+    assert pod["containers"][0]["securityContext"] == {**RESTRICTED, "runAsUser": 1000}
+    assert pod["securityContext"] == {"fsGroup": 1000}
+    (secret,) = [v["secret"] for v in pod["volumes"] if "secret" in v]
+    assert secret["defaultMode"] == 0o640
+
+    restricted = manifest("p", spec, files, Settings(restricted_pod_security=True))["spec"]
+    assert restricted["containers"][0]["securityContext"] == RESTRICTED
+    assert "securityContext" not in restricted

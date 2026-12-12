@@ -1,9 +1,11 @@
 # Apchi
 
 Control plane for configuring Trino: one cluster, or several in one namespace running one
-configuration. On the `gitops` branch the configuration lives in Git and its secrets in Vault,
-and Argo CD delivers it (ADR-0012): Apchi edits and validates, it does not apply. Everything for
-that approach goes on `gitops`, never on `main`. Design and the reasoning behind every
+configuration. On the `gitops` branch Apchi is a management layer over Trino's native
+configuration files, kept in Git with their secrets in Vault; the platform team's delivery --
+Argo CD, the official Trino chart and the package in `delivery/` -- applies them (ADR-0012).
+Apchi owns what Trino is configured to do, the platform how it is delivered. Everything for that
+approach goes on `gitops`, never on `main`. Design and the reasoning behind every
 choice below: `apchi_implementation.md`, §22 (technology) and §23 (conventions).
 Vocabulary: `CONTEXT.md`.
 
@@ -24,43 +26,35 @@ Single-context: `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/
 
 ## Build order
 
-Backend first, end to end, before any frontend work begins. Slice 1 is catalogs; slice 2 is
-event listeners. §24.
+Backend first, end to end, before any frontend work begins.
 
 ## Layout
 
 ```
 app/
-  store.py    the configuration in Git, secrets in Vault: the Candidate is one working branch
-  git/        the Git provider: GitLab, and Forgejo/Gitea for tests
-  vault.py    Vault KV version 2
-  secrets.py  which values are secrets, and swapping them for Vault references
-  pipeline/   validation (the probe pod), apply (validate, then merge), and watch
-              (revert main's head when a cluster's sync of it failed)
-  delivery/   the official Trino chart's values Apchi commits beside each change, and
-              the scripts its Jobs and the coordinator's hooks run
-  sections/   catalogs, client_certificates, certificate_mapping, permissions,
-              resource_groups, server_configuration -- the Admin's, Event Listener
-              included -- and raw_files, which is the Admin's too
-  adapters/   kubernetes (the probe pod only), trino (the probe only)
-  auth/       identity, signed cookies, oidc
-  api/        routers
+  repo.py      the configuration: native Trino files in Git, one candidate branch and its
+               merge request
+  secrets.py   which parts of a file are secret, and Vault Plugin placeholders for them
+  vault.py     Vault KV version 2
+  git/         the Git provider: GitLab, and Forgejo/Gitea for tests
+  sections/    one module per kind of file: catalogs, permissions, resource_groups,
+               certificate_mapping, client_certificates, server, raw_files
+  pipeline/    validation (the probe pod), apply (validate, then merge), and watch
+               (revert main's head when delivery reports a failed sync; halt if the revert fails)
+  adapters/    kubernetes (the probe and delivery's status), trino (the probe)
+  auth/        identity, signed cookies, oidc
+  api/         routers
+delivery/      the reference delivery package the platform owns: a chart rendered beside the
+               official Trino chart, its hook scripts, and the Argo CD plugin
 ```
 
-A Section provides a model, the files it renders, the problems it finds without a coordinator,
-and what it checks on the validation probe.
+A Section models one kind of file: it reads it, writes it, and finds what is wrong with it
+before a coordinator is asked. The validation probe is the authority on everything else.
 
 ## Vocabulary
 
-`CONTEXT.md`'s terms are the identifiers: `Snapshot`, `ConfigurationCandidate`, `Section`,
-`apply`, `rollout`, `validate`, `verify`, `commit`, `reset`, `section_revert`,
-`full_rollback`, `auto_rollback`, `maintenance_mode`, `TrinoIdentity`,
-`CertificateMappingPattern`, `Identity`, `Role`, `RawFile`, `AuditEvent`. Where the glossary
-defines a term, use that term and no synonym for it.
-
-Two pairs are easy to conflate, and the glossary separates them deliberately: `Identity` is an
-Apchi caller, `TrinoIdentity` is whoever runs a query; a `Section` enters a Snapshot, a
-`RawFile` never does.
+`CONTEXT.md` is the glossary, and its terms are the identifiers. It still describes the
+MongoDB-era model and is rewritten with the docs in #353; until then the code's names win.
 
 ## Libraries
 
@@ -68,7 +62,6 @@ Reach for these rather than the ones most tutorials suggest:
 
 - **Git providers and Vault** — `httpx`, against their documented APIs. No Git CLI and no
   local clone: Apchi reads and writes files through the provider's API, so it holds no state.
-- **YAML** — PyYAML's `safe_load` and `safe_dump`, sorted, for the files Apchi commits.
 - **Kubernetes** — the official `kubernetes` client.
 - **Trino** — the official `trino` package; `httpx` for `/v1/info`. The coordinator is
   configured as a **URL**, never a host and a port: the client infers `https` from the port at
@@ -87,27 +80,28 @@ rotated CA takes effect when the pod restarts.
 
 ## Delivery
 
-Each cluster is an Argo CD Application of the official `trinodb/charts` chart, passed the
-platform's values and then `delivery/values.yaml`, which Apchi renders and commits with every
-change. Nothing of Trino's is in Apchi's own chart.
+`delivery/` is the platform's, versioned here: Apchi writes no Helm values and needs no route to
+Argo CD. Each cluster is an Argo CD Application whose plugin renders the official
+`trinodb/charts` chart with the platform's values and then the values `delivery/chart` derives
+from the repository's files, plus the Secrets and hook Jobs beside them.
 
-- **One cluster at a time:** a Sync hook Job takes a lock every cluster shares; PostSync Jobs
-  apply catalogs, verify, and release it. A failed sync keeps the lock.
-- **Catalogs are SQL**, applied by the catalogs Job against a record of what it applied, so a
-  catalog change never restarts Trino.
-- **Restarts drain:** the coordinator's `preStop` leaves the Gateway's routing and waits for its
-  queries; workers use the chart's graceful shutdown. This covers every restart, not only
-  Apchi's.
-- **Secrets:** Vault Plugin placeholders inside Secrets, or `${ENV:...}` (versioned, so a rotation
-  restarts) where the chart renders properties into ConfigMaps.
-- Helm runs `tpl` over these values, so Apchi refuses `{{` in anything an Admin writes.
+- **One cluster at a time:** a Sync hook takes a lock every cluster shares; PostSync Jobs apply
+  catalogs, verify, and release it. A failed sync keeps the lock, and a SyncFail Job reports why.
+- **Catalogs are SQL**, applied against a record of what was applied, so a catalog change never
+  restarts Trino. Only delivery's Trino user may manage catalogs.
+- **Restarts** follow a checksum on the pod template over what Trino reads at startup. With a
+  Gateway the coordinator drains in `preStop`; without one a restart is a plain `Recreate`.
+- **Status** is ConfigMaps in the Trino namespace: `apchi-delivery-<cluster>` from delivery,
+  `apchi-control` (abandoned revisions, a halt) from Apchi.
+- Helm templates these values and the Vault Plugin fills in any placeholder, so Apchi refuses
+  `{{` and `<path:` in anything it writes.
 
 ## Tests
 
 Tier 1 drives the HTTP API against a real Forgejo, a real Vault (dev mode) and a real Trino
 standing in for the validation probe; only Kubernetes is faked. Each test gets its own
-repository and Vault path, so no test sees another's configuration. `pytest tests/tier1` runs
-the suite in about seven minutes.
+repository and Vault path, so no test sees another's configuration. The delivery package is
+rendered with helm against the official chart. `pytest tests/tier1` takes about two minutes.
 
 The end-to-end suite on kind -- Forgejo, Vault, Argo CD with the Vault Plugin, the Gateway and
 two clusters -- is #353.
@@ -144,8 +138,8 @@ await self._wait_for_rules_reload()
 ## Logging
 
 A `LOG_LEVEL` setting, defaulting to `INFO`, and `LOG_JSON`. An `APCHI_` variable that is not a
-setting stops Apchi starting -- add a field before you add a variable. Log resource names and
-diff summaries (`catalogs: +finance_pg`); a redaction filter keyed on secret-bearing field
+setting stops Apchi starting -- add a field before you add a variable. Log file names and
+change summaries (`+catalogs/finance_pg.properties`); a redaction filter keyed on secret-bearing field
 names runs at every level in every environment.
 
 `APCHI_DEBUG` is debugging mode. It never raises a dependency's logger: the Kubernetes

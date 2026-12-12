@@ -4,6 +4,7 @@ Git holds a reference to a value and the version it was written as, so an earlie
 still names the values it ran with.
 """
 
+import re
 import ssl
 from pathlib import Path
 
@@ -45,8 +46,15 @@ class Vault:
         return f"/v1/{self.mount}/data/{self.prefix}/{path}"
 
     def placeholder(self, path: str, version: int) -> str:
-        """How the Argo CD Vault Plugin is told to put this value in a manifest."""
+        """Where a secret value goes in a file: the Argo CD Vault Plugin puts the value there."""
         return f"<path:{self.mount}/data/{self.prefix}/{path}#value#{version}>"
+
+    def placeholders(self, content: str) -> list[tuple[str, str, int]]:
+        """Each placeholder of this Vault's in `content`: its text, path and version."""
+        pattern = re.compile(
+            rf"<path:{re.escape(self.mount)}/data/{re.escape(self.prefix)}/([^#>]+)#value#(\d+)>"
+        )
+        return [(m.group(0), m.group(1), int(m.group(2))) for m in pattern.finditer(content)]
 
     async def write(self, path: str, value: str) -> int:
         """Store `value` as a new version at `path`, and return that version."""

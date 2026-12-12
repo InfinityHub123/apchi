@@ -79,10 +79,6 @@ class Conflict(ApchiError):
     code = "conflict"
 
 
-class NameAlreadyTaken(Conflict):
-    code = "name_already_taken"
-
-
 class Unauthenticated(ApchiError):
     """No usable credential. Distinct from Forbidden: this one is answered by logging in."""
 

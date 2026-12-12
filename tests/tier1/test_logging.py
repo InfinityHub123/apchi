@@ -1,7 +1,7 @@
 """Logging behaviour that the design depends on: correlation and redaction.
 
-Redaction is asserted rather than assumed because a log aggregator is usually far
-more widely readable than MongoDB, and Snapshots hold real credentials.
+Redaction is asserted rather than assumed because a log aggregator is usually far more widely
+readable than Vault, and Apchi handles real credentials.
 """
 
 import logging
@@ -10,9 +10,7 @@ import pytest
 
 from app.config import Settings
 from app.logging import (
-    ApplyIdFilter,
     RedactionFilter,
-    apply_id_var,
     configure_logging,
     redact,
 )
@@ -69,35 +67,13 @@ def test_redaction_applies_to_records_at_every_level() -> None:
         assert record.connection_password == "[redacted]"
 
 
-def test_apply_id_is_attached_to_records() -> None:
-    """One identifier yields the whole story of a failure; without it the lines of
-    several concurrent pollers interleave and no log level makes them readable."""
-    record = logging.LogRecord("t", logging.INFO, "", 0, "applying", None, None)
-
-    token = apply_id_var.set("apl_123")
-    try:
-        ApplyIdFilter().filter(record)
-    finally:
-        apply_id_var.reset(token)
-
-    assert record.apply_id == "apl_123"
-
-
-def test_records_outside_an_apply_carry_no_identifier() -> None:
-    record = logging.LogRecord("t", logging.INFO, "", 0, "starting", None, None)
-
-    ApplyIdFilter().filter(record)
-
-    assert record.apply_id is None
-
-
 def test_credentials_embedded_in_a_url_are_redacted() -> None:
-    """mongodb.connection-url carries user:pass in the value, and its name matches
+    """connection-url carries user:pass in the value, and its name matches
     no secret pattern -- so the value has to be inspected, not just the key."""
-    result = redact({"mongodb.connection-url": "mongodb://trino:hunter2@db:27017/x"})
+    result = redact({"connection-url": "postgresql://trino:hunter2@db:5432/x"})
 
-    assert "hunter2" not in result["mongodb.connection-url"]
-    assert result["mongodb.connection-url"].startswith("mongodb://trino:")
+    assert "hunter2" not in result["connection-url"]
+    assert result["connection-url"].startswith("postgresql://trino:")
 
 
 def test_a_url_without_credentials_is_untouched() -> None:
@@ -165,15 +141,9 @@ def test_no_log_call_passes_a_reserved_key_in_extra() -> None:
 def test_a_dependencys_debug_output_stays_off() -> None:
     """`configure_logging` raises the level on Apchi's namespace, never on the root.
 
-    This is not tidiness, it is what keeps §12's credentials out of the log. PyMongo's
-    `pymongo.command` logger prints **every command Apchi sends, including the document**, so
-    at DEBUG it would dump Snapshots -- which hold real connection passwords and private keys
-    -- straight into the log, past a redaction filter that keys on field names and would never
-    see them.
-
-    The same argument covers the Kubernetes client and httpx. `app/logging.py` states the
-    reasoning; nothing asserted it until a raw-files test turned the root logger up and found
-    MongoDB printing the file it had just written.
+    The Kubernetes client at DEBUG prints every response body, Secrets included, past a
+    redaction filter that keys on field names and would never see them. The same argument
+    covers httpx, which would print Vault's responses.
     """
     configure_logging(Settings(log_level="DEBUG"))
 
@@ -187,15 +157,13 @@ def test_a_dependencys_debug_output_stays_off() -> None:
     # threshold: INFO lines are messages, DEBUG lines are payloads.
     at_debug = [
         name
-        for name in ("pymongo", "pymongo.command", "httpx", "kubernetes", "trino")
+        for name in ("httpx", "kubernetes", "trino")
         if logging.getLogger(name).getEffectiveLevel() <= logging.DEBUG
     ]
 
     assert at_debug == [], (
-        f"these would log at DEBUG: {at_debug}. pymongo.command at DEBUG prints every "
-        "document Apchi writes -- Snapshots included, which hold real connection passwords "
-        "and private keys (§12) -- past a filter that keys on field names and would never "
-        "see them."
+        f"these would log at DEBUG: {at_debug}, printing payloads past a filter that keys "
+        "on field names and would never see the secrets in them."
     )
 
 
@@ -206,7 +174,7 @@ import re  # noqa: E402
 from typing import Any  # noqa: E402
 
 from app.adapters.kubernetes import RealKubernetes  # noqa: E402
-from app.adapters.trino import Query, Trino  # noqa: E402
+from app.adapters.trino import Trino  # noqa: E402
 from app.logging import ConsoleFormatter, JsonFormatter  # noqa: E402
 
 #: 2026-11-22T14:03:07.512Z
@@ -217,7 +185,6 @@ def _record(message: str = "applying", exc_info: Any = None) -> logging.LogRecor
     record = logging.LogRecord(
         "app.pipeline.applies", logging.INFO, "", 42, message, None, exc_info
     )
-    record.apply_id = None
     return record
 
 
@@ -263,13 +230,13 @@ def test_an_explicit_level_still_wins_over_debugging_mode() -> None:
 
 
 def test_debugging_mode_leaves_dependencies_debug_output_off() -> None:
-    """The obvious debugging mode -- everything at DEBUG -- is the one that leaks Snapshots
-    and Secrets. See `test_a_dependencys_debug_output_stays_off`."""
+    """The obvious debugging mode -- everything at DEBUG -- is the one that leaks Secrets. See
+    `test_a_dependencys_debug_output_stays_off`."""
     configure_logging(Settings(debug=True))
 
     at_debug = [
         name
-        for name in ("pymongo", "pymongo.command", "httpx", "httpcore", "kubernetes", "urllib3")
+        for name in ("httpx", "httpcore", "kubernetes", "urllib3")
         if logging.getLogger(name).getEffectiveLevel() <= logging.DEBUG
     ]
 
@@ -310,50 +277,29 @@ async def test_kubernetes_calls_are_logged_by_name_never_by_body(
     def create_namespaced_secret(namespace: str, body: dict[str, Any]) -> None:
         return None
 
-    kubernetes = RealKubernetes(namespace="trino")
-    body = {"metadata": {"name": "trino-catalog-seed"}, "stringData": {"pg": "aHVudGVyMg=="}}
+    body = {"metadata": {"name": "probe"}, "stringData": {"pg": "aHVudGVyMg=="}}
 
     with caplog.at_level(logging.DEBUG, logger="app.adapters.kubernetes"):
-        await kubernetes._call(create_namespaced_secret, "trino", body)
+        await RealKubernetes("trino")._call(create_namespaced_secret, "trino", body)
 
-    assert re.search(
-        r"kubernetes: create_namespaced_secret trino-catalog-seed -> ok in \d+ms", caplog.text
-    )
+    assert re.search(r"kubernetes: create_namespaced_secret in \d+ms", caplog.text)
     assert "aHVudGVyMg" not in caplog.text
 
 
-async def test_a_refused_kubernetes_call_logs_its_status(caplog: pytest.LogCaptureFixture) -> None:
-    from kubernetes.client.exceptions import ApiException
-
-    def read_namespaced_secret(name: str, namespace: str) -> None:
-        raise ApiException(status=404)
-
-    with (
-        caplog.at_level(logging.DEBUG, logger="app.adapters.kubernetes"),
-        pytest.raises(ApiException),
-    ):
-        await RealKubernetes(namespace="trino")._call(read_namespaced_secret, "absent", "trino")
-
-    assert "kubernetes: read_namespaced_secret absent -> 404" in caplog.text
-
-
 async def test_create_catalog_is_logged_without_its_values(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The redaction filter finds a secret by the name beside it, and in
-    `'connection-password' = 'hunter2'` a quote stands between them. So the statement is
-    logged with every value withheld, rather than trusted to the filter."""
+    `'connection-password' = 'hunter2'` a quote stands between them. So what is logged is the
+    statement without its values, rather than trusted to the filter."""
     trino = Trino("http://trino:8080")
-    monkeypatch.setattr(trino, "_execute", lambda sql, patience: Query(rows=[], query_id="q_1"))
-
-    with caplog.at_level(logging.DEBUG, logger="app.adapters.trino"):
-        await trino.create_catalog(
-            "finance", "postgresql", {"connection-password": "hunter2", "connection-user": "u"}
-        )
-
-    assert (
-        'trino: CREATE CATALOG "finance" USING postgresql WITH '
-        '("connection-password" = ..., "connection-user" = ...) -> 0 rows' in caplog.text
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        trino, "_execute", lambda sql, shown, timeout=None: sent.append((sql, shown))
     )
-    assert "hunter2" not in caplog.text
-    assert "(q_1)" in caplog.text
+
+    await trino.create_catalog("finance", "postgresql", {"connection-password": "hunter2"})
+
+    ((sql, shown),) = sent
+    assert "'hunter2'" in sql
+    assert shown == 'CREATE CATALOG "finance" USING postgresql'

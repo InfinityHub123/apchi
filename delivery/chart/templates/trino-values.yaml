@@ -1,0 +1,137 @@
+{{- if eq .Values.mode "values" -}}
+{{- /*
+The official chart's values for this configuration. Passed after the platform's, so the lists
+here replace any the platform set: the platform does not set these.
+*/ -}}
+{{- $release := .Release.Name -}}
+{{- $server := include "apchi.server" . | fromJson -}}
+{{- $lines := $server.files -}}
+{{- $certificates := include "apchi.directory" (dict "root" . "directory" "certificates") | fromJson -}}
+{{- $raw := include "apchi.directory" (dict "root" . "directory" "raw") | fromJson -}}
+{{- $rules := .Files.Get "config/access-control/rules.json" -}}
+{{- $groups := .Files.Get "config/resource-groups/resource-groups.json" -}}
+{{- $mapping := .Files.Get "config/certificate-mapping/user-mapping.json" -}}
+{{- $gateway := .Values.gateway -}}
+{{- /* Everything Trino reads at startup that the chart does not hash itself: a change restarts the pods. */ -}}
+{{- $startup := "" -}}
+{{- range $path, $_ := .Files.Glob "config/**" -}}
+{{- if not (or (hasPrefix "config/catalogs/" $path) (hasPrefix "config/access-control/" $path)) -}}
+{{- $startup = print $startup $path ($.Files.Get $path) -}}
+{{- end -}}
+{{- end -}}
+{{- $config := concat $lines.config (list "catalog.management=dynamic") -}}
+{{- if $gateway.url -}}{{- $config = append $config "http-server.process-forwarded=true" -}}{{- end -}}
+{{- $coordinator := concat $lines.coordinator (list "catalog.store=file") -}}
+{{- if and $mapping .Values.certificateAuthentication -}}
+{{- $coordinator = append $coordinator "http-server.authentication.certificate.user-mapping.file=/etc/trino/user-mapping.json" -}}
+{{- end -}}
+fullnameOverride: {{ $release }}
+# Catalogs are dynamic, applied by the catalogs Job, never the chart's own.
+catalogs:
+  tpch: null
+  tpcds: null
+additionalConfigProperties: {{ toJson $config }}
+server:
+  coordinatorExtraConfig: {{ join "\n" $coordinator | quote }}
+  workerExtraConfig: {{ join "\n" $lines.worker | quote }}
+additionalNodeProperties: {{ toJson $lines.node }}
+additionalLogProperties: {{ toJson $lines.log }}
+eventListenerProperties: {{ toJson (index $lines "event-listener") }}
+{{- if $rules }}
+accessControl:
+  type: configmap
+  refreshPeriod: {{ .Values.accessControlRefreshPeriod }}
+  configFile: rules.json
+  rules:
+    rules.json: {{ $rules | quote }}
+{{- end }}
+{{- if $groups }}
+resourceGroups:
+  type: configmap
+  resourceGroupsConfig: {{ $groups | quote }}
+{{- end }}
+envFrom:
+  - secretRef:
+      name: {{ $release }}-apchi-env
+secretMounts:
+  {{- if $certificates }}
+  - name: apchi-certificates
+    secretName: {{ $release }}-apchi-certificates
+    path: /etc/trino/certificates
+  {{- end }}
+  {{- if $raw }}
+  - name: apchi-raw
+    secretName: {{ $release }}-apchi-raw
+    path: /etc/trino/raw
+  {{- end }}
+initContainers:
+  coordinator:
+    # The catalog store is an emptyDir, so a restarted coordinator starts it from the Secret.
+    - name: apchi-catalogs
+      image: {{ .Values.jobImage }}
+      command: ["sh", "-c", "cp /catalogs/*.properties /store/ 2>/dev/null || true"]
+      securityContext: &restricted
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+        seccompProfile: {type: RuntimeDefault}
+      volumeMounts:
+        - {name: apchi-catalogs, mountPath: /catalogs}
+        - {name: apchi-catalog-store, mountPath: /store}
+coordinator:
+  annotations:
+    checksum/apchi: {{ sha256sum $startup }}
+  additionalConfigFiles:
+    # Trino reads the catalog store's directory from a file of its own.
+    catalog-store.properties: "catalog.config-dir=/data/trino/catalogs\n"
+    {{- if $mapping }}
+    user-mapping.json: {{ $mapping | quote }}
+    {{- end }}
+    {{- if $gateway.url }}
+    apchi-drain.sh: {{ tpl (.Files.Get "scripts/drain.sh") . | quote }}
+    apchi-rejoin.sh: {{ tpl (.Files.Get "scripts/rejoin.sh") . | quote }}
+    {{- end }}
+  secretMounts:
+    - name: apchi-catalogs
+      secretName: {{ $release }}-apchi-catalogs
+      path: /etc/apchi/catalogs
+    {{- if $gateway.authorizationSecret }}
+    - name: apchi-gateway
+      secretName: {{ $gateway.authorizationSecret }}
+      path: /etc/apchi-gateway
+    {{- end }}
+  additionalVolumes:
+    - name: apchi-catalog-store
+      emptyDir: {}
+  additionalVolumeMounts:
+    - name: apchi-catalog-store
+      mountPath: /data/trino/catalogs
+  # Trino has one coordinator: two at once behind one Service would split workers and clients.
+  deployment:
+    strategy:
+      type: Recreate
+    {{- if $gateway.url }}
+    progressDeadlineSeconds: {{ add .Values.drainTimeoutSeconds 600 }}
+    {{- end }}
+  {{- if $gateway.url }}
+  # Leave the Gateway's routing and wait for its queries before stopping; return once serving.
+  terminationGracePeriodSeconds: {{ .Values.drainTimeoutSeconds }}
+  lifecycle:
+    preStop:
+      exec:
+        command: ["bash", "/etc/trino/apchi-drain.sh"]
+    postStart:
+      exec:
+        command: ["bash", "/etc/trino/apchi-rejoin.sh"]
+  {{- end }}
+worker:
+  annotations:
+    checksum/apchi: {{ sha256sum $startup }}
+  # Workers finish their tasks before they stop. The chart requires the grace period to be at
+  # least twice the shutdown period.
+  gracefulShutdown:
+    enabled: true
+    gracePeriodSeconds: 120
+  terminationGracePeriodSeconds: {{ max 240 .Values.drainTimeoutSeconds }}
+{{- end }}
