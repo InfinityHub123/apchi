@@ -17,6 +17,7 @@ from httpx import ASGITransport, AsyncClient
 from starlette.routing import Route
 
 from app.api.deps import caller
+from app.api.web import UI_ROUTES, mount_web
 from app.auth.identity import NOBODY, Identity
 from app.config import AuthMode, Settings
 from app.main import create_app
@@ -28,13 +29,15 @@ from tests.conftest import FakeKubernetes
 #: in to clear would crashloop the pod they need alive to reach it -- the argument
 #: api/health.py already makes about what may go in it.
 #:
-#: /auth/login and /auth/sso/* are how a caller gets an identity, so they cannot require one.
+#: /auth/sign-in, /auth/login and /auth/sso/* are how a caller gets an identity, so they cannot
+#: require one.
 #: They are covered by test_password_mode.py and test_sso_mode.py instead, which are the
 #: stricter tests: not "does it refuse nobody" but "does it refuse the wrong password, the
 #: unknown user and the disabled account alike", and "does it refuse a replayed state, a
 #: mismatched one, and a token signed by the wrong key".
 OPEN = {
     "/api/v1/health",
+    "/api/v1/auth/sign-in",
     "/api/v1/auth/login",
     "/api/v1/auth/sso/login",
     "/api/v1/auth/sso/callback",
@@ -216,7 +219,7 @@ def test_nothing_else_is_served_outside_the_contract(settings: Settings) -> None
     instances, which is the reason the rest of this file reads the contract instead -- but the
     routes that escape the contract are exactly the plain ones, so this needs nothing private.
     """
-    app = create_app(settings)
+    app = _api_only(settings)
     contract = set(json.loads(CONTRACT.read_text())["paths"])
     served = {route.path for route in app.routes if isinstance(route, Route)}
 
@@ -224,6 +227,54 @@ def test_nothing_else_is_served_outside_the_contract(settings: Settings) -> None
         "the set of routes served but not published has changed; classify each one as gated "
         "(put it in the contract) or deliberately open (name it in UNDOCUMENTED_AND_OPEN)"
     )
+
+
+def test_serving_the_ui_adds_exactly_two_routes_and_no_data(
+    settings: Settings, tmp_path: Path
+) -> None:
+    """The UI is served from this origin (app/api/web.py), with a catch-all GET -- the one thing
+    that could quietly answer for a path the contract never mentions."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><title>Apchi</title>")
+
+    app = _api_only(settings)
+    assert mount_web(app, tmp_path) is True
+
+    served = {route.path for route in app.routes if isinstance(route, Route)}
+    api_only = {route.path for route in _api_only(settings).routes if isinstance(route, Route)}
+
+    assert served - api_only == UI_ROUTES
+
+
+async def test_the_ui_catch_all_never_answers_for_an_api_path(
+    settings: Settings, fake_kubernetes: FakeKubernetes, tmp_path: Path
+) -> None:
+    """A mistyped API path must 404, not come back as the entry document; a client-side route
+    must answer with it, so a reload does not 404."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><title>Apchi</title>")
+
+    app = _api_only(settings)
+    mount_web(app, tmp_path)
+    app.state.kubernetes = fake_kubernetes
+
+    async with (
+        AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http,
+        app.router.lifespan_context(app),
+    ):
+        assert (await http.get("/api/v1/nope")).status_code == 404
+        document = await http.get("/catalogs")
+        assert document.status_code == 200
+        assert document.headers["content-type"].startswith("text/html")
+
+
+def _api_only(settings: Settings) -> FastAPI:
+    """The app with no UI build in front of it, whatever is on this machine's disk."""
+    app = create_app(settings)
+    app.router.routes = [
+        route for route in app.routes if not (isinstance(route, Route) and route.path in UI_ROUTES)
+    ]
+    return app
 
 
 async def test_health_needs_no_identity(unauthenticatable: AsyncClient) -> None:

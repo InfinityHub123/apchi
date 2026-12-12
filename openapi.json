@@ -114,6 +114,16 @@
         "title": "ApplyStatus",
         "type": "object"
       },
+      "AuthMode": {
+        "description": "How a caller proves who they are.\n\n`NONE` is the default so that a new install answers with nothing to set up first; the\nchart's install notes say what it means, and `password` or `sso` is for anything other\npeople can reach. Tokens are not a mode: they are a credential an authenticated user\nmints, so they need one of the others.",
+        "enum": [
+          "none",
+          "password",
+          "sso"
+        ],
+        "title": "AuthMode",
+        "type": "string"
+      },
       "Body_put_certificate_api_v1_client_certificates__name__put": {
         "properties": {
           "archive": {
@@ -1300,6 +1310,21 @@
         "title": "Selector",
         "type": "object"
       },
+      "SignIn": {
+        "additionalProperties": false,
+        "description": "How a caller with no credential is meant to get one.",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/AuthMode",
+            "description": "The configured sign-in mode. `none`: every caller is already an Admin."
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "SignIn",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1934,6 +1959,38 @@
           }
         },
         "summary": "Who Apchi thinks you are",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/sign-in": {
+      "get": {
+        "description": "The one question a caller with no credential may ask. `/auth/me` answers 401 in both\n`password` and `sso` mode, and a UI must not branch on the prose of a refusal. The mode\nis knowable by trying both sign-in routes anyway; nothing more is disclosed.",
+        "operationId": "sign_in_api_v1_auth_sign_in_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignIn"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "No usable credential."
+          }
+        },
+        "summary": "How to sign in here",
         "tags": [
           "auth"
         ]

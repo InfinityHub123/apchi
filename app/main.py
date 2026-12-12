@@ -19,6 +19,7 @@ from app.api.docs import install_docs
 from app.api.documents import router as documents_router
 from app.api.health import router as health_router
 from app.api.permissions import router as permissions_router
+from app.api.web import mount_web
 from app.auth.oidc import OidcProvider
 from app.config import Settings, get_settings
 from app.git import GitProvider
@@ -135,6 +136,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dependencies=[AdminOnly],
         responses=unauthenticated | forbidden,
     )
+    # Last: its catch-all GET must not shadow a real route.
+    mount_web(app)
     return app
 
 
