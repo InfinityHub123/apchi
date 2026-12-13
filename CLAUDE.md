@@ -45,8 +45,8 @@ app/
   adapters/    kubernetes (the probe and delivery's status), trino (the probe)
   auth/        identity, signed cookies, oidc
   api/         routers
-delivery/      the reference delivery package the platform owns: a chart rendered beside the
-               official Trino chart, its hook scripts, and the Argo CD plugin
+delivery/      the client's folder the platform's automation copies (chart/): the Secrets, the
+               hook Jobs and their scripts beside the official Trino chart
 ```
 
 A Section models one kind of file: it reads it, writes it, and finds what is wrong with it
@@ -106,8 +106,8 @@ standing in for the validation probe; only Kubernetes is faked. Each test gets i
 repository and Vault path, so no test sees another's configuration. The delivery package is
 rendered with helm against the official chart. `pytest tests/tier1` takes about two minutes.
 
-The end-to-end suite on kind -- Forgejo, Vault, Argo CD with the Vault Plugin, the Gateway and
-two clusters -- is #353.
+`tests/e2e` runs on kind: Forgejo, Vault, Argo CD with the Vault Plugin's Helm plugin, the
+Gateway and two clusters. `tests/e2e/setup.sh` builds it; CI runs it on every pull request.
 
 ## Types
 
