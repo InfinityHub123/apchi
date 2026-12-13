@@ -373,8 +373,8 @@ export interface paths {
         };
         /**
          * Where each cluster's delivery is
-         * @description What delivery last reported for each cluster, against what `main` holds. A cluster
-         *     whose revision is still not `main` long after `merged_at` was never picked up by Argo CD,
+         * @description What delivery last reported for each cluster, against the change `main` holds. A cluster
+         *     whose change is still not `main`'s long after `merged_at` was never picked up by Argo CD,
          *     whose own UI has the reason.
          */
         get: operations["delivery_api_v1_delivery_get"];
@@ -640,6 +640,8 @@ export interface components {
          * @description What delivery last reported for one cluster.
          */
         ClusterStatus: {
+            /** Change */
+            change?: string | null;
             /** Cluster */
             cluster: string;
             /** Logs */
@@ -648,8 +650,6 @@ export interface components {
             message?: string | null;
             /** Phase */
             phase?: string | null;
-            /** Revision */
-            revision?: string | null;
             /** Step */
             step?: string | null;
             /** Summary */
@@ -666,6 +666,8 @@ export interface components {
         };
         /** Delivery */
         Delivery: {
+            /** Change */
+            change: string | null;
             /** Clusters */
             clusters: components["schemas"]["ClusterStatus"][];
             /** Halted */

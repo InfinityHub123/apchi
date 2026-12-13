@@ -45,10 +45,10 @@ export function deliveryPill(delivery: S["Delivery"] | undefined): { tone: Tone;
   if (delivery === undefined) return { tone: "x", text: "Reading delivery…" };
   if (delivery.halted) return { tone: "r", text: "Delivery halted" };
   const clusters = delivery.clusters;
-  if (clusters.some((c) => c.revision === delivery.main && c.phase === "failed")) {
+  if (clusters.some((c) => c.change === delivery.change && c.phase === "failed")) {
     return { tone: "r", text: "A sync failed" };
   }
-  const current = clusters.filter((c) => c.revision === delivery.main && c.phase === "succeeded");
+  const current = clusters.filter((c) => c.change === delivery.change && c.phase === "succeeded");
   if (current.length === clusters.length) {
     return { tone: "g", text: `${plural(clusters.length, "cluster")} on ${delivery.main.slice(0, 8)}` };
   }
