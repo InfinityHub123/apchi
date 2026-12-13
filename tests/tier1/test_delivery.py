@@ -3,6 +3,7 @@ avp-helm plugin renders it (`helm template <app> .`), against the official chart
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -55,8 +56,10 @@ def by_admin(doc: Any) -> None:
     """What an Admin writes in Git: a server property, a secret one, and a Raw File."""
     doc["trino"]["additionalConfigProperties"].append("query.max-run-time=1h")
     doc["trino"]["server"]["coordinatorExtraConfig"] += "some.password=${ENV:PASSWORD}\n"
-    doc["apchi"]["env"] = {"PASSWORD": "<path:secret/data/a/server#value#1>"}
-    doc["apchi"]["rawFiles"] = {"rules.json": "{}"}
+    doc["trino"]["apchi"] = {
+        "env": {"PASSWORD": "<path:secret/data/a/server#value#1>"},
+        "rawFiles": {"rules.json": "{}"},
+    }
 
 
 def render(chart: Path) -> list[dict[str, Any]]:
@@ -130,6 +133,40 @@ def test_only_what_trino_reads_at_startup_restarts_it(
     before = annotations(tmp_path / "a", FILES)
     after = annotations(tmp_path / "b", {**FILES, path: FILES[path] + "# changed\n"})
     assert (before != after) is restarts
+
+
+def _restarts(documents: list[dict[str, Any]]) -> list[Any]:
+    """What a change to restarts the coordinator and the workers."""
+    return [
+        named(documents, "Deployment", f"trino-a-trino-{role}")["spec"]["template"]["metadata"][
+            "annotations"
+        ]
+        for role in ("coordinator", "worker")
+    ]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda doc: doc["trino"]["apchi"]["rawFiles"].update({"rules.json": "[]"}),
+        lambda doc: doc["trino"]["apchi"]["env"].update(
+            {"PASSWORD": "<path:secret/data/a/server#value#2>"}
+        ),
+        lambda doc: doc["trino"]["additionalConfigProperties"].append("query.max-run-time=2h"),
+    ],
+    ids=["a Raw File", "a secret property's version", "a server property"],
+)
+def test_an_admins_edit_in_git_restarts_trino(
+    tmp_path: Path, official: Path, edit: Callable[[Any], None]
+) -> None:
+    """The chart restarts it from what it renders: nothing of Apchi's runs for an edit by hand."""
+    chart = folder(tmp_path, official, FILES)
+    before = _restarts(render(chart))
+    doc = values.load((chart / "values.yaml").read_text())
+    edit(doc)
+    (chart / "values.yaml").write_text(values.dump(doc))
+    after = _restarts(render(chart))
+    assert all(b != a for b, a in zip(before, after, strict=True))
 
 
 def test_every_change_changes_what_argo_cd_compares(tmp_path: Path, official: Path) -> None:

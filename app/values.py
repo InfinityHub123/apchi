@@ -11,7 +11,7 @@ knows where each lives in the values:
 | File | Key |
 |---|---|
 | `catalogs/<name>.properties` | `apchi.catalogs.<name>` |
-| `certificates/<name>.pem`, `.key` | `apchi.certificates.<name>` |
+| `certificates/<name>.pem`, `.key` | `trino.apchi.certificates.<name>` |
 | `access-control/rules.json` | `trino.accessControl.rules` |
 | `resource-groups/resource-groups.json` | `trino.resourceGroups.resourceGroupsConfig` |
 | `certificate-mapping/user-mapping.json` | `trino.coordinator.additionalConfigFiles` |
@@ -26,15 +26,17 @@ the validation probe runs them, and never writes them:
 | `server/worker.properties` | `trino.server.workerExtraConfig` |
 | `server/node.properties`, `log.properties` | `trino.additionalNodeProperties`, `...Log...` |
 | `server/event-listener.properties` | `trino.eventListenerProperties` |
-| `raw/<name>` | `apchi.rawFiles.<name>` |
+| `raw/<name>` | `trino.apchi.rawFiles.<name>` |
 
 The chart renders server files into ConfigMaps, so a secret there is `${ENV:<name>}`, with its
-Vault placeholder at `apchi.env.<name>`.
+Vault placeholder at `trino.apchi.env.<name>`.
+
+What Trino mounts from Apchi's Secrets is under `trino.apchi`, where the chart's own pod
+annotations can hash it: the official chart restarts Trino when its ConfigMaps change, and the
+platform's values add those Secrets to that.
 """
 
-import hashlib
 import io
-from collections.abc import Iterator
 from typing import Any, Final
 
 from ruamel.yaml import YAML
@@ -47,7 +49,6 @@ PATH: Final = "values.yaml"
 #: Where each commit's change id is: delivery reports which change a cluster took by it, since
 #: the chart cannot know the commit it is rendered from.
 CHANGE: Final = ("apchi", "change")
-CHECKSUM: Final = "checksum/apchi"
 
 #: Where each server file is in the values.
 _SERVER: Final[dict[str, tuple[str, ...]]] = {
@@ -180,7 +181,8 @@ def to_files(doc: CommentedMap) -> dict[str, str]:
     """The configuration in the values, as Trino's files by path."""
     trino = doc.get("trino") or {}
     apchi = doc.get("apchi") or {}
-    env = apchi.get("env") or {}
+    mounted = trino.get("apchi") or {}
+    env = mounted.get("env") or {}
     files: dict[str, str] = {}
     for path, keys in _SERVER.items():
         found: dict[str, str] = {}
@@ -200,22 +202,15 @@ def to_files(doc: CommentedMap) -> dict[str, str]:
                 **{str(k): str(v) for k, v in (catalog.get("properties") or {}).items()},
             }
         )
-    for name, certificate in (apchi.get("certificates") or {}).items():
+    for name, certificate in (mounted.get("certificates") or {}).items():
         files[f"certificates/{name}.pem"] = str(certificate["certificate"])
         files[f"certificates/{name}.key"] = str(certificate["key"])
-    for name, content in (apchi.get("rawFiles") or {}).items():
+    for name, content in (mounted.get("rawFiles") or {}).items():
         files[f"raw/{name}"] = str(content)
     for path, keys in _DOCUMENTS.items():
         if (content := _get(trino, keys)) is not None:
             files[path] = str(content)
     return files
-
-
-def _startup(files: dict[str, str]) -> Iterator[str]:
-    """What Trino reads only at startup, so a change to it must restart the pods."""
-    for path in sorted(files):
-        if not path.startswith(("catalogs/", "access-control/")):
-            yield f"{path}\0{files[path]}\0"
 
 
 def apply(doc: CommentedMap, files: dict[str, str]) -> None:
@@ -241,11 +236,14 @@ def apply(doc: CommentedMap, files: dict[str, str]) -> None:
             certificates[name] = CommentedMap(
                 certificate=_block(content), key=_block(files.get(f"certificates/{name}.key", ""))
             )
-    for key, block in (("catalogs", catalogs), ("certificates", certificates)):
-        if block:
-            apchi[key] = block
-        else:
-            apchi.pop(key, None)
+    if catalogs:
+        apchi["catalogs"] = catalogs
+    else:
+        apchi.pop("catalogs", None)
+    if certificates:
+        _set(trino, ("apchi", "certificates"), certificates)
+    else:
+        _pop(trino, ("apchi", "certificates"))
 
     for path, keys in _DOCUMENTS.items():
         if path in files:
@@ -257,9 +255,6 @@ def apply(doc: CommentedMap, files: dict[str, str]) -> None:
         elif _get(trino, keys) is not None:
             _pop(trino, keys if path not in _ALONGSIDE else keys[:1])
 
-    checksum = hashlib.sha256("".join(_startup(files)).encode()).hexdigest()
-    for role in ("coordinator", "worker"):
-        _set(trino, (role, "annotations", CHECKSUM), checksum)
     if not apchi:
         doc.pop("apchi")
 

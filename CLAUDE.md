@@ -97,8 +97,9 @@ hook Jobs, and `values.yaml`. Argo CD renders it with the Vault Plugin's Helm pl
   catalogs, verify, and release it. A failed sync keeps the lock, and a SyncFail Job reports why.
 - **Catalogs are SQL**, applied against a record of what was applied, so a catalog change never
   restarts Trino. Only delivery's Trino user may manage catalogs.
-- **Restarts** follow `checksum/apchi`, which Apchi writes over what Trino reads at startup.
-  With a Gateway the coordinator drains in `preStop`.
+- **Restarts** are the chart's: it hashes its ConfigMaps, and the delivery values hash
+  `trino.apchi`, the Secrets Trino reads at startup. With a Gateway the coordinator drains in
+  `preStop`.
 - **Status** is ConfigMaps in the Trino namespace: `apchi-delivery-<cluster>` from the Jobs,
   reporting the change id Apchi stamps into the values, and `apchi-control` (abandoned
   changes, a halt) from Apchi.

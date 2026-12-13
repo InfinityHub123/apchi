@@ -37,6 +37,9 @@ There is no migration: nobody runs the earlier design.
 - Trino's server configuration and Raw Files are edited in `values.yaml` by hand, in a merge
   request the pipeline validates: `/admin/server/{file}` and `/admin/files` are gone. Apchi
   reads them and never writes them, and a Raw File is no longer put in Vault whole.
+- What Trino mounts from Apchi's Secrets moved under `trino.apchi` (`certificates`, `rawFiles`,
+  `env`), where the delivery values' pod annotation hashes it: the chart restarts Trino for an
+  edit by hand as for Apchi's. Apchi no longer writes `checksum/apchi`.
 - The merge request's pipeline validates every change, an admin's included, and Apply has the
   Git provider merge it once that passes (`delivery/gitlab-ci.yml`, `python -m app.validate`).
   Edits open no merge request; Apply opens it, and after a failed pipeline the next Apply runs
