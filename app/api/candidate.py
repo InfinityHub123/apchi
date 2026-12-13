@@ -1,14 +1,18 @@
 """The Candidate as a whole: what it would change, discarding it, applying it, history, and
 delivery."""
 
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel
 
-from app.api.deps import ApplierDep, OperatorMutationAllowed, RepoDep, WatcherDep
+from app.api.deps import RepoDep, WatcherDep
+from app.api.errors import Conflict
+from app.auth.actor import actor
 from app.pipeline.watch import ClusterStatus
-from app.sections import Failure
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["candidate"])
 
@@ -30,8 +34,8 @@ class ApplyStatus(BaseModel):
     head: str | None
     state: Literal["none", "pending", "success", "failure"]
     description: str = ""
-    failures: list[Failure] = []
-    warnings: list[Failure] = []
+    #: The pipeline's page, whose job log says what failed.
+    pipeline: str | None = None
 
 
 class HistoryEntry(BaseModel):
@@ -64,7 +68,6 @@ async def review(repo: RepoDep) -> Review:
     "/candidate/reset",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Discard every change",
-    dependencies=[OperatorMutationAllowed],
 )
 async def reset(repo: RepoDep) -> None:
     """Closes the merge request and deletes its branch. Nothing that runs is touched."""
@@ -75,43 +78,37 @@ async def reset(repo: RepoDep) -> None:
     "/apply",
     response_model=ApplyStatus,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Validate the Candidate and merge it",
-    dependencies=[OperatorMutationAllowed],
+    summary="Merge the Candidate once its pipeline validates it",
 )
-async def apply(applier: ApplierDep) -> ApplyStatus:
-    """Validates in the background; poll `GET /apply`. On success the merge request merges
-    into the main branch, and Argo CD delivers it."""
-    request = await applier.start()
-    return ApplyStatus(merge_request=request.url, head=request.head, state="pending")
-
-
-@router.get("/apply", response_model=ApplyStatus, summary="The Candidate's validation")
-async def apply_status(repo: RepoDep, applier: ApplierDep) -> ApplyStatus:
-    """The verdict on the merge request's head, read from the Git provider."""
-    request = await repo.merge_request()
-    last = applier.last
-    if request is None:
-        # Merged, or about to be: what this Apchi last did is the answer.
-        if last is None:
-            return ApplyStatus(merge_request=None, head=None, state="none")
-        return ApplyStatus(
-            merge_request=None,
-            head=last.head,
-            state=last.state,
-            failures=last.failures,
-            warnings=last.warnings,
+async def apply(repo: RepoDep, watcher: WatcherDep) -> ApplyStatus:
+    """The Git provider merges the merge request's head when its pipeline passes -- at once if
+    it already has -- and Argo CD delivers it. Poll `GET /apply` for the pipeline."""
+    if (halted := await watcher.halted()) is not None:
+        raise Conflict(
+            f"Delivery is halted, so nothing is applied until an Admin clears it: {halted}"
         )
-    verdict = await repo.git.status(request.head)
-    last = last if last and last.head == request.head else None
-    # Validated but not yet merged is still pending.
-    state = "pending" if last and last.state == "pending" else verdict.state if verdict else "none"
+    request = await repo.merge_request()
+    if request is None:
+        raise Conflict("There is nothing to apply: the Candidate has no changes.")
+    await repo.git.auto_merge(request, f"Apply {request.head[:12]}, by {actor().subject}")
+    logger.info("applying", extra={"head": request.head})
+    return await apply_status(repo)
+
+
+@router.get("/apply", response_model=ApplyStatus, summary="The Candidate's pipeline")
+async def apply_status(repo: RepoDep) -> ApplyStatus:
+    """The pipeline on the merge request's head, which validates it. `none` when there is no
+    merge request -- merged, or no changes -- or no pipeline yet."""
+    request = await repo.merge_request()
+    if request is None:
+        return ApplyStatus(merge_request=None, head=None, state="none")
+    checks = await repo.git.checks(request.head)
     return ApplyStatus(
         merge_request=request.url,
         head=request.head,
-        state=state,
-        description=verdict.description if verdict else "",
-        failures=last.failures if last else [],
-        warnings=last.warnings if last else [],
+        state=checks.state if checks else "none",
+        description=checks.description if checks else "",
+        pipeline=checks.url if checks else None,
     )
 
 

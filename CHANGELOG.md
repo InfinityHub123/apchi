@@ -34,6 +34,11 @@ There is no migration: nobody runs the earlier design.
   `PUT /resource-groups` and `PUT /certificate-mapping` with Trino's JSON,
   `PUT /client-certificates/{name}`, `PUT /admin/server/{file}`, `PUT /admin/files/{name}`.
   `POST /apply` validates and merges; `GET /delivery` reports each cluster.
+- The merge request's pipeline validates every change, an admin's included, and Apply has the
+  Git provider merge it once that passes (`delivery/gitlab-ci.yml`, `python -m app.validate`).
+  The probe runs the image the values pin. Apchi no longer validates or merges: its validation
+  settings, `javaTruststore`, and its rights over pods, Secrets and Deployments are gone, and
+  `GET /apply` reports the pipeline.
 - One repository can hold every client's folder: each client's branches carry its folder
   (`<candidatePrefix>-<folder>-<id>`), `GET /history` lists the commits that changed its
   `values.yaml`, and a failed sync reverts its last change even when another client merged

@@ -3,13 +3,13 @@
 Apchi is a management layer over Trino's configuration: catalogs, permissions, resource groups,
 certificates and Trino's own properties files. People edit them through a REST API (and a Web
 UI); Apchi keeps them in the official Trino chart's `values.yaml` in Git, with their secrets in
-Vault, validates
-every change on a real Trino before it merges, and the platform's GitOps delivery puts each
-merged change on the clusters.
+Vault. Every merge request is validated on a real Trino by its pipeline before it merges, and
+the platform's GitOps delivery puts each merged change on the clusters.
 
 ```
-edit → review → apply (validate, merge) → delivery syncs each cluster in turn → status
-                                            └─ a cluster fails it → Apchi reverts it
+edit → review → apply → the pipeline validates, GitLab merges → delivery syncs each cluster
+                                                   in turn → status
+                                                   └─ a cluster fails it → Apchi reverts it
 ```
 
 Apchi owns *what* Trino is configured to do. The platform team owns *how* it is delivered:
@@ -35,9 +35,10 @@ waits for its queries first.
 
 1. **Edit.** Each edit is a commit on the Candidate: one merge request, named after who made
    it. Secret values go to Vault; the file holds a reference pinned to a version.
-2. **Apply.** Apchi runs the merge request's exact files on a throwaway coordinator in the
-   clusters' namespace, creating every catalog and asking it to connect. If Trino accepts them,
-   Apchi merges.
+2. **Apply.** The merge request's pipeline runs its configuration on a throwaway coordinator,
+   with the image the values name, creating every catalog and asking it to connect
+   (`python -m app.validate`). Apply has GitLab merge it once that passes. An admin's own merge
+   request is validated the same way.
 3. **Delivery.** Argo CD syncs each cluster: it takes a lock every cluster shares, applies the
    chart, applies catalogs by SQL, verifies the cluster, and releases the lock.
 4. **Status.** Each cluster reports how its sync went. If one fails `main`'s head, Apchi reverts
@@ -47,16 +48,19 @@ waits for its queries first.
 ## Try it
 
 `tests/e2e/setup.sh` builds the whole thing on [kind](https://kind.sigs.k8s.io): Forgejo, Vault,
-Argo CD with the delivery package, the Trino Gateway, two clusters, and Apchi. See
-Getting started.
+Argo CD with the Vault Plugin's Helm plugin, a Forgejo Actions runner validating each pull
+request, the Trino Gateway, two clusters, and Apchi. See Getting started.
 
 ## Install
 
 - Apchi: the chart in `charts/apchi`, in the Trino namespace.
-- Delivery: `delivery/`, in Argo CD, by the platform team.
+- Delivery: nothing to install in Argo CD. The platform's setup automation copies
+  `delivery/chart` into each client's folder.
+- Validation: the repository's pipeline (`delivery/gitlab-ci.yml`) on a runner in a validation
+  namespace (`delivery/validation.yaml`), with `main` requiring it to pass.
 
-Requirements: Kubernetes 1.28+, a GitLab (or Forgejo/Gitea) repository, Vault with KV version 2,
-Argo CD with the Argo CD Vault Plugin, and the official Trino chart 1.45.
+Requirements: Kubernetes 1.28+, a GitLab (or Forgejo/Gitea) repository with a runner, Vault with
+KV version 2, Argo CD with the Argo CD Vault Plugin, and the official Trino chart 1.45.
 
 ## Where things are
 

@@ -1,5 +1,5 @@
-# Install Apchi in the Trino clusters' namespace: its validation probe runs there and is reached
-# by pod IP, and delivery reports each cluster's status there.
+# Install Apchi in the Trino clusters' namespace, where delivery reports each cluster's status.
+# The merge request's pipeline validates changes (`python -m app.validate`), not Apchi.
 
 image:
   repository: ghcr.io/infinityhub123/apchi
@@ -183,7 +183,6 @@ logging:
 
 # The Trino clusters in this namespace: each an Argo CD Application of the official Trino chart
 # (trinodb/charts) delivered with Apchi's delivery package, whose name is also its Helm release.
-# The validation probe runs the first one's coordinator image.
 clusters:
   - trino
 
@@ -193,11 +192,8 @@ trinoUser: apchi
 
 restrictedPodSecurity: false
 
-# A PEM bundle for Apchi and the Validation pod it creates, at
-# /etc/pki/tls/certs/ca-bundle.crt, the path RHEL-based images read their system trust from. That **replaces** an image's own bundle there, so it
-# has to hold the public roots too if anything should still trust them; OpenShift's injected
-# bundle does. Apchi itself adds it to the public store rather than replacing it, for every
-# connection it makes: the Git provider, Vault and the OIDC provider.
+# A PEM bundle Apchi trusts beside the public store, for every connection it makes: the Git
+# provider, Vault and the OIDC provider.
 #
 # On OpenShift it is a ConfigMap labelled `config.openshift.io/inject-trusted-cabundle: "true"`,
 # which the platform fills under the key `ca-bundle.crt`. A list of public certificates, so it
@@ -206,19 +202,6 @@ caBundle:
   existingSecret: ""
   configMap: ""
   key: ca-bundle.crt
-
-# A Java truststore for the Validation pod, which runs Trino: mounted at
-# /etc/pki/java/truststore/cacerts, and the JVM pointed at it. Include the public roots if a
-# catalog reaches anything they sign. The clusters' own are the official chart's to mount.
-javaTruststore:
-  existingSecret: ""
-  configMap: ""
-  key: cacerts
-  # Only for a store that needs one to load. Java reads the certificates in a truststore
-  # without its password, so most do not.
-  password:
-    existingSecret: ""
-    key: ""
 
 # What Apchi's own pod runs as, and how it mounts its own credentials: `https`. A
 # Secret volume's files are root-owned whatever their mode, so the group has to be one
@@ -231,26 +214,6 @@ pod:
   # 0640 and not 0600: the kubelet ORs 0440 into every file's mode in a readOnly volume, so
   # 0600 cannot be produced. 0644 would leave a private key world-readable.
   credentialFileMode: 0640
-
-# Whether a Catalog the validation coordinator cannot connect to fails the Apply (#171).
-#
-# Validation asks each Catalog for its schemas, which is what makes it actually connect --
-# CREATE CATALOG succeeds against a host that does not even resolve. Off by default, because
-# the validation pod's network is not the coordinator's: a NetworkPolicy or a firewall that
-# stands between the probe and a database would otherwise block every Apply for a
-# configuration that works. The finding arrives as a warning on the Validation and the Apply
-# instead.
-#
-# Turn it on where the probe and the coordinator are known to reach the same places, and an
-# unreachable Catalog should stop a release.
-validation:
-  catalogConnectivityBlocksApply: false
-  # Requests and limits for the Validation pod's container, which Apchi creates itself at
-  # Validation time -- so this is the only place a cluster that requires them on every
-  # container can set them. Trino needs about 2Gi to start. Empty sets none.
-  resources: {}
-  # A coordinator that never starts serving fails Validation rather than hanging it.
-  timeoutSeconds: 300
 
 certificates:
   # How close to expiry a Client Certificate has to be before Apchi calls it expiring.

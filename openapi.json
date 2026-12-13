@@ -57,14 +57,6 @@
             "title": "Description",
             "type": "string"
           },
-          "failures": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/Failure"
-            },
-            "title": "Failures",
-            "type": "array"
-          },
           "head": {
             "anyOf": [
               {
@@ -87,6 +79,17 @@
             ],
             "title": "Merge Request"
           },
+          "pipeline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipeline"
+          },
           "state": {
             "enum": [
               "none",
@@ -96,14 +99,6 @@
             ],
             "title": "State",
             "type": "string"
-          },
-          "warnings": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/Failure"
-            },
-            "title": "Warnings",
-            "type": "array"
           }
         },
         "required": [
@@ -478,31 +473,6 @@
           "clusters"
         ],
         "title": "Delivery",
-        "type": "object"
-      },
-      "Failure": {
-        "description": "One reason a configuration should not be applied, named well enough to fix.",
-        "properties": {
-          "file": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "File"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "Failure",
         "type": "object"
       },
       "Grant": {
@@ -1782,7 +1752,7 @@
     },
     "/api/v1/apply": {
       "get": {
-        "description": "The verdict on the merge request's head, read from the Git provider.",
+        "description": "The pipeline on the merge request's head, which validates it. `none` when there is no\nmerge request -- merged, or no changes -- or no pipeline yet.",
         "operationId": "apply_status_api_v1_apply_get",
         "responses": {
           "200": {
@@ -1806,13 +1776,13 @@
             "description": "No usable credential."
           }
         },
-        "summary": "The Candidate's validation",
+        "summary": "The Candidate's pipeline",
         "tags": [
           "candidate"
         ]
       },
       "post": {
-        "description": "Validates in the background; poll `GET /apply`. On success the merge request merges\ninto the main branch, and Argo CD delivers it.",
+        "description": "The Git provider merges the merge request's head when its pipeline passes -- at once if\nit already has -- and Argo CD delivers it. Poll `GET /apply` for the pipeline.",
         "operationId": "apply_api_v1_apply_post",
         "responses": {
           "202": {
@@ -1836,7 +1806,7 @@
             "description": "No usable credential."
           }
         },
-        "summary": "Validate the Candidate and merge it",
+        "summary": "Merge the Candidate once its pipeline validates it",
         "tags": [
           "candidate"
         ]

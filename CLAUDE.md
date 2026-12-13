@@ -40,8 +40,10 @@ app/
   git/         the Git provider: GitLab, and Forgejo/Gitea for tests
   sections/    one module per kind of file: catalogs, permissions, resource_groups,
                certificate_mapping, client_certificates, server, raw_files
-  pipeline/    validation (the probe pod), apply (validate, then merge), and watch
-               (revert main's head when delivery reports a failed sync; halt if the revert fails)
+  validate.py  `python -m app.validate <folder>`: the merge request's pipeline runs it, and it
+               runs the folder's configuration on a throwaway Trino in the job's namespace
+  pipeline/    validation (the probe pod), and watch (revert the client's last change when
+               delivery reports a failed sync; halt if the revert fails)
   adapters/    kubernetes (the probe and delivery's status), trino (the probe)
   auth/        identity, signed cookies, oidc
   api/         routers
@@ -87,6 +89,10 @@ rotated CA takes effect when the pod restarts.
 in `charts/`, templates for the catalogs, certificates, Raw Files and secrets Secrets and the
 hook Jobs, and `values.yaml`. Argo CD renders it with the Vault Plugin's Helm plugin.
 
+- **Validation is the repository's pipeline** (`delivery/gitlab-ci.yml`): every merge request
+  into `main` runs `python -m app.validate` on a runner in a validation namespace
+  (`delivery/validation.yaml`), and Apply has the Git provider merge it once that passes.
+
 - **One cluster at a time:** a Sync hook takes a lock every cluster shares; PostSync Jobs apply
   catalogs, verify, and release it. A failed sync keeps the lock, and a SyncFail Job reports why.
 - **Catalogs are SQL**, applied against a record of what was applied, so a catalog change never
@@ -106,8 +112,8 @@ standing in for the validation probe; only Kubernetes is faked. Each test gets i
 repository and Vault path, so no test sees another's configuration. The delivery package is
 rendered with helm against the official chart. `pytest tests/tier1` takes about two minutes.
 
-`tests/e2e` runs on kind: Forgejo, Vault, Argo CD with the Vault Plugin's Helm plugin, the
-Gateway and two clusters. `tests/e2e/setup.sh` builds it; CI runs it on every pull request.
+`tests/e2e` runs on kind: Forgejo with an Actions runner standing in for the platform's CI, Vault,
+Argo CD with the Vault Plugin's Helm plugin, the Gateway and two clusters. `tests/e2e/setup.sh` builds it; CI runs it on every pull request.
 
 ## Types
 

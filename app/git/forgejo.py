@@ -5,10 +5,11 @@ import base64
 import ssl
 import time
 from typing import Any
+from urllib.parse import urljoin
 
 import httpx
 
-from app.git import SETTLE_SECONDS, STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
+from app.git import SETTLE_SECONDS, Commit, Conflict, MergeRequest, State, Status
 
 
 class Forgejo:
@@ -16,6 +17,7 @@ class Forgejo:
         self, url: str, repository: str, token: str, verify: ssl.SSLContext | bool = True
     ) -> None:
         self._repo = f"/repos/{repository}"
+        self._root = url.rstrip("/")
         self._http = httpx.AsyncClient(
             base_url=f"{url.rstrip('/')}/api/v1",
             headers={"Authorization": f"token {token}"},
@@ -100,45 +102,47 @@ class Forgejo:
         # Just after a merge, a merged request can still be listed as open.
         return [self._request(pull) for pull in found if not pull.get("merged")]
 
-    async def merge(self, request: MergeRequest, message: str) -> None:
+    async def auto_merge(self, request: MergeRequest, message: str) -> None:
         # Forgejo checks a new request's mergeability in the background, and refuses to merge
-        # it (404 or 405) until it has; and it updates the target branch in the background too.
+        # it (404 or 405) until it has.
         deadline = time.monotonic() + SETTLE_SECONDS
-        before = await self.head(request.target)
-        body = {"Do": "merge", "MergeTitleField": message, "head_commit_id": request.head}
+        body = {
+            "Do": "merge",
+            "MergeTitleField": message,
+            "head_commit_id": request.head,
+            "merge_when_checks_succeed": True,
+            "delete_branch_after_merge": True,
+        }
         while True:
             response = await self._http.post(
                 f"{self._repo}/pulls/{request.number}/merge", json=body
             )
             if response.status_code not in (404, 405) or time.monotonic() > deadline:
                 response.raise_for_status()
-                break
-            await asyncio.sleep(1)
-        while await self.head(request.target) == before:
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"Forgejo did not finish merging request {request.number}")
+                return
             await asyncio.sleep(1)
 
     async def close(self, request: MergeRequest) -> None:
         await self._send("PATCH", f"/pulls/{request.number}", {"state": "closed"})
 
-    async def set_status(self, sha: str, state: State, description: str) -> None:
-        await self._send(
-            "POST",
-            f"/statuses/{sha}",
-            {"state": state, "context": STATUS_CONTEXT, "description": description[:255]},
+    async def checks(self, sha: str) -> Status | None:
+        found = await self._get(f"/commits/{sha}/status") or {}
+        if not (posted := found.get("statuses")):
+            return None
+        state: State = (
+            "success"
+            if found["state"] == "success"
+            else "failure"
+            if found["state"] in ("failure", "error")
+            else "pending"
         )
-
-    async def status(self, sha: str) -> Status | None:
-        found = await self._get(f"/commits/{sha}/status")
-        for posted in (found or {}).get("statuses") or []:
-            if posted["context"] == STATUS_CONTEXT:
-                state = posted["status"]
-                return Status(
-                    state="failure" if state in ("failure", "error") else state,
-                    description=posted["description"],
-                )
-        return None
+        target = next((s["target_url"] for s in posted if s.get("target_url")), "")
+        return Status(
+            state=state,
+            description="; ".join(f"{s['context']}: {s['description']}" for s in posted),
+            # Forgejo Actions links its job by path.
+            url=urljoin(f"{self._root}/", target) if target else "",
+        )
 
     async def history(self, branch: str, limit: int, path: str | None = None) -> list[Commit]:
         return await self._commits(sha=branch, limit=limit, **({"path": path} if path else {}))

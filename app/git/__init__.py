@@ -33,6 +33,8 @@ class Commit:
 class Status:
     state: State
     description: str
+    #: Where to see the checks: the pipeline's page.
+    url: str = ""
 
 
 class Conflict(Exception):
@@ -72,19 +74,17 @@ class GitProvider(Protocol):
         """Every open merge request."""
         ...
 
-    async def merge(self, request: MergeRequest, message: str) -> None:
-        """Merge, and return once the target branch holds the merge. The source branch stays
-        until it is deleted."""
+    async def auto_merge(self, request: MergeRequest, message: str) -> None:
+        """Have the provider merge `request.head` once its checks pass -- at once if they have
+        -- and delete the source branch then. A failed check leaves it open."""
         ...
 
     async def close(self, request: MergeRequest) -> None:
         """Close without merging. The branch stays until it is deleted."""
         ...
 
-    async def set_status(self, sha: str, state: State, description: str) -> None: ...
-
-    async def status(self, sha: str) -> Status | None:
-        """Apchi's status on a commit, or None when it has posted none."""
+    async def checks(self, sha: str) -> Status | None:
+        """The commit's checks taken together -- its pipeline -- or None when it has none."""
         ...
 
     async def history(self, branch: str, limit: int, path: str | None = None) -> list[Commit]:
@@ -99,8 +99,5 @@ class GitProvider(Protocol):
     async def aclose(self) -> None: ...
 
 
-#: How long a provider is given to finish what it does in the background around a merge.
+#: How long a provider is given to finish checking a new request's mergeability.
 SETTLE_SECONDS = 60.0
-
-#: The context every status Apchi posts is filed under.
-STATUS_CONTEXT = "apchi/validation"

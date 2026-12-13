@@ -6,7 +6,7 @@ import pytest
 from app.api.errors import Conflict, UnprocessablePayload
 from app.config import Settings
 from app.repo import REVERT_PREFIX, Repo
-from tests.conftest import VAULT_TOKEN, repo_for
+from tests.conftest import VAULT_TOKEN, merged, repo_for
 
 CATALOG = "catalogs/pg.properties"
 PG = (
@@ -88,16 +88,11 @@ async def test_review_names_each_file_and_reset_discards_them(repo: Repo) -> Non
     assert (await repo.load()).files == {}
 
 
-async def _merged(repo: Repo, files: dict[str, str | None]) -> None:
-    await repo.save(await repo.load(), files)
-    request = await repo.merge_request()
-    assert request is not None
-    await repo.merge(request, "Apply")
-
-
-async def test_a_revert_restores_the_files_and_secrets_before_a_commit(repo: Repo) -> None:
-    await _merged(repo, {CATALOG: PG})
-    await _merged(repo, {CATALOG: PG.replace("s3cret", "rotated"), "raw/x": "y"})
+async def test_a_revert_restores_the_files_and_secrets_before_a_commit(
+    settings: Settings, repo: Repo
+) -> None:
+    await merged(settings, repo, {CATALOG: PG})
+    await merged(settings, repo, {CATALOG: PG.replace("s3cret", "rotated"), "raw/x": "y"})
     head = (await repo.git.history(repo.main, 1))[0]
 
     await repo.revert(head, "trino: verify failed")
@@ -113,8 +108,8 @@ async def test_a_revert_to_a_secret_vault_no_longer_has_is_refused(
     repo: Repo, settings: Settings
 ) -> None:
     """Argo CD could not render it, so it is not committed."""
-    await _merged(repo, {CATALOG: PG})
-    await _merged(repo, {CATALOG: PG.replace("s3cret", "rotated")})
+    await merged(settings, repo, {CATALOG: PG})
+    await merged(settings, repo, {CATALOG: PG.replace("s3cret", "rotated")})
     head = (await repo.git.history(repo.main, 1))[0]
     path = f"{settings.vault_prefix}/catalogs/pg/connection-password"
     httpx.post(

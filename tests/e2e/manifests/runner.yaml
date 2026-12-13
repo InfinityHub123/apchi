@@ -1,0 +1,30 @@
+# The validation namespace's CI runner: registers with Forgejo at every start and runs the
+# configuration repository's pull request jobs on itself, as delivery/validation.yaml's service
+# account, so the probe is a pod in this namespace.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner
+spec:
+  selector:
+    matchLabels: {app: runner}
+  template:
+    metadata:
+      labels: {app: runner}
+    spec:
+      serviceAccountName: trino-validation
+      containers:
+        - name: runner
+          image: apchi-runner:e2e
+          imagePullPolicy: Never
+          workingDir: /home/apchi
+          command: [sh, -c]
+          args:
+            - >-
+              forgejo-runner register --no-interactive --instance http://forgejo.e2e:3000
+              --token "$TOKEN" --name validation --labels validation:host
+              && exec forgejo-runner daemon
+          env:
+            - name: TOKEN
+              valueFrom:
+                secretKeyRef: {name: runner, key: token}

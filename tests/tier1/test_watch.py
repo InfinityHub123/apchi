@@ -6,7 +6,7 @@ from httpx import AsyncClient
 from app.config import Settings
 from app.pipeline.watch import CONTROL, Watcher
 from app.repo import REVERT_PREFIX, Repo
-from tests.conftest import FakeKubernetes, repo_for
+from tests.conftest import FakeKubernetes, merged, repo_for
 
 API = "/api/v1"
 
@@ -19,17 +19,6 @@ def repo(settings: Settings) -> Repo:
 @pytest.fixture
 def watcher(repo: Repo, fake_kubernetes: FakeKubernetes, settings: Settings) -> Watcher:
     return Watcher(repo, fake_kubernetes, settings.model_copy(update={"clusters": ["a", "b"]}))
-
-
-async def _merged(repo: Repo, files: dict[str, str | None]) -> str:
-    """Merge `files`, and return the change id `main` now carries."""
-    await repo.save(await repo.load(), files)
-    request = await repo.merge_request()
-    assert request is not None
-    await repo.merge(request, "Apply")
-    change = await repo.change_at(repo.main)
-    assert change is not None
-    return change
 
 
 async def _head(repo: Repo) -> str:
@@ -47,10 +36,10 @@ def _report(kubernetes: FakeKubernetes, cluster: str, change: str, phase: str) -
 
 
 async def test_a_failed_sync_of_mains_head_is_reverted_and_abandoned(
-    repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
+    settings: Settings, repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
 ) -> None:
-    await _merged(repo, {"raw/a": "1"})
-    head = await _merged(repo, {"raw/a": "2"})
+    await merged(settings, repo, {"raw/a": "1"})
+    head = await merged(settings, repo, {"raw/a": "2"})
     sha = await _head(repo)
     _report(fake_kubernetes, "a", head, "failed")
     _report(fake_kubernetes, "b", head, "waiting")
@@ -66,10 +55,10 @@ async def test_a_failed_sync_of_mains_head_is_reverted_and_abandoned(
 
 
 async def test_a_failure_of_an_older_change_changes_nothing(
-    repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
+    settings: Settings, repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
 ) -> None:
-    older = await _merged(repo, {"raw/a": "1"})
-    await _merged(repo, {"raw/a": "2"})
+    older = await merged(settings, repo, {"raw/a": "1"})
+    await merged(settings, repo, {"raw/a": "2"})
     sha = await _head(repo)
     _report(fake_kubernetes, "a", older, "failed")
 
@@ -79,10 +68,14 @@ async def test_a_failure_of_an_older_change_changes_nothing(
 
 
 async def test_a_failed_revert_halts_until_an_admin_clears_it(
-    client: AsyncClient, repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
+    settings: Settings,
+    client: AsyncClient,
+    repo: Repo,
+    watcher: Watcher,
+    fake_kubernetes: FakeKubernetes,
 ) -> None:
-    await _merged(repo, {"raw/a": "1"})
-    head = await _merged(repo, {"raw/a": "2"})
+    await merged(settings, repo, {"raw/a": "1"})
+    head = await merged(settings, repo, {"raw/a": "2"})
     _report(fake_kubernetes, "a", head, "failed")
     await watcher.once()
     revert = await _head(repo)
@@ -103,9 +96,9 @@ async def test_a_failed_revert_halts_until_an_admin_clears_it(
 
 
 async def test_delivery_shows_each_cluster_with_its_logs_redacted(
-    client: AsyncClient, repo: Repo, fake_kubernetes: FakeKubernetes
+    settings: Settings, client: AsyncClient, repo: Repo, fake_kubernetes: FakeKubernetes
 ) -> None:
-    head = await _merged(repo, {"raw/a": "1"})
+    head = await merged(settings, repo, {"raw/a": "1"})
     _report(fake_kubernetes, "trino", head, "failed")
 
     delivery = (await client.get(f"{API}/delivery")).json()

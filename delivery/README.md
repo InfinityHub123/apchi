@@ -65,9 +65,27 @@ Each step writes `apchi-delivery-<cluster>` in the Trino namespace: the change, 
 step, and on failure the reason and the log lines. Apchi reads it, reverts a change a cluster
 failed, and records the change as abandoned in `apchi-control`.
 
+## Validation
+
+Every merge request into `main` -- Apchi's, and an admin's made by hand -- runs the
+repository's pipeline, and `main` requires it to pass. `gitlab-ci.yml` is the reference: for
+each client folder the merge request changes, a job runs `python -m app.validate <folder>` from
+Apchi's image. It resolves the values' Vault placeholders, starts a throwaway Trino with the
+image the values name (`trino.image.tag` must be pinned), creates every catalog and asks each
+to connect, and prints why anything failed. Apply has the Git provider merge the merge request
+once its pipeline passes.
+
+The job runs on a runner in a validation namespace that reaches every client's databases, as
+`validation.yaml`'s service account. Its settings are `APCHI_VALIDATION_*`: `RESOURCES`,
+`TIMEOUT_SECONDS`, `CA_BUNDLE` and `JAVA_TRUSTSTORE` (a ConfigMap or Secret key, as JSON),
+`RESTRICTED_POD_SECURITY`, `UNREACHABLE_CATALOGS_FAIL`, and `VAULT_ROLE` for Vault's JWT login
+with the job's `VAULT_ID_TOKEN` (or `VAULT_TOKEN`).
+
 ## What the platform provides
 
 - The setup automation that creates the folder, and an Application per cluster on it with
   `retry.limit: 0`: Apchi reverts a failed sync instead.
+- The repository's pipeline and runner, a Vault JWT role for it, `main` protected with the
+  pipeline required, merge commits, and Apchi's account allowed to push to `main` for reverts.
 - Vault keeping enough versions (`max_versions`) for the commits a revert may return to.
 - Apchi's chart, which creates the `apchi-delivery` ServiceAccount the Jobs run as.

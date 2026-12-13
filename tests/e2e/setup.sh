@@ -1,10 +1,11 @@
 #!/bin/bash
 # The end-to-end environment on kind, in the kubeconfig $KUBECONFIG names and nowhere else:
 #
-#   e2e      Forgejo (the configuration repository), Vault (dev mode), the Trino Gateway and a
-#            PostgreSQL a catalog reaches
-#   argocd   Argo CD, with the Vault Plugin's Helm plugin, and an Application per cluster
-#   trino    Apchi, and the clusters trino-a and trino-b it configures
+#   e2e         Forgejo (the configuration repository), Vault (dev mode), the Trino Gateway and
+#               a PostgreSQL a catalog reaches
+#   argocd      Argo CD, with the Vault Plugin's Helm plugin, and an Application per cluster
+#   validation  the CI runner whose jobs validate each pull request on a throwaway Trino
+#   trino       Apchi, and the clusters trino-a and trino-b it configures
 #
 # Writes what the tests need to $E2E_STATE (an env file). Rerunning it on an existing cluster
 # rebuilds and reloads Apchi's image and re-applies everything.
@@ -22,13 +23,14 @@ kind=${KIND:-kind}
 if ! "$kind" get clusters | grep -qx "$cluster"; then
   "$kind" create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --wait 120s
 fi
-for namespace in e2e argocd trino; do
+for namespace in e2e argocd validation trino; do
   kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
 done
 
-echo "== Apchi's image"
+echo "== Apchi's image, and the runner built on it"
 docker build -q -t apchi:e2e "$root" > /dev/null
-"$kind" load docker-image apchi:e2e --name "$cluster" > /dev/null
+docker build -q -t apchi-runner:e2e "$here/runner" > /dev/null
+"$kind" load docker-image apchi:e2e apchi-runner:e2e --name "$cluster" > /dev/null
 
 echo "== Forgejo, Vault, the Gateway, the warehouse"
 for manifest in forgejo vault gateway warehouse; do
@@ -46,6 +48,15 @@ token=$(forgejo curl -sf -X POST "$api/users/apchi/tokens" -H 'Content-Type: app
   -d "{\"name\": \"e2e-$(date +%s%N)\", \"scopes\": [\"all\"]}" | jq -r .sha1)
 forgejo curl -sf -X POST "$api/user/repos" -H 'Content-Type: application/json' \
   -d '{"name": "configuration", "auto_init": true, "default_branch": "main"}' > /dev/null || true
+
+echo "== The validation namespace's runner"
+kubectl -n validation apply -f "$root/delivery/validation.yaml" > /dev/null
+kubectl -n validation create secret generic runner --from-literal=token="$(
+  forgejo su git -c "forgejo forgejo-cli actions generate-runner-token" | tail -1 | tr -d "\r\n")" \
+  --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+kubectl -n validation apply -f "$here/manifests/runner.yaml" > /dev/null
+kubectl -n validation rollout restart deploy/runner > /dev/null
+kubectl -n validation rollout status deploy/runner --timeout=300s > /dev/null
 
 echo "== Argo CD $argocd_version, with the Vault Plugin's Helm plugin"
 kubectl -n argocd apply --server-side --force-conflicts -f \
@@ -80,8 +91,7 @@ helm upgrade --install apchi "$root/charts/apchi" -n trino --wait --timeout 300s
   --set git.repository=apchi/configuration --set git.existingSecret=apchi-git \
   --set vault.url=http://vault.e2e:8200 --set vault.mount=secret --set vault.prefix=apchi \
   --set vault.tokenSecret=apchi-vault \
-  --set 'clusters={trino-a,trino-b}' --set git.folder=trino \
-  --set validation.catalogConnectivityBlocksApply=true > /dev/null
+  --set 'clusters={trino-a,trino-b}' --set git.folder=trino > /dev/null
 # The rollout picks up a rebuilt image of the same tag.
 kubectl -n trino rollout restart deploy/apchi > /dev/null
 kubectl -n trino rollout status deploy/apchi --timeout=300s > /dev/null

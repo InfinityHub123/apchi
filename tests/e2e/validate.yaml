@@ -1,0 +1,19 @@
+# The configuration repository's pipeline on Forgejo Actions: delivery/gitlab-ci.yml's
+# equivalent, which the seed commits as .forgejo/workflows/validate.yaml.
+on: pull_request
+
+jobs:
+  validate:
+    runs-on: validation
+    steps:
+      - env:
+          VAULT_ADDR: http://vault.e2e:8200
+          VAULT_TOKEN: e2e
+          APCHI_VALIDATION_UNREACHABLE_CATALOGS_FAIL: "true"
+        run: |
+          git clone --quiet "http://e2e:${{ github.token }}@forgejo.e2e:3000/${{ github.repository }}.git" repository
+          cd repository
+          git checkout --quiet "${{ github.event.pull_request.head.sha }}"
+          folders=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD \
+            | grep '/values.yaml$' | xargs -r -n1 dirname | sort -u)
+          if [ -n "$folders" ]; then python -m app.validate $folders; fi

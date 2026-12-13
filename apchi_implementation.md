@@ -1,8 +1,8 @@
 # Apchi: design
 
 Apchi is a management layer over a Trino deployment's configuration. It edits the official
-Trino chart's `values.yaml` in each client's folder in Git, keeps the secrets in Vault, and
-validates every change on a real Trino before it merges. Argo CD, with the Argo CD Vault
+Trino chart's `values.yaml` in each client's folder in Git and keeps the secrets in Vault. Every
+merge request's pipeline validates it on a real Trino, and Git merges only what passed. Argo CD, with the Argo CD Vault
 Plugin's Helm plugin, renders the folder and puts each merged change on the clusters; nothing is
 installed in Argo CD for Apchi. Apchi owns *what*
 Trino is configured to do; the platform owns *how* it is delivered. ADR-0012 records the
@@ -13,13 +13,14 @@ decision and the alternatives; the vocabulary is `CONTEXT.md`'s.
 ```
                  Git provider (GitLab; Forgejo in tests)
    Apchi  ──────▶  the configuration repository: a chart folder per client, its values.yaml
-     │    ──────▶  Vault: every secret, versioned
-     │                         │
-     │                         ▼
-     │            Argo CD + the Vault Plugin's Helm plugin
+     │    ──────▶  Vault: every secret, versioned       │
+     │                         │                        │ each merge request's pipeline
+     │                         ▼                        ▼
+     │            Argo CD + the Vault Plugin's    the validation namespace: a runner,
+     │            Helm plugin                     and a throwaway Trino per job
      │                         │ one Application per cluster, on the client's folder
      ▼                         ▼
-   the Trino namespace: the validation probe, each cluster, and delivery's status
+   the Trino namespace: each cluster, and delivery's status
 ```
 
 Per client: one Apchi, one folder, and one to three clusters, each an Argo CD Application on
@@ -79,7 +80,7 @@ starts a new branch: a Git provider deletes a merged branch, and closes its requ
 background.
 
 Each Section checks what it can without a coordinator: names, the properties format, the
-properties the platform sets, CPU limits Trino would refuse. Everything else is the probe's.
+properties the platform sets, CPU limits Trino would refuse. Everything else is Validation's.
 
 - **Catalogs**: a connector and its properties, one file each.
 - **Permissions**: Grants by literal name; Apchi writes them as anchored, escaped rules, so a
@@ -93,20 +94,29 @@ properties the platform sets, CPU limits Trino would refuse. Everything else is 
   proves they are a pair and stores both as PEM.
 - **Server configuration** and **Raw Files**: an Admin's.
 
-## 4. Apply
+## 4. Validation and Apply
 
-Apply validates the merge request's head and, if it passes, merges it, pinned to the commit
-validated. Edits are refused while it runs, so what merges is what was validated. The verdict
-is the commit's status in the Git provider (`apchi/validation`), and `GET /apply` reports it
-with every failure.
+Every merge request into `main` -- Apchi's, and an admin's made by hand -- runs the repository's
+pipeline (`delivery/gitlab-ci.yml`), and `main` requires it to pass. For each client folder the
+merge request changes, a job runs `python -m app.validate <folder>` from Apchi's image, on a
+runner in a validation namespace of its own. The job logs in to Vault with its ID token, so CI
+holds no credentials for any client's namespace.
 
-**Validation** runs a coordinator in the Trino namespace with the first cluster's image and pull
-secrets. Every file is mounted where delivery puts it, with the secrets resolved and the
-properties that make Trino read each file. A file Trino refuses stops it starting, and the lines
-of its log that say why are returned against the file Trino named. Then every catalog is created
-on it and asked to list its schemas, so a wrong password or host fails here. A catalog the
-probe cannot reach is a warning unless `catalogConnectivityBlocksApply` is set: the probe's
-network may not be the clusters'.
+**Validation** reads the folder's `values.yaml`, resolves every Vault placeholder, and runs a
+coordinator in the job's namespace with the image the values name -- `trino.image`, whose tag
+or digest must be pinned, or the chart would run a version the values do not say. Every file
+is mounted where delivery puts it, with the properties that make Trino read it. A file Trino
+refuses stops it starting, and the lines of its log that say why are printed against the file
+Trino named. Then every catalog is created on it and asked to list its schemas, so a wrong
+password or host fails here. A catalog the probe cannot reach is a warning unless
+`APCHI_VALIDATION_UNREACHABLE_CATALOGS_FAIL` is set. Probes are named after their job, so
+pipelines run side by side; each deletes its probe however it ends, and a probe whose job was
+killed stops at its deadline.
+
+**Apply** asks the Git provider to merge the merge request's head once its pipeline passes --
+GitLab's auto-merge, pinned to that commit -- and to delete the branch then. A failed pipeline
+leaves it open; `GET /apply` reports the head's pipeline and links to it. A later edit is a new
+head with a pipeline of its own: what merges is always what passed.
 
 ## 5. Delivery
 
@@ -164,13 +174,16 @@ where an admin group maps to Admin. A session is an HMAC-signed cookie: Apchi st
 
 ## 8. Operating
 
-- One replica: an Apply is in-process state.
+- One replica: the watch reverts, and two would race to.
 - Vault keeps enough versions (`max_versions`) for the commits a revert may return to.
 - Every Application has `retry.limit: 0`: Apchi reverts a failed sync instead.
 - A single cluster has no Gateway to drain to, so it is unavailable to new queries while its
   coordinator restarts.
 - Apchi and the probe meet Kubernetes' "restricted" Pod Security level; under OpenShift's
-  restricted-v2 (`restrictedPodSecurity`) the platform assigns the uid and group.
+  restricted-v2 (`restrictedPodSecurity`, `APCHI_VALIDATION_RESTRICTED_POD_SECURITY`) the
+  platform assigns the uid and group.
+- The repository: `main` protected, its pipeline required, merge commits, and Apchi's account
+  allowed to push to `main` for reverts.
 
 ## 9. Technology
 

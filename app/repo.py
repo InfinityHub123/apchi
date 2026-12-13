@@ -3,7 +3,8 @@
 The configuration is a client's chart folder, and in it the one `values.yaml` Apchi edits
 (`app.values`). `main` is what runs. The Candidate is one open merge request from a branch of
 its own: every edit is a commit on it, named after the person who made it, and Apply merges it.
-With no open request, the Candidate is `main` itself, and the next edit starts a branch.
+With no open request, the Candidate is `main` itself, and the next edit starts a branch. Apply
+asks the Git provider to merge it once its pipeline has validated it.
 
 Each change set gets a new branch rather than reusing one name: a Git provider deletes a merged
 branch and closes its requests in the background, which would otherwise close the next one.
@@ -204,10 +205,6 @@ class Repo:
             if request.branch == branch:
                 await self.git.close(request)
         await self.git.delete_branch(branch)
-
-    async def merge(self, request: MergeRequest, message: str) -> None:
-        await self.git.merge(request, message)
-        await self.git.delete_branch(request.branch)
 
     async def reset(self) -> None:
         """Discard every change: close the merge request and delete its branch."""

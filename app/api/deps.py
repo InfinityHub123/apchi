@@ -4,13 +4,12 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from app.api.errors import Conflict, Forbidden, Unauthenticated
+from app.api.errors import Forbidden, Unauthenticated
 from app.auth.actor import acting_as
 from app.auth.identity import NOBODY, Identity
 from app.auth.oidc import OidcProvider
 from app.auth.signed import SESSION_COOKIE, read
 from app.config import AuthMode, Settings
-from app.pipeline.apply import Applier
 from app.pipeline.watch import Watcher
 from app.repo import Repo
 
@@ -37,14 +36,6 @@ def watcher_of(request: Request) -> Watcher:
 
 
 WatcherDep = Annotated[Watcher, Depends(watcher_of)]
-
-
-def applier_of(request: Request) -> Applier:
-    applier: Applier = request.app.state.applier
-    return applier
-
-
-ApplierDep = Annotated[Applier, Depends(applier_of)]
 
 
 def oidc_of(request: Request) -> OidcProvider:
@@ -92,21 +83,3 @@ async def admin_only(identity: CallerDep) -> Identity:
 
 
 AdminOnly = Depends(admin_only)
-
-
-async def not_applying(identity: CallerDep, applier: ApplierDep) -> None:
-    """Edits wait while an Apply runs, so what merges is what was validated."""
-    acting_as(identity)
-    if applier.running:
-        raise Conflict("The Candidate is frozen while an Apply runs. Try again when it finishes.")
-
-
-OperatorMutationAllowed = Depends(not_applying)
-
-
-async def admin_mutation_allowed(identity: CallerDep, applier: ApplierDep) -> None:
-    await admin_only(identity)
-    await not_applying(identity, applier)
-
-
-AdminMutationAllowed = Depends(admin_mutation_allowed)

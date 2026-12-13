@@ -7,7 +7,7 @@ from fastapi import APIRouter, Path, status
 from pydantic import BaseModel
 
 from app import properties
-from app.api.deps import AdminMutationAllowed, RepoDep, SettingsDep, WatcherDep
+from app.api.deps import RepoDep, SettingsDep, WatcherDep
 from app.api.edit import commit
 from app.api.errors import NotFound, UnprocessablePayload
 from app.sections import permissions, raw_files, server
@@ -33,7 +33,6 @@ async def get_server(name: server.File, repo: RepoDep) -> Properties:
     "/server/{name}",
     response_model=Properties,
     summary="Replace one of Trino's own files",
-    dependencies=[AdminMutationAllowed],
 )
 async def put_server(
     name: server.File, body: Properties, repo: RepoDep, settings: SettingsDep
@@ -57,7 +56,6 @@ async def list_files(repo: RepoDep) -> list[RawFile]:
     "/files/{name}",
     response_model=RawFile,
     summary="Write a Raw File",
-    dependencies=[AdminMutationAllowed],
 )
 async def put_file(
     name: RawName, write: RawFileWrite, repo: RepoDep, settings: SettingsDep
@@ -71,7 +69,6 @@ async def put_file(
     "/files/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Remove a Raw File",
-    dependencies=[AdminMutationAllowed],
 )
 async def delete_file(name: RawName, repo: RepoDep, settings: SettingsDep) -> None:
     candidate = await repo.load()
@@ -85,7 +82,6 @@ async def delete_file(name: RawName, repo: RepoDep, settings: SettingsDep) -> No
     "/permissions/enforced",
     response_model=Permissions,
     summary="Enforce the grants, or stop enforcing them",
-    dependencies=[AdminMutationAllowed],
 )
 async def put_enforced(enforced: bool, repo: RepoDep, settings: SettingsDep) -> Permissions:
     """Enforcing denies every identity what no grant gives it, on a cluster already serving
@@ -102,7 +98,6 @@ async def put_enforced(enforced: bool, repo: RepoDep, settings: SettingsDep) -> 
     "/halt",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Clear a halted delivery",
-    dependencies=[AdminMutationAllowed],
 )
 async def clear_halt(watcher: WatcherDep) -> None:
     """After a revert failed to sync too, once the platform has fixed the cause."""

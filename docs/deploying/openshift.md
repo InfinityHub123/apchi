@@ -1,8 +1,8 @@
 # OpenShift and other restricted clusters
 
 What Apchi needs on a cluster that runs OpenShift's `restricted-v2` SCC. Trino's own pods are
-the official chart's and the platform's values; this covers Apchi and the validation probe it
-creates.
+the official chart's and the platform's values; this covers Apchi and the validation probe the
+pipeline creates.
 
 ## What such a cluster does
 
@@ -14,8 +14,9 @@ creates.
 - **Some fleets add a resource policy:** requests and limits on every container.
 
 A mounted credential is `0640`, owned by root and by the pod's `fsGroup`, and the arbitrary uid
-reads it through that group. So under `restrictedPodSecurity` neither Apchi's pod nor the probe
-pins an `fsGroup`, and the platform gives each the namespace's.
+reads it through that group. So under `restrictedPodSecurity` (the probe's:
+`APCHI_VALIDATION_RESTRICTED_POD_SECURITY`) neither Apchi's pod nor the probe pins an `fsGroup`,
+and the platform gives each the namespace's.
 
 ## Values
 
@@ -26,14 +27,7 @@ resources:
   requests: {cpu: 100m, memory: 512Mi}
   limits: {cpu: "1", memory: 512Mi}
 
-validation:
-  # The probe is Apchi's to create, so this is the only place to give it limits. Trino sizes
-  # its heap at 80% of the memory limit.
-  resources:
-    requests: {cpu: 500m, memory: 2Gi}
-    limits: {cpu: "2", memory: 2Gi}
-
-# A CA bundle the platform fills, for Apchi's outbound TLS and the probe. A ConfigMap labelled
+# A CA bundle the platform fills, for Apchi's outbound TLS. A ConfigMap labelled
 # config.openshift.io/inject-trusted-cabundle: "true".
 caBundle:
   configMap: trusted-ca
@@ -41,7 +35,9 @@ caBundle:
 ```
 
 The image runs as any uid. The probe mounts the data directory as a writable volume, because
-the image's own belongs to uid 1000.
+the image's own belongs to uid 1000. Its requests and limits are the pipeline's
+`APCHI_VALIDATION_RESOURCES` (`delivery/gitlab-ci.yml`); Trino sizes its heap at 80% of the
+memory limit.
 
 ## Reaching Apchi
 
