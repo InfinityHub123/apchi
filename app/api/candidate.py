@@ -90,6 +90,13 @@ async def apply(repo: RepoDep, watcher: WatcherDep) -> ApplyStatus:
     request = await repo.merge_request()
     if request is None:
         raise Conflict("There is nothing to apply: the Candidate has no changes.")
+    # The gate is the pipeline, not a branch rule: with none on the head yet, GitLab's
+    # auto-merge would merge at once.
+    checks = await repo.git.checks(request.head)
+    if checks is None:
+        raise Conflict("Its pipeline has not started yet. Apply again in a moment.")
+    if checks.state == "failure":
+        raise Conflict(f"Its pipeline failed, so it cannot merge: {checks.url}")
     await repo.git.auto_merge(request, f"Apply {request.head[:12]}, by {actor().subject}")
     logger.info("applying", extra={"head": request.head})
     return await apply_status(repo)

@@ -91,8 +91,17 @@ def wait(what: str, check: Callable[[], Any], timeout: float = 600) -> Any:
 
 
 def apply(apchi: httpx.Client) -> dict[str, Any]:
-    """Apply the Candidate, and return `success` once Forgejo merged it, or the failed pipeline."""
+    """Apply the Candidate once its pipeline started, and return `success` once Forgejo merged
+    it, or the failed pipeline."""
+    pipeline: dict[str, Any] = wait(
+        "the pipeline to start",
+        lambda: (found := apchi.get("/apply").json())["state"] != "none" and found,
+    )
+    if pipeline["state"] == "failure":
+        return pipeline
     started = apchi.post("/apply")
+    if started.status_code == 409 and "pipeline failed" in started.text:
+        return dict(apchi.get("/apply").json())
     assert started.status_code == 202, started.text
 
     def verdict() -> dict[str, Any] | None:

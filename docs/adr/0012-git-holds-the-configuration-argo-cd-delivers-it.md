@@ -101,7 +101,7 @@ An unchanged secret keeps its version, so every commit names exactly the values 
 - **GitLab is the target, and Forgejo is supported too**, through one small interface.
 - **CI runs the validation, not Apchi.** A merge request an admin makes by hand -- an image
   upgrade above all, which is exactly when a property disappears -- is validated like Apchi's,
-  and the Git provider enforces the gate. The runner needs rights only in its own namespace and
+  and the Git provider merges only what passed. The runner needs rights only in its own namespace and
   logs in to Vault with its job's ID token; one region's runners validate for every region,
   since all reach the same databases. Apchi keeps no probe and no merge.
 - **Sign-in needs no storage.** `none`, a static password, or OIDC, with a signed-cookie

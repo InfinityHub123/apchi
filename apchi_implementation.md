@@ -97,7 +97,7 @@ properties the platform sets, CPU limits Trino would refuse. Everything else is 
 ## 4. Validation and Apply
 
 Every merge request into `main` -- Apchi's, and an admin's made by hand -- runs the repository's
-pipeline (`delivery/gitlab-ci.yml`), and `main` requires it to pass. For each client folder the
+pipeline (`delivery/gitlab-ci.yml`). For each client folder the
 merge request changes, a job runs `python -m app.validate <folder>` from Apchi's image, on a
 runner in a validation namespace of its own. The job logs in to Vault with its ID token, so CI
 holds no credentials for any client's namespace.
@@ -114,8 +114,10 @@ pipelines run side by side; each deletes its probe however it ends, and a probe 
 killed stops at its deadline.
 
 **Apply** asks the Git provider to merge the merge request's head once its pipeline passes --
-GitLab's auto-merge, pinned to that commit -- and to delete the branch then. A failed pipeline
-leaves it open; `GET /apply` reports the head's pipeline and links to it. A later edit is a new
+GitLab's auto-merge, pinned to that commit -- and to delete the branch then. Apchi refuses Apply
+until the head's pipeline has started, since GitLab's auto-merge merges at once a merge request
+with none, and refuses it once that failed: the gate is the pipeline, not a branch rule, and
+only the platform's admins can write to the repository. A failed pipeline leaves it open; `GET /apply` reports the head's pipeline and links to it. A later edit is a new
 head with a pipeline of its own: what merges is always what passed.
 
 ## 5. Delivery
@@ -182,8 +184,7 @@ where an admin group maps to Admin. A session is an HMAC-signed cookie: Apchi st
 - Apchi and the probe meet Kubernetes' "restricted" Pod Security level; under OpenShift's
   restricted-v2 (`restrictedPodSecurity`, `APCHI_VALIDATION_RESTRICTED_POD_SECURITY`) the
   platform assigns the uid and group.
-- The repository: `main` protected, its pipeline required, merge commits, and Apchi's account
-  allowed to push to `main` for reverts.
+- The repository: merge commits, and Apchi's account allowed to push to `main` for reverts.
 
 ## 9. Technology
 

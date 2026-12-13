@@ -57,7 +57,7 @@ request, the Trino Gateway, two clusters, and Apchi. See Getting started.
 - Delivery: nothing to install in Argo CD. The platform's setup automation copies
   `delivery/chart` into each client's folder.
 - Validation: the repository's pipeline (`delivery/gitlab-ci.yml`) on a runner in a validation
-  namespace (`delivery/validation.yaml`), with `main` requiring it to pass.
+  namespace (`delivery/validation.yaml`).
 
 Requirements: Kubernetes 1.28+, a GitLab (or Forgejo/Gitea) repository with a runner, Vault with
 KV version 2, Argo CD with the Argo CD Vault Plugin, and the official Trino chart 1.45.

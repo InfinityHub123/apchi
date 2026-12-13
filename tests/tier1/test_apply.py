@@ -18,8 +18,8 @@ async def test_a_passing_pipeline_merges_the_candidate(
     await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
     (before,) = await repo.git.history(repo.main, 1)
 
-    applied = (await client.post(f"{API}/apply")).json()
-    check(settings, applied["head"], "success")
+    check(settings, (await client.get(f"{API}/apply")).json()["head"], "success")
+    assert (await client.post(f"{API}/apply")).status_code == 202
 
     await until_moved(repo, before.sha)
     main = (await repo.load(repo.main)).files
@@ -35,13 +35,14 @@ async def test_a_failed_pipeline_leaves_main_as_it_was(
     await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
     (before,) = await repo.git.history(repo.main, 1)
 
-    applied = (await client.post(f"{API}/apply")).json()
-    check(settings, applied["head"], "failure")
-    await asyncio.sleep(3)
+    check(settings, (await client.get(f"{API}/apply")).json()["head"], "failure")
 
     status = (await client.get(f"{API}/apply")).json()
     assert status["state"] == "failure"
     assert status["pipeline"] == "https://ci.invalid/1"
+    response = await client.post(f"{API}/apply")
+    assert response.status_code == 409 and "pipeline failed" in response.text
+    await asyncio.sleep(3)
     assert (await repo.git.history(repo.main, 1))[0].sha == before.sha
 
 
@@ -52,12 +53,22 @@ async def test_nothing_merges_before_its_pipeline_finishes(
     await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
     (before,) = await repo.git.history(repo.main, 1)
 
-    applied = (await client.post(f"{API}/apply")).json()
-    check(settings, applied["head"], "pending")
+    check(settings, (await client.get(f"{API}/apply")).json()["head"], "pending")
+    assert (await client.post(f"{API}/apply")).status_code == 202
     await asyncio.sleep(3)
 
     assert (await client.get(f"{API}/apply")).json()["state"] == "pending"
     assert (await repo.git.history(repo.main, 1))[0].sha == before.sha
+
+
+async def test_apply_waits_for_the_pipeline_to_start(client: AsyncClient) -> None:
+    """With no pipeline on the head, GitLab's auto-merge would merge unvalidated."""
+    await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
+
+    response = await client.post(f"{API}/apply")
+
+    assert response.status_code == 409
+    assert "pipeline has not started" in response.text
 
 
 async def test_apply_is_refused_with_nothing_to_apply_or_while_halted(

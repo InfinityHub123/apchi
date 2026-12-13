@@ -1,6 +1,6 @@
 # The configuration repository's pipeline (ADR-0012): every merge request into main -- Apchi's
-# and an admin's alike -- validates each client folder it changes on a throwaway Trino, and
-# GitLab merges it only when this passes ("Pipelines must succeed").
+# and an admin's alike -- validates each client folder it changes on a throwaway Trino. Apchi's
+# Apply has GitLab merge it once this passes.
 #
 # A reference: the platform owns the real one. Pin Apchi's image, and set the runner tag, Vault
 # and the probe's settings to the platform's.
