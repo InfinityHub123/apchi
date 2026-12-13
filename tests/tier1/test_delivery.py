@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from app import values
-from app.sections import client_certificates, raw_files
+from app.sections import client_certificates
 
 CHART = Path(__file__).resolve().parents[2] / "delivery" / "chart"
 CHART_VERSION = "1.45.0"
@@ -20,8 +20,6 @@ FILES = {
         "connector.name=postgresql\nconnection-password=<path:secret/data/a/pg#value#3>\n"
     ),
     "access-control/rules.json": '{"catalogs": []}\n',
-    "server/config.properties": "query.max-run-time=1h\n",
-    "server/coordinator.properties": "some.password=<path:secret/data/a/server#value#1>\n",
     "certificates/c.pem": "PEM\n",
     "certificates/c.key": "<path:secret/data/a/c.key#value#1>",
 }
@@ -46,10 +44,19 @@ def folder(tmp_path: Path, official: Path, files: dict[str, str], change: str = 
     (chart / "charts").mkdir(exist_ok=True)
     shutil.copy(official, chart / "charts")
     doc = values.load((chart / "values.yaml").read_text())
+    by_admin(doc)
     values.apply(doc, files)
     values.stamp(doc, change)
     (chart / "values.yaml").write_text(values.dump(doc))
     return chart
+
+
+def by_admin(doc: Any) -> None:
+    """What an Admin writes in Git: a server property, a secret one, and a Raw File."""
+    doc["trino"]["additionalConfigProperties"].append("query.max-run-time=1h")
+    doc["trino"]["server"]["coordinatorExtraConfig"] += "some.password=${ENV:PASSWORD}\n"
+    doc["apchi"]["env"] = {"PASSWORD": "<path:secret/data/a/server#value#1>"}
+    doc["apchi"]["rawFiles"] = {"rules.json": "{}"}
 
 
 def render(chart: Path) -> list[dict[str, Any]]:
@@ -79,10 +86,11 @@ def test_the_official_chart_renders_what_apchi_wrote(tmp_path: Path, official: P
     assert "catalog.management=dynamic" in config
     assert "catalog.store=file" in config
     # A server file is a ConfigMap, so a secret reaches Trino through the environment.
-    assert "<path:" not in config
-    assert "some.password=${ENV:APCHI_" in config
+    assert "some.password=${ENV:PASSWORD}" in config
     env = named(documents, "Secret", "trino-a-apchi-env")["stringData"]
-    assert list(env.values()) == ["<path:secret/data/a/server#value#1>"]
+    assert env == {"PASSWORD": "<path:secret/data/a/server#value#1>"}
+    raw = named(documents, "Secret", "trino-a-apchi-raw")["stringData"]
+    assert raw == {"rules.json": "{}"}
     catalogs = named(documents, "Secret", "trino-a-apchi-catalogs")["stringData"]
     assert "connection-password=<path:secret/data/a/pg#value#3>" in catalogs["pg.properties"]
 
@@ -99,13 +107,12 @@ def test_files_land_where_catalogs_and_admins_name_them(tmp_path: Path, official
     (container,) = pod["spec"]["containers"]
     mounts = {m["name"]: m["mountPath"] for m in container["volumeMounts"]}
     assert mounts["apchi-certificates"] == client_certificates.MOUNT
-    assert mounts["apchi-raw"] == raw_files.MOUNT
+    assert mounts["apchi-raw"] == "/etc/trino/raw"
 
 
 @pytest.mark.parametrize(
     ("path", "restarts"),
     [
-        ("server/config.properties", True),
         ("certificates/c.pem", True),
         ("catalogs/pg.properties", False),
         ("access-control/rules.json", False),

@@ -167,7 +167,7 @@ def test_nobody_is_an_admin() -> None:
 def test_the_contract_is_not_empty() -> None:
     """The coverage tests below iterate the contract, so an unreadable or empty one would
     make them pass by testing nothing."""
-    assert sum(1 for _ in _operations()) > 30
+    assert sum(1 for _ in _operations()) > 20
 
 
 async def test_every_route_but_health_requires_an_identity(
@@ -309,6 +309,6 @@ async def test_an_operator_reaches_the_operator_surface(as_operator: AsyncClient
 async def test_an_admin_reaches_the_admin_surface(client: AsyncClient) -> None:
     """`none` mode, the default, resolves to an Admin -- so the existing suite exercising
     /admin/* is itself the proof this slice changed no behaviour."""
-    response = await client.get("/api/v1/admin/files")
+    response = await client.delete("/api/v1/admin/halt")
 
-    assert response.status_code == 200, response.text
+    assert response.status_code == 204, response.text

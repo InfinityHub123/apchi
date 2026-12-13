@@ -38,6 +38,8 @@ _VALIDATION_PROBE = (
 FORGEJO_USER = "apchi"
 FORGEJO_PASSWORD = "apchi-tier-1"
 VAULT_TOKEN = "tier-1"
+#: A file Apchi writes as given, for tests about the repository rather than about a file.
+DOC = "resource-groups/resource-groups.json"
 
 
 def container_url(container: DockerContainer, port: int) -> str:

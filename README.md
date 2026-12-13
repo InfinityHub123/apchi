@@ -25,8 +25,12 @@ package in `delivery/`, which this repository ships for them to pin.
 | Client certificates | `certificates/<name>.pem`, `.key` | No: read per connection |
 | Certificate mapping | `certificate-mapping/user-mapping.json` | Yes |
 | Resource groups | `resource-groups/resource-groups.json` | Yes |
-| Server configuration (Admin) | `server/*.properties` | Yes |
-| Raw Files (Admin) | `raw/<name>` | As the property naming it says |
+| Server configuration (Admin, in Git) | `trino.additionalConfigProperties` and the chart's other property lists | Yes |
+| Raw Files (Admin, in Git) | `apchi.rawFiles.<name>` | At Trino's next restart |
+
+An Admin edits the server configuration and Raw Files in `values.yaml` by hand, in a merge
+request the pipeline validates like any other; Apchi reads them and never writes them. A
+secret goes in Vault, with its `<path:…>` placeholder in the values.
 
 Clusters restart one at a time, and with a Trino Gateway each coordinator leaves its routing and
 waits for its queries first.
