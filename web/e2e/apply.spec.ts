@@ -15,7 +15,7 @@ test("the review lists each changed file and applies them", async ({ page }) => 
   });
   await page.goto("/review");
   await expect(page.getByRole("row", { name: /catalogs\/warehouse.properties/ })).toContainText("Changed");
-  await expect(page.getByRole("row", { name: /server\/log.properties/ })).toContainText("Added");
+  await expect(page.getByRole("row", { name: /resource-groups\/resource-groups.json/ })).toContainText("Added");
   await page.getByRole("button", { name: "Apply 2 changes" }).click();
   await expect.poll(() => applied).toBe(true);
 });

@@ -27,7 +27,7 @@ export const REVIEW = {
   merge_request: "http://forgejo.e2e:3000/apchi/configuration/pulls/7",
   changes: [
     { path: "catalogs/warehouse.properties", action: "updated" },
-    { path: "server/log.properties", action: "created" },
+    { path: "resource-groups/resource-groups.json", action: "created" },
   ],
 };
 
@@ -73,8 +73,6 @@ export const DEFAULTS: Stubs = {
   "GET /api/v1/resource-groups": new Reply(404, { code: "not_found", message: "Not configured.", details: [], request_id: "r" }),
   "GET /api/v1/certificate-mapping": new Reply(404, { code: "not_found", message: "Not configured.", details: [], request_id: "r" }),
   "GET /api/v1/client-certificates": [],
-  "GET /api/v1/admin/files": [],
-  "GET /api/v1/admin/server/*": { properties: {} },
 };
 
 export async function stubApi(page: Page, overrides: Stubs = {}) {
