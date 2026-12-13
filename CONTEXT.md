@@ -95,12 +95,13 @@ What applying the Candidate would change, file by file.
 ### Delivering it
 
 **Delivery**:
-What puts the main branch on the clusters: Argo CD, the official Trino chart, and the Delivery
-Package. The platform's.
+What puts the main branch on the clusters: Argo CD rendering each client's folder -- the official
+Trino chart and the Delivery Package -- with the Vault Plugin's Helm plugin. The platform's.
 
 **Delivery Package**:
-The part of Delivery this repository ships and the platform pins: how the files map onto the
-chart, and the steps of a Sync.
+The templates and hook scripts this repository ships in `delivery/chart`, which the platform's
+setup automation copies into each client's folder beside the official chart: the Secrets Trino
+mounts, and the steps of a Sync. Nothing of it is installed in Argo CD.
 
 **Sync**:
 One Cluster taking one commit of the main branch, from taking the Lock to releasing it.

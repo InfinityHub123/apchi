@@ -47,13 +47,14 @@ waits for its queries first.
 ## Try it
 
 `tests/e2e/setup.sh` builds the whole thing on [kind](https://kind.sigs.k8s.io): Forgejo, Vault,
-Argo CD with the delivery package, the Trino Gateway, two clusters, and Apchi. See
+Argo CD with the Vault Plugin's Helm plugin, the Trino Gateway, two clusters, and Apchi. See
 Getting started.
 
 ## Install
 
 - Apchi: the chart in `charts/apchi`, in the Trino namespace.
-- Delivery: `delivery/`, in Argo CD, by the platform team.
+- Delivery: nothing to install. The platform's setup automation copies `delivery/chart` into each
+  client's folder, and Argo CD renders the folder with the Vault Plugin's Helm plugin.
 
 Requirements: Kubernetes 1.28+, a GitLab (or Forgejo/Gitea) repository, Vault with KV version 2,
 Argo CD with the Argo CD Vault Plugin, and the official Trino chart 1.45.
@@ -65,7 +66,7 @@ Argo CD with the Argo CD Vault Plugin, and the official Trino chart 1.45.
 | `apchi_implementation.md` | The design |
 | `CONTEXT.md` | The vocabulary |
 | `docs/adr/` | Decisions, ADR-0012 above all |
-| `delivery/` | The delivery package and its contract |
+| `delivery/` | The template for a client's folder, and what it needs from the platform |
 | `openapi.json` | The API contract |
 
 Documentation: <https://infinityhub123.github.io/apchi/>.

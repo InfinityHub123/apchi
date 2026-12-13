@@ -1,4 +1,4 @@
-"""ADR-0012 end to end: Apchi edits and validates, Argo CD delivers with the delivery package,
+"""ADR-0012 end to end: Apchi edits and validates, Argo CD delivers the client's folder,
 and a failed sync is reverted. Two clusters behind a real Trino Gateway.
 
 The scenarios share one environment and run in the order written.

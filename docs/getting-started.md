@@ -1,7 +1,7 @@
 # Getting started
 
 The quickest way to see Apchi is the environment its end-to-end tests run in: a kind cluster
-with Forgejo, Vault, Argo CD with the delivery package, a Trino Gateway, two Trino clusters
+with Forgejo, Vault, Argo CD with the Vault Plugin's Helm plugin, a Trino Gateway, two Trino clusters
 and Apchi. It takes about ten minutes and nothing outside its own kubeconfig.
 
 ## What you need
