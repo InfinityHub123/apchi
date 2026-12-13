@@ -1,6 +1,8 @@
 # The configuration repository's pipeline on Forgejo Actions: delivery/gitlab-ci.yml's
 # equivalent, which the seed commits as .forgejo/workflows/validate.yaml.
-on: pull_request
+on:
+  pull_request:
+    paths: [trino/**]
 
 jobs:
   validate:
@@ -15,5 +17,5 @@ jobs:
           cd repository
           git checkout --quiet "${{ github.event.pull_request.head.sha }}"
           folders=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD \
-            | grep '/values.yaml$' | xargs -r -n1 dirname | sort -u)
+            | { grep '^trino/.*/values.yaml$' || true; } | xargs -r -n1 dirname | sort -u)
           if [ -n "$folders" ]; then python -m app.validate $folders; fi

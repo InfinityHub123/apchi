@@ -69,8 +69,8 @@ fill in the first, and Helm would run the second.
 
 ## 3. Editing
 
-The **Candidate** is one merge request into `main`, from a branch named
-`apchi-candidate-<folder>-<id>`. One repository may hold every client's folder: each client has
+The **Candidate** is a branch off `main`, named `apchi-candidate-<folder>-<id>`; Apply opens its
+merge request. One repository may hold every client's folder: each client has
 its own Candidate, so clients apply independently, and its history is the commits that changed
 its `values.yaml`. The repository merges with merge commits, not fast-forward, or one client's
 merge would leave every other client's request behind. An edit reads the Candidate's files with their secrets resolved,
@@ -113,12 +113,17 @@ password or host fails here. A catalog the probe cannot reach is a warning unles
 pipelines run side by side; each deletes its probe however it ends, and a probe whose job was
 killed stops at its deadline.
 
-**Apply** asks the Git provider to merge the merge request's head once its pipeline passes --
-GitLab's auto-merge, pinned to that commit -- and to delete the branch then. Apchi refuses Apply
-until the head's pipeline has started, since GitLab's auto-merge merges at once a merge request
-with none, and refuses it once that failed: the gate is the pipeline, not a branch rule, and
-only the platform's admins can write to the repository. A failed pipeline leaves it open; `GET /apply` reports the head's pipeline and links to it. A later edit is a new
-head with a pipeline of its own: what merges is always what passed.
+**Apply** opens the Candidate's merge request -- edits open none, so the pipeline runs only for
+what someone applies -- waits for its pipeline to start, and asks the Git provider to merge its
+head once that passes: GitLab's auto-merge, pinned to that commit, deleting the branch then.
+Apchi never sets it before the pipeline starts, since GitLab's auto-merge merges at once a
+merge request with none: the gate is the pipeline, not a branch rule, and only the platform's
+admins can write to the repository. A failed pipeline leaves the merge request open; the next
+Apply closes it and opens a new one, which runs the pipeline again -- on the same commit, after a
+database was briefly down, or on the fix. `GET /apply` reports the pipeline and links to it.
+
+The repository holds other products too. Trino's pipeline runs only for merge requests that
+change `trino/` (`rules: changes`), and validates only its client folders.
 
 ## 5. Delivery
 

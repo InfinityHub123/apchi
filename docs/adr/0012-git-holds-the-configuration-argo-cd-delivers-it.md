@@ -47,20 +47,21 @@ An unchanged secret keeps its version, so every commit names exactly the values 
 
 1. An Operator or Admin edits in Apchi. Apchi checks the edit, writes new secret values to
    Vault, and commits the values to the one candidate branch.
-2. Every merge request's pipeline -- Apchi's, or an admin's made by hand -- validates it: a job
-   in a validation namespace runs the client folder's configuration on a throwaway Trino, with
-   the image the values name and the placeholders resolved from Vault. It reaches the real
-   databases, so a wrong password or host fails here.
-3. On Apply, Apchi has the Git provider merge the merge request once its pipeline passes, pinned
-   to the commit it validated.
+2. On Apply, Apchi opens the branch's merge request. Its pipeline -- like that of an admin's merge
+   request made by hand -- validates it: a job in a validation namespace runs the client
+   folder's configuration on a throwaway Trino, with the image the values name and the
+   placeholders resolved from Vault. It reaches the real databases, so a wrong password or host
+   fails here.
+3. Apchi has the Git provider merge the merge request once its pipeline passes, pinned to the
+   commit it validated. After a failure, the next Apply runs the pipeline again.
 4. Argo CD renders each cluster's Application on the folder and syncs them one at a time.
 5. Delivery reports each cluster's outcome in the Trino namespace. On a failure Apchi reverts the
    merge, and Argo CD syncs the revert like any other change.
 
 ## The rules
 
-1. **One open merge request per client.** Two merge requests validated against the same `main`
-   were never validated together (ADR-0002).
+1. **One candidate branch per client.** Two changes validated against the same `main` were never
+   validated together (ADR-0002).
 2. **Argo CD does not retry a failed sync.** A retry would re-apply what Apchi is about to
    revert.
 3. **Delivery makes a cluster match the commit. It never replays a diff.** A revert is then an

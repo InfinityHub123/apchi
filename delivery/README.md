@@ -72,8 +72,10 @@ repository's pipeline. `gitlab-ci.yml` is the reference: for
 each client folder the merge request changes, a job runs `python -m app.validate <folder>` from
 Apchi's image. It resolves the values' Vault placeholders, starts a throwaway Trino with the
 image the values name (`trino.image.tag` must be pinned), creates every catalog and asks each
-to connect, and prints why anything failed. Apply has the Git provider merge the merge request
-once its pipeline passes, and is refused before the pipeline starts or after it failed.
+to connect, and prints why anything failed. Apchi's Apply opens the merge request, and has the
+Git provider merge it once its pipeline passes; the next Apply after a failure runs it again.
+The repository holds other products too, so the jobs run only for merge requests that change
+`trino/`, which the root `.gitlab-ci.yml` includes `gitlab-ci.yml` for.
 
 The job runs on a runner in a validation namespace that reaches every client's databases, as
 `validation.yaml`'s service account. Its settings are `APCHI_VALIDATION_*`: `RESOURCES`,

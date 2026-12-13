@@ -92,6 +92,14 @@ class GitLab:
         response.raise_for_status()
         return str(response.json()["id"])
 
+    async def branches(self, prefix: str) -> list[str]:
+        found = await self._get("/repository/branches", search=f"^{prefix}", per_page=100) or []
+        return [str(branch["name"]) for branch in found]
+
+    async def ahead(self, base: str, branch: str) -> int:
+        found = await self._get("/repository/compare", **{"from": base, "to": branch}) or {}
+        return len(found.get("commits") or [])
+
     async def delete_branch(self, branch: str) -> None:
         response = await self._http.delete(
             f"{self._project}/repository/branches/{quote(branch, safe='')}"
@@ -106,6 +114,7 @@ class GitLab:
             target=found["target_branch"],
             head=found["sha"],
             url=found["web_url"],
+            opened=found["created_at"],
         )
 
     async def open_merge_request(self, branch: str, target: str, title: str) -> MergeRequest:
@@ -148,9 +157,10 @@ class GitLab:
     async def close(self, request: MergeRequest) -> None:
         await self._send("PUT", f"/merge_requests/{request.number}", {"state_event": "close"})
 
-    async def checks(self, sha: str) -> Status | None:
-        pipeline = (await self._get(f"/repository/commits/{sha}") or {}).get("last_pipeline")
-        if not pipeline:
+    async def checks(self, request: MergeRequest) -> Status | None:
+        found = await self._get(f"/merge_requests/{request.number}") or {}
+        pipeline = found.get("head_pipeline")
+        if not pipeline or pipeline.get("sha") != request.head:
             return None
         return Status(
             state=_FINISHED.get(pipeline["status"], "pending"),
@@ -163,8 +173,8 @@ class GitLab:
             ref_name=branch, per_page=limit, **({"path": path} if path else {})
         )
 
-    async def mainline(self, branch: str, limit: int) -> list[Commit]:
-        return await self._commits(ref_name=branch, per_page=limit, first_parent="true")
+    async def mainline(self, branch: str, limit: int, path: str) -> list[Commit]:
+        return await self._commits(ref_name=branch, per_page=limit, first_parent="true", path=path)
 
     async def _commits(self, **params: Any) -> list[Commit]:
         found = await self._get("/repository/commits", **params) or []

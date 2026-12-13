@@ -1,30 +1,37 @@
-# The configuration repository's pipeline (ADR-0012): every merge request into main -- Apchi's
-# and an admin's alike -- validates each client folder it changes on a throwaway Trino. Apchi's
-# Apply has GitLab merge it once this passes.
+# Trino's part of the configuration repository's pipeline (ADR-0012): every merge request into
+# main that changes a client folder under trino/ -- Apchi's and an admin's alike -- validates
+# each one on a throwaway Trino. Apchi's Apply opens the merge request and has GitLab merge it
+# once this passes. The repository holds other products too, so their merge requests never
+# start these jobs; include this file from the root .gitlab-ci.yml:
+#
+#   include:
+#     - local: trino/gitlab-ci.yml
 #
 # A reference: the platform owns the real one. Pin Apchi's image, and set the runner tag, Vault
 # and the probe's settings to the platform's.
-workflow:
+.trino:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-
-stages: [changes, validate]
+      changes: [trino/**/*]
 
 # The client folders whose values the merge request changes. Apchi's image has no git.
-changes:
-  stage: changes
+trino-changes:
+  extends: .trino
+  stage: build
   image: alpine/git:2.47.2
   interruptible: true
   script:
     - git fetch --quiet origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
     - git diff --name-only "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA"
-      | grep '/values.yaml$' | xargs -r -n1 dirname | sort -u > folders.txt
+      | { grep '^trino/.*/values.yaml$' || true; } | xargs -r -n1 dirname | sort -u > folders.txt
     - cat folders.txt
   artifacts:
     paths: [folders.txt]
 
-validate:
-  stage: validate
+trino-validate:
+  extends: .trino
+  stage: test
+  needs: [trino-changes]
   image: ghcr.io/infinityhub123/apchi:0.0.0  # pin the release
   # A runner whose jobs run in the validation namespace: it reaches every client's databases
   # and lets the job's service account create the probe's pod and Secret there.

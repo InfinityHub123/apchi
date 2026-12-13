@@ -134,6 +134,8 @@ def settings(forgejo: tuple[str, str], vault_url: str, repository: str) -> Setti
         vault_token=VAULT_TOKEN,
         # Tests drive the watcher themselves.
         watch_seconds=0,
+        # Nothing runs a pipeline here unless a test posts its check.
+        pipeline_start_seconds=2,
     )
 
 
@@ -263,7 +265,7 @@ async def merged(settings: Settings, repo: Repo, files: dict[str, str | None]) -
     """Commit `files`, pass the pipeline and auto-merge them, as an Apply does; return the change
     id the client's values carry on `main` afterwards."""
     await repo.save(await repo.load(), files)
-    request = await repo.merge_request()
+    request = await repo.submit()
     assert request is not None
     (before,) = await repo.git.history(repo.main, 1)
     await repo.git.auto_merge(request, "Apply")

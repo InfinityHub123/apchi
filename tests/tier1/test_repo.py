@@ -21,9 +21,9 @@ async def repo(settings: Settings) -> Repo:
 
 async def _stored(repo: Repo) -> dict[str, str]:
     """The Candidate's files, as Git holds them."""
-    request = await repo.merge_request()
-    assert request is not None
-    files, _, _ = await repo._stored(request.branch)
+    branch = await repo.branch()
+    assert branch is not None
+    files, _, _ = await repo._stored(branch)
     return files
 
 
@@ -81,7 +81,8 @@ async def test_review_names_each_file_and_reset_discards_them(repo: Repo) -> Non
     await repo.save(await repo.load(), {CATALOG: PG, "raw/x": "y"})
 
     assert [str(change) for change in await repo.review()] == [f"+{CATALOG}", "+raw/x"]
-    assert (await repo.merge_request()) is not None
+    # Edits open no merge request: Apply does.
+    assert await repo.branch() is not None and await repo.merge_request() is None
 
     await repo.reset()
     assert await repo.review() == []
@@ -154,9 +155,9 @@ apchi:
         },
     )
 
-    request = await repo.merge_request()
-    assert request is not None
-    found = await repo.git.read(request.branch, "values.yaml")
+    branch = await repo.branch()
+    assert branch is not None
+    found = await repo.git.read(branch, "values.yaml")
     assert found is not None
     text = found[0]
     assert text.startswith("# Written by the platform's setup automation.\n")
@@ -171,3 +172,19 @@ apchi:
     assert "checksum/apchi:" in text
     # The platform's line is not Apchi's to show or change.
     assert "catalog.management" not in (await repo.load()).files["server/config.properties"]
+
+
+async def test_a_merged_branch_the_provider_has_not_deleted_yet_is_no_candidate(
+    repo: Repo, settings: Settings
+) -> None:
+    """The provider deletes a merged branch a moment after the merge: an edit made there in
+    between would be deleted with it."""
+    httpx.post(
+        f"{settings.git_url}/api/v1/repos/{settings.git_repository}/branches",
+        headers={"Authorization": f"token {settings.git_token}"},
+        json={"new_branch_name": f"{repo.prefix}-0badc0de", "old_branch_name": repo.main},
+    ).raise_for_status()
+
+    assert await repo.branch() is None
+    await repo.save(await repo.load(), {"raw/x": "y"})
+    assert await repo.branch() != f"{repo.prefix}-0badc0de"

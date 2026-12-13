@@ -1,13 +1,15 @@
 """The Candidate as a whole: what it would change, discarding it, applying it, history, and
 delivery."""
 
+import asyncio
 import logging
+import time
 from typing import Literal
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel
 
-from app.api.deps import RepoDep, WatcherDep
+from app.api.deps import RepoDep, SettingsDep, WatcherDep
 from app.api.errors import Conflict
 from app.auth.actor import actor
 from app.pipeline.watch import ClusterStatus
@@ -78,21 +80,24 @@ async def reset(repo: RepoDep) -> None:
     "/apply",
     response_model=ApplyStatus,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Merge the Candidate once its pipeline validates it",
+    summary="Open the Candidate's merge request, and merge it once its pipeline passes",
 )
-async def apply(repo: RepoDep, watcher: WatcherDep) -> ApplyStatus:
-    """The Git provider merges the merge request's head when its pipeline passes -- at once if
-    it already has -- and Argo CD delivers it. Poll `GET /apply` for the pipeline."""
+async def apply(repo: RepoDep, watcher: WatcherDep, settings: SettingsDep) -> ApplyStatus:
+    """Opening the merge request starts its pipeline, which validates it; the Git provider
+    merges it when that passes, and Argo CD delivers it. After a failed pipeline, Apply opens a
+    new merge request, so the pipeline runs again. Poll `GET /apply`."""
     if (halted := await watcher.halted()) is not None:
         raise Conflict(
             f"Delivery is halted, so nothing is applied until an Admin clears it: {halted}"
         )
-    request = await repo.merge_request()
+    request = await repo.submit()
     if request is None:
         raise Conflict("There is nothing to apply: the Candidate has no changes.")
     # The gate is the pipeline, not a branch rule: with none on the head yet, GitLab's
     # auto-merge would merge at once.
-    checks = await repo.git.checks(request.head)
+    deadline = time.monotonic() + settings.pipeline_start_seconds
+    while (checks := await repo.git.checks(request)) is None and time.monotonic() < deadline:
+        await asyncio.sleep(1)
     if checks is None:
         raise Conflict("Its pipeline has not started yet. Apply again in a moment.")
     if checks.state == "failure":
@@ -104,12 +109,12 @@ async def apply(repo: RepoDep, watcher: WatcherDep) -> ApplyStatus:
 
 @router.get("/apply", response_model=ApplyStatus, summary="The Candidate's pipeline")
 async def apply_status(repo: RepoDep) -> ApplyStatus:
-    """The pipeline on the merge request's head, which validates it. `none` when there is no
-    merge request -- merged, or no changes -- or no pipeline yet."""
+    """The pipeline of the Candidate's merge request, which validates it. `none` when there is
+    no merge request -- not applied yet, merged, or no changes -- or no pipeline yet."""
     request = await repo.merge_request()
     if request is None:
         return ApplyStatus(merge_request=None, head=None, state="none")
-    checks = await repo.git.checks(request.head)
+    checks = await repo.git.checks(request)
     return ApplyStatus(
         merge_request=request.url,
         head=request.head,

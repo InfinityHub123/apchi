@@ -215,6 +215,9 @@ class Settings(BaseSettings):
     certificate_expiring_within_days: int = 30
     #: How often Apchi reads delivery's status.
     watch_seconds: float = 15.0
+    #: How long Apply waits for the merge request's pipeline to start before setting auto-merge,
+    #: which with no pipeline would merge at once. Past it, Apply is refused, and pressed again.
+    pipeline_start_seconds: float = 30.0
 
     # None means INFO and console lines; an explicit value always wins, so the level can be
     # raised during a production incident without a rebuild.

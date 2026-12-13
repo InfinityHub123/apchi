@@ -78,11 +78,12 @@ Any file an Admin's properties refer to, delivered as written and secret in its 
 ### Changing it
 
 **Candidate**:
-The configuration being edited: one merge request into the main branch, from a branch of its
-own. With no open merge request, the Candidate is the main branch and has no changes.
+The configuration being edited: a branch of its own, off the main branch. With no such branch,
+the Candidate is the main branch and has no changes.
 
 **Apply**:
-Asking the Git provider to merge the Candidate once its Validation passes.
+Opening the Candidate's merge request, whose pipeline Validates it, and asking the Git provider
+to merge it once that passes. After a failed Validation, the next Apply runs it again.
 
 **Validation**:
 Running a merge request's configuration on a throwaway coordinator, with the secrets resolved
@@ -136,7 +137,7 @@ it, because two failures in a row mean the cause is not the configuration.
 
 - A **Configuration Repository** holds one **Section** per kind of file; a **Secret Reference**
   stands wherever a secret goes.
-- A **Candidate** is one merge request; it is **Validated** by its pipeline, and an **Apply**
+- An **Apply** opens the **Candidate**'s merge request, whose pipeline **Validates** it, and
   merges it once that passes.
 - Each merge is **Synced** by every **Cluster** in turn, under the **Lock**.
 - A failed **Sync** of the main branch's head causes a **Revert**, which makes that commit

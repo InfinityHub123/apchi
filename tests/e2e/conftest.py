@@ -91,18 +91,21 @@ def wait(what: str, check: Callable[[], Any], timeout: float = 600) -> Any:
 
 
 def apply(apchi: httpx.Client) -> dict[str, Any]:
-    """Apply the Candidate once its pipeline started, and return `success` once Forgejo merged
-    it, or the failed pipeline."""
-    pipeline: dict[str, Any] = wait(
-        "the pipeline to start",
-        lambda: (found := apchi.get("/apply").json())["state"] != "none" and found,
-    )
-    if pipeline["state"] == "failure":
-        return pipeline
-    started = apchi.post("/apply")
-    if started.status_code == 409 and "pipeline failed" in started.text:
-        return dict(apchi.get("/apply").json())
-    assert started.status_code == 202, started.text
+    """Apply the Candidate -- which opens its merge request and waits for the pipeline to start
+    -- and return `success` once Forgejo merged it, or the failed pipeline."""
+
+    def started() -> dict[str, Any] | None:
+        response = apchi.post("/apply")
+        if response.status_code == 202:
+            return {"state": "applying"}
+        if "pipeline failed" in response.text:
+            return dict(apchi.get("/apply").json())
+        assert "has not started" in response.text, response.text
+        return None
+
+    begun: dict[str, Any] = wait("the pipeline to start", started)
+    if begun["state"] == "failure":
+        return begun
 
     def verdict() -> dict[str, Any] | None:
         found: dict[str, Any] = apchi.get("/apply").json()

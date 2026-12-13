@@ -33,12 +33,12 @@ waits for its queries first.
 
 ## How a change goes
 
-1. **Edit.** Each edit is a commit on the Candidate: one merge request, named after who made
+1. **Edit.** Each edit is a commit on the Candidate's branch, named after who made
    it. Secret values go to Vault; the file holds a reference pinned to a version.
-2. **Apply.** The merge request's pipeline runs its configuration on a throwaway coordinator,
-   with the image the values name, creating every catalog and asking it to connect
-   (`python -m app.validate`). Apply has GitLab merge it once that passes. An admin's own merge
-   request is validated the same way.
+2. **Apply.** Apchi opens the merge request. Its pipeline runs the configuration on a throwaway
+   coordinator, with the image the values name, creating every catalog and asking it to connect
+   (`python -m app.validate`), and GitLab merges it once that passes. After a failure, the next
+   Apply runs the pipeline again. An admin's own merge request is validated the same way.
 3. **Delivery.** Argo CD syncs each cluster: it takes a lock every cluster shares, applies the
    chart, applies catalogs by SQL, verifies the cluster, and releases the lock.
 4. **Status.** Each cluster reports how its sync went. If one fails `main`'s head, Apchi reverts

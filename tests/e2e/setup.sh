@@ -91,7 +91,7 @@ helm upgrade --install apchi "$root/charts/apchi" -n trino --wait --timeout 300s
   --set git.repository=apchi/configuration --set git.existingSecret=apchi-git \
   --set vault.url=http://vault.e2e:8200 --set vault.mount=secret --set vault.prefix=apchi \
   --set vault.tokenSecret=apchi-vault \
-  --set 'clusters={trino-a,trino-b}' --set git.folder=trino > /dev/null
+  --set 'clusters={trino-a,trino-b}' --set git.folder=trino/client-a > /dev/null
 # The rollout picks up a rebuilt image of the same tag.
 kubectl -n trino rollout restart deploy/apchi > /dev/null
 kubectl -n trino rollout status deploy/apchi --timeout=300s > /dev/null
@@ -109,7 +109,7 @@ spec:
   source:
     repoURL: http://forgejo.e2e:3000/apchi/configuration.git
     targetRevision: main
-    path: trino
+    path: trino/client-a
     plugin:
       name: argocd-vault-plugin-helm
   destination:

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import ssl
 import time
+from datetime import datetime
 from typing import Any
 from urllib.parse import urljoin
 
@@ -79,6 +80,22 @@ class Forgejo:
         response.raise_for_status()
         return str(response.json()["commit"]["sha"])
 
+    async def branches(self, prefix: str) -> list[str]:
+        names: list[str] = []
+        page = 1
+        while found := await self._get("/branches", page=page, limit=50):
+            names += [b["name"] for b in found if b["name"].startswith(prefix)]
+            page += 1
+        return names
+
+    async def ahead(self, base: str, branch: str) -> int:
+        response = await self._http.get(f"{self._repo}/compare/{base}...{branch}")
+        # Forgejo answers 500 for a branch deleted since it was listed: a merged one, gone.
+        if response.is_error and await self.head(branch) is None:
+            return 0
+        response.raise_for_status()
+        return int(response.json().get("total_commits") or 0)
+
     async def delete_branch(self, branch: str) -> None:
         response = await self._http.delete(f"{self._repo}/branches/{branch}")
         if response.status_code != 404:
@@ -91,6 +108,7 @@ class Forgejo:
             target=found["base"]["ref"],
             head=found["head"]["sha"],
             url=found["html_url"],
+            opened=found["created_at"],
         )
 
     async def open_merge_request(self, branch: str, target: str, title: str) -> MergeRequest:
@@ -117,6 +135,8 @@ class Forgejo:
             response = await self._http.post(
                 f"{self._repo}/pulls/{request.number}/merge", json=body
             )
+            if response.status_code == 409 and "scheduled" in response.text:
+                return  # Applied twice while its pipeline runs.
             if response.status_code not in (404, 405) or time.monotonic() > deadline:
                 response.raise_for_status()
                 return
@@ -125,15 +145,22 @@ class Forgejo:
     async def close(self, request: MergeRequest) -> None:
         await self._send("PATCH", f"/pulls/{request.number}", {"state": "closed"})
 
-    async def checks(self, sha: str) -> Status | None:
-        found = await self._get(f"/commits/{sha}/status") or {}
-        if not (posted := found.get("statuses")):
+    async def checks(self, request: MergeRequest) -> Status | None:
+        # Every status ever posted on the commit; the latest per context since it was opened.
+        latest: dict[str, dict[str, Any]] = {}
+        found = await self._get(f"/statuses/{request.head}", limit=50) or []
+        for status in sorted(found, key=lambda s: int(s["id"])):
+            if _instant(status["created_at"]) >= _instant(request.opened):
+                latest[status["context"]] = status
+        posted = list(latest.values())
+        if not posted:
             return None
+        states = {s["status"] for s in posted}
         state: State = (
-            "success"
-            if found["state"] == "success"
-            else "failure"
-            if found["state"] in ("failure", "error")
+            "failure"
+            if states & {"failure", "error"}
+            else "success"
+            if states == {"success"}
             else "pending"
         )
         target = next((s["target_url"] for s in posted if s.get("target_url")), "")
@@ -147,8 +174,9 @@ class Forgejo:
     async def history(self, branch: str, limit: int, path: str | None = None) -> list[Commit]:
         return await self._commits(sha=branch, limit=limit, **({"path": path} if path else {}))
 
-    async def mainline(self, branch: str, limit: int) -> list[Commit]:
-        # Forgejo's API cannot follow only first parents, so walk them through the history.
+    async def mainline(self, branch: str, limit: int, path: str) -> list[Commit]:
+        # Forgejo's API cannot follow only first parents, so walk them through the history;
+        # unfiltered by path, which the caller checks.
         found: dict[str, Commit] = {}
         line: list[Commit] = []
         sha, page = await self.head(branch), 1
@@ -179,3 +207,7 @@ class Forgejo:
 
     async def aclose(self) -> None:
         await self._http.aclose()
+
+
+def _instant(timestamp: str) -> datetime:
+    return datetime.fromisoformat(timestamp)

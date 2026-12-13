@@ -18,6 +18,8 @@ class MergeRequest:
     target: str
     head: str
     url: str
+    #: When it was opened: a check posted before then belongs to an earlier request.
+    opened: str
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,14 @@ class GitProvider(Protocol):
 
     async def delete_branch(self, branch: str) -> None: ...
 
+    async def branches(self, prefix: str) -> list[str]:
+        """The names of the branches that start with `prefix`."""
+        ...
+
+    async def ahead(self, base: str, branch: str) -> int:
+        """How many of `branch`'s commits `base` does not have: none once it is merged."""
+        ...
+
     async def open_merge_request(self, branch: str, target: str, title: str) -> MergeRequest: ...
 
     async def merge_requests(self) -> list[MergeRequest]:
@@ -83,17 +93,19 @@ class GitProvider(Protocol):
         """Close without merging. The branch stays until it is deleted."""
         ...
 
-    async def checks(self, sha: str) -> Status | None:
-        """The commit's checks taken together -- its pipeline -- or None when it has none."""
+    async def checks(self, request: MergeRequest) -> Status | None:
+        """The pipeline this merge request ran on its head, or None when it has none yet. A
+        pipeline an earlier request ran on the same commit is not this one's."""
         ...
 
     async def history(self, branch: str, limit: int, path: str | None = None) -> list[Commit]:
         """Newest first; with `path`, only the commits that changed that file."""
         ...
 
-    async def mainline(self, branch: str, limit: int) -> list[Commit]:
+    async def mainline(self, branch: str, limit: int, path: str) -> list[Commit]:
         """Newest first, following only each commit's first parent: the commits made on
-        `branch` itself, a merge counting as one."""
+        `branch` itself, a merge counting as one. A provider that can, keeps only those that
+        changed `path`; the caller checks each anyway."""
         ...
 
     async def aclose(self) -> None: ...

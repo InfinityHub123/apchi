@@ -36,6 +36,8 @@ There is no migration: nobody runs the earlier design.
   `POST /apply` validates and merges; `GET /delivery` reports each cluster.
 - The merge request's pipeline validates every change, an admin's included, and Apply has the
   Git provider merge it once that passes (`delivery/gitlab-ci.yml`, `python -m app.validate`).
+  Edits open no merge request; Apply opens it, and after a failed pipeline the next Apply runs
+  it again. The pipeline runs only for merge requests that change `trino/`.
   The probe runs the image the values pin. Apchi no longer validates or merges: its validation
   settings, `javaTruststore`, and its rights over pods, Secrets and Deployments are gone, and
   `GET /apply` reports the pipeline.

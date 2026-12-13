@@ -32,8 +32,8 @@ Backend first, end to end, before any frontend work begins.
 
 ```
 app/
-  repo.py      the configuration in Git: the client's values.yaml, one candidate branch and
-               its merge request
+  repo.py      the configuration in Git: the client's values.yaml, one candidate branch, and
+               the merge request Apply opens from it
   values.py    where each Trino file lives in values.yaml; edits only Apchi's keys
   secrets.py   which parts of a file are secret, and Vault Plugin placeholders for them
   vault.py     Vault KV version 2

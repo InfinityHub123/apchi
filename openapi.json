@@ -1752,7 +1752,7 @@
     },
     "/api/v1/apply": {
       "get": {
-        "description": "The pipeline on the merge request's head, which validates it. `none` when there is no\nmerge request -- merged, or no changes -- or no pipeline yet.",
+        "description": "The pipeline of the Candidate's merge request, which validates it. `none` when there is\nno merge request -- not applied yet, merged, or no changes -- or no pipeline yet.",
         "operationId": "apply_status_api_v1_apply_get",
         "responses": {
           "200": {
@@ -1782,7 +1782,7 @@
         ]
       },
       "post": {
-        "description": "The Git provider merges the merge request's head when its pipeline passes -- at once if\nit already has -- and Argo CD delivers it. Poll `GET /apply` for the pipeline.",
+        "description": "Opening the merge request starts its pipeline, which validates it; the Git provider\nmerges it when that passes, and Argo CD delivers it. After a failed pipeline, Apply opens a\nnew merge request, so the pipeline runs again. Poll `GET /apply`.",
         "operationId": "apply_api_v1_apply_post",
         "responses": {
           "202": {
@@ -1806,7 +1806,7 @@
             "description": "No usable credential."
           }
         },
-        "summary": "Merge the Candidate once its pipeline validates it",
+        "summary": "Open the Candidate's merge request, and merge it once its pipeline passes",
         "tags": [
           "candidate"
         ]

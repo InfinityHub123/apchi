@@ -15,7 +15,7 @@ async def test_two_clients_have_a_candidate_each_and_apply_independently(
     await a.save(await a.load(), {"raw/x": "a"})
     await b.save(await b.load(), {"raw/x": "b"})
 
-    first, second = await a.merge_request(), await b.merge_request()
+    first, second = await a.submit(), await b.submit()
     assert first is not None and second is not None and first.number != second.number
     for repo, request in ((a, first), (b, second)):
         (before,) = await repo.git.history(repo.main, 1)

@@ -26,7 +26,7 @@ doc["apchi"]["gateway"]["url"] = "http://trino-gateway.e2e:8080"
 files = [
     {
         "operation": "create",
-        "path": f"trino/{path.relative_to(folder)}",
+        "path": f"trino/client-a/{path.relative_to(folder)}",
         "content": base64.b64encode(path.read_bytes()).decode(),
     }
     for path in sorted(folder.rglob("*"))

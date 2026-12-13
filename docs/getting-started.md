@@ -42,7 +42,7 @@ curl -s -X PUT $api/catalogs/warehouse -H 'Content-Type: application/json' -d '{
 curl -s $api/review | jq
 ```
 
-The edit is a commit on a merge request in Forgejo, changing the client's `trino/values.yaml`
+The edit is a commit on the Candidate's branch in Forgejo, changing the client's `trino/client-a/values.yaml`
 under `apchi.catalogs`. The password is in Vault: the values hold
 `<path:secret/data/apchi/catalogs/warehouse/connection-password#value#1>`.
 
@@ -52,6 +52,8 @@ under `apchi.catalogs`. The password is in Vault: the values hold
 curl -s -X POST $api/apply | jq
 curl -s $api/apply | jq '{state, pipeline}'    # until the merge request is gone, or "failure"
 ```
+
+Apply opens the merge request, which starts its pipeline.
 
 The pull request's pipeline -- a Forgejo Actions runner in the `validation` namespace -- starts
 a throwaway coordinator there with the client's configuration, creates the catalog on it and
