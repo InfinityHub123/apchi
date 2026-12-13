@@ -22,16 +22,23 @@ def watcher(repo: Repo, fake_kubernetes: FakeKubernetes, settings: Settings) -> 
 
 
 async def _merged(repo: Repo, files: dict[str, str | None]) -> str:
+    """Merge `files`, and return the change id `main` now carries."""
     await repo.save(await repo.load(), files)
     request = await repo.merge_request()
     assert request is not None
     await repo.merge(request, "Apply")
+    change = await repo.change_at(repo.main)
+    assert change is not None
+    return change
+
+
+async def _head(repo: Repo) -> str:
     return (await repo.git.history(repo.main, 1))[0].sha
 
 
-def _report(kubernetes: FakeKubernetes, cluster: str, revision: str, phase: str) -> None:
+def _report(kubernetes: FakeKubernetes, cluster: str, change: str, phase: str) -> None:
     kubernetes.config_maps[f"apchi-delivery-{cluster}"] = {
-        "revision": revision,
+        "change": change,
         "phase": phase,
         "step": "verify",
         "message": "failed at verify: 1 of 2 workers joined",
@@ -44,29 +51,31 @@ async def test_a_failed_sync_of_mains_head_is_reverted_and_abandoned(
 ) -> None:
     await _merged(repo, {"raw/a": "1"})
     head = await _merged(repo, {"raw/a": "2"})
+    sha = await _head(repo)
     _report(fake_kubernetes, "a", head, "failed")
     _report(fake_kubernetes, "b", head, "waiting")
 
     await watcher.once()
 
     reverted = (await repo.git.history(repo.main, 1))[0]
-    assert reverted.message.startswith(f"{REVERT_PREFIX}{head[:12]}")
+    assert reverted.message.startswith(f"{REVERT_PREFIX}{sha[:12]}")
     assert "a: failed at verify" in reverted.message
     assert (await repo.load(repo.main)).files["raw/a"] == "1"
     # A sync of the reverted commit still waiting for the lock must not roll it out.
     assert fake_kubernetes.config_maps[CONTROL]["abandoned"].split() == [head]
 
 
-async def test_a_failure_of_an_older_revision_changes_nothing(
+async def test_a_failure_of_an_older_change_changes_nothing(
     repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
 ) -> None:
     older = await _merged(repo, {"raw/a": "1"})
-    head = await _merged(repo, {"raw/a": "2"})
+    await _merged(repo, {"raw/a": "2"})
+    sha = await _head(repo)
     _report(fake_kubernetes, "a", older, "failed")
 
     await watcher.once()
 
-    assert (await repo.git.history(repo.main, 1))[0].sha == head
+    assert await _head(repo) == sha
 
 
 async def test_a_failed_revert_halts_until_an_admin_clears_it(
@@ -76,12 +85,14 @@ async def test_a_failed_revert_halts_until_an_admin_clears_it(
     head = await _merged(repo, {"raw/a": "2"})
     _report(fake_kubernetes, "a", head, "failed")
     await watcher.once()
-    revert = (await repo.git.history(repo.main, 1))[0].sha
-    _report(fake_kubernetes, "a", revert, "failed")
+    revert = await _head(repo)
+    revert_change = await repo.change_at(revert)
+    assert revert_change is not None and revert_change != head
+    _report(fake_kubernetes, "a", revert_change, "failed")
 
     await watcher.once()
 
-    assert (await repo.git.history(repo.main, 1))[0].sha == revert
+    assert await _head(repo) == revert
     assert "failed to sync too" in (await watcher.halted() or "")
     await client.put(f"{API}/catalogs/x", json={"connector": "memory"})
     refused = await client.post(f"{API}/apply")
@@ -99,7 +110,7 @@ async def test_delivery_shows_each_cluster_with_its_logs_redacted(
 
     delivery = (await client.get(f"{API}/delivery")).json()
 
-    assert delivery["main"] == head
+    assert delivery["change"] == head and delivery["main"] == await _head(repo)
     (cluster,) = delivery["clusters"]
-    assert cluster["phase"] == "failed" and cluster["revision"] == head
+    assert cluster["phase"] == "failed" and cluster["change"] == head
     assert "hunter2" not in cluster["logs"]

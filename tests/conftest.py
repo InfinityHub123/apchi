@@ -186,7 +186,7 @@ class FakeKubernetes:
     def attach_validation(self, container: DockerContainer) -> None:
         self._validation = container
 
-    async def pod_spec(self, deployment: str) -> dict[str, Any]:
+    async def pod_spec(self, cluster: str) -> dict[str, Any]:
         return self.spec
 
     async def create_pod(self, manifest: dict[str, Any]) -> None:

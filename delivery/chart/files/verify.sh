@@ -3,7 +3,7 @@
 status syncing verify
 wait_for_trino
 
-expected=$(kubectl get deployment "${release}-worker" -o jsonpath='{.spec.replicas}' 2>/dev/null || echo 0)
+expected=$(kubectl get deployment "{{ include "apchi.trino" . }}-worker" -o jsonpath='{.spec.replicas}' 2>/dev/null || echo 0)
 joined=0
 for attempt in $(seq 60); do
   joined=$(statement "SELECT count(*) FROM system.runtime.nodes WHERE coordinator = false AND state = 'active'")
@@ -18,7 +18,7 @@ if [ -n "$gateway" ]; then
   # The cluster's backend, at this cluster's address. Its other settings are the Gateway's.
   current=$(curl -sf -H "$auth" "$gateway/gateway/backend/all" | jq -c --arg b "$release" '.[] | select(.name == $b)')
   if [ -z "$current" ]; then
-    body=$(jq -nc --arg b "$release" --arg to "$trino" --arg group '{{ .Values.gateway.routingGroup }}' \
+    body=$(jq -nc --arg b "$release" --arg to "$trino" --arg group '{{ .Values.apchi.gateway.routingGroup }}' \
       '{name: $b, proxyTo: $to, externalUrl: $to, active: true, routingGroup: $group}')
     curl -sf -X POST -H "$auth" -H 'Content-Type: application/json' -d "$body" \
       "$gateway/gateway/backend/modify/add" > /dev/null

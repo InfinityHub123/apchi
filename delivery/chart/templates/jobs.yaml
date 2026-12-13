@@ -1,0 +1,70 @@
+{{- $jobs := list
+  (dict "name" "lock" "hook" "Sync" "wave" "-1")
+  (dict "name" "catalogs" "hook" "PostSync" "wave" "0" "secret" "catalogs")
+  (dict "name" "verify" "hook" "PostSync" "wave" "1")
+  (dict "name" "unlock" "hook" "PostSync" "wave" "2")
+  (dict "name" "report" "hook" "SyncFail" "wave" "0") -}}
+{{- range $job := $jobs }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # A new Job every sync: Argo CD reads an existing Job of the same name, from an earlier
+  # sync, as this one's result.
+  generateName: {{ $.Release.Name }}-apchi-{{ $job.name }}-
+  annotations:
+    argocd.argoproj.io/hook: {{ $job.hook }}
+    argocd.argoproj.io/sync-wave: {{ $job.wave | quote }}
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+spec:
+  backoffLimit: 0
+  # A failed one stays a day, so report can read its log.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        apchi/release: {{ $.Release.Name }}
+        apchi/hook: {{ $job.name }}
+        apchi/change: {{ $.Values.apchi.change | default "none" | quote }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $.Values.apchi.serviceAccount }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: {{ $job.name }}
+          image: {{ $.Values.apchi.jobImage }}
+          command:
+            - bash
+            - -c
+            - {{ print (include "apchi.script" (dict "root" $ "name" "prelude")) (include "apchi.script" (dict "root" $ "name" $job.name)) | quote }}
+          env:
+            # The Vault Plugin's Helm command may not name a namespace, so the pod says.
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            {{- if $job.secret }}
+            - {name: config, mountPath: /{{ $job.secret }}}
+            {{- end }}
+            {{- if and (eq $job.name "verify") $.Values.apchi.gateway.authorizationSecret }}
+            - {name: gateway, mountPath: /etc/apchi-gateway}
+            {{- end }}
+      volumes:
+        {{- if $job.secret }}
+        - name: config
+          secret:
+            secretName: {{ $.Release.Name }}-apchi-{{ $job.secret }}
+        {{- end }}
+        {{- if and (eq $job.name "verify") $.Values.apchi.gateway.authorizationSecret }}
+        - name: gateway
+          secret:
+            secretName: {{ $.Values.apchi.gateway.authorizationSecret }}
+        {{- end }}
+{{- end }}

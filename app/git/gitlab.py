@@ -1,6 +1,7 @@
 """GitLab, through `/api/v4`."""
 
 import asyncio
+import base64
 import ssl
 import time
 from typing import Any
@@ -38,24 +39,11 @@ class GitLab:
         response.raise_for_status()
         return response.json() if response.content else None
 
-    async def _blobs(self, ref: str) -> dict[str, str]:
-        """Every file's blob id at `ref`, by path."""
-        blobs: dict[str, str] = {}
-        page = 1
-        while entries := await self._get(
-            "/repository/tree", ref=ref, recursive="true", per_page=100, page=page
-        ):
-            blobs |= {entry["path"]: entry["id"] for entry in entries if entry["type"] == "blob"}
-            page += 1
-        return blobs
-
-    async def files(self, ref: str) -> dict[str, tuple[str, str]]:
-        files: dict[str, tuple[str, str]] = {}
-        for path, blob in (await self._blobs(ref)).items():
-            response = await self._http.get(f"{self._project}/repository/blobs/{blob}/raw")
-            response.raise_for_status()
-            files[path] = (response.text, blob)
-        return files
+    async def read(self, ref: str, path: str) -> tuple[str, str] | None:
+        found = await self._get(f"/repository/files/{quote(path, safe='')}", ref=ref)
+        if found is None:
+            return None
+        return base64.b64decode(found["content"]).decode(), found["blob_id"]
 
     async def head(self, branch: str) -> str | None:
         found = await self._get(f"/repository/branches/{quote(branch, safe='')}")
@@ -72,10 +60,12 @@ class GitLab:
         # GitLab checks a file's last commit rather than its blob, so the blob id is compared
         # here, just before the write. Between the two a write can still slip in; GitLab gives
         # no blob precondition to close that.
-        current = await self._blobs(start or branch)
+        # GitLab checks a file's last commit rather than its blob, so the blob is compared here,
+        # just before the write.
         actions = []
         for path, (content, blob) in sorted(files.items()):
-            if current.get(path) != blob:
+            current = await self.read(start or branch, path)
+            if (current[1] if current else None) != blob:
                 raise Conflict(f"{path} changed on {branch}")
             if content is None:
                 actions.append({"action": "delete", "file_path": path})

@@ -12,6 +12,8 @@ dependencies = [
     "uvicorn[standard]>=0.34",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
+    # Edits the values file a person may also edit by hand, keeping their comments and order.
+    "ruamel.yaml>=0.18",
     "httpx>=0.28",
     "trino>=0.330",
     "kubernetes>=31.0",

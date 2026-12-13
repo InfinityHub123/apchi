@@ -1,9 +1,9 @@
 # Apchi
 
 Control plane for configuring Trino: one cluster, or several in one namespace running one
-configuration. On the `gitops` branch Apchi is a management layer over Trino's native
-configuration files, kept in Git with their secrets in Vault; the platform team's delivery --
-Argo CD, the official Trino chart and the package in `delivery/` -- applies them (ADR-0012).
+configuration. On the `gitops` branch Apchi edits the official Trino chart's `values.yaml` in
+each client's folder in Git, with secrets in Vault; Argo CD renders the folder with the Vault
+Plugin's Helm plugin, nothing installed for Apchi (ADR-0012).
 Apchi owns what Trino is configured to do, the platform how it is delivered. Everything for that
 approach goes on `gitops`, never on `main`. Design and the reasoning behind every
 choice below: `apchi_implementation.md`, §9 (technology) and §10 (conventions).
@@ -32,8 +32,9 @@ Backend first, end to end, before any frontend work begins.
 
 ```
 app/
-  repo.py      the configuration: native Trino files in Git, one candidate branch and its
-               merge request
+  repo.py      the configuration in Git: the client's values.yaml, one candidate branch and
+               its merge request
+  values.py    where each Trino file lives in values.yaml; edits only Apchi's keys
   secrets.py   which parts of a file are secret, and Vault Plugin placeholders for them
   vault.py     Vault KV version 2
   git/         the Git provider: GitLab, and Forgejo/Gitea for tests
@@ -82,19 +83,19 @@ rotated CA takes effect when the pod restarts.
 
 ## Delivery
 
-`delivery/` is the platform's, versioned here: Apchi writes no Helm values and needs no route to
-Argo CD. Each cluster is an Argo CD Application whose plugin renders the official
-`trinodb/charts` chart with the platform's values and then the values `delivery/chart` derives
-from the repository's files, plus the Secrets and hook Jobs beside them.
+`delivery/chart` is the folder the platform's automation copies per client: the official chart
+in `charts/`, templates for the catalogs, certificates, Raw Files and secrets Secrets and the
+hook Jobs, and `values.yaml`. Argo CD renders it with the Vault Plugin's Helm plugin.
 
 - **One cluster at a time:** a Sync hook takes a lock every cluster shares; PostSync Jobs apply
   catalogs, verify, and release it. A failed sync keeps the lock, and a SyncFail Job reports why.
 - **Catalogs are SQL**, applied against a record of what was applied, so a catalog change never
   restarts Trino. Only delivery's Trino user may manage catalogs.
-- **Restarts** follow a checksum on the pod template over what Trino reads at startup. With a
-  Gateway the coordinator drains in `preStop`; without one a restart is a plain `Recreate`.
-- **Status** is ConfigMaps in the Trino namespace: `apchi-delivery-<cluster>` from delivery,
-  `apchi-control` (abandoned revisions, a halt) from Apchi.
+- **Restarts** follow `checksum/apchi`, which Apchi writes over what Trino reads at startup.
+  With a Gateway the coordinator drains in `preStop`.
+- **Status** is ConfigMaps in the Trino namespace: `apchi-delivery-<cluster>` from the Jobs,
+  reporting the change id Apchi stamps into the values, and `apchi-control` (abandoned
+  changes, a halt) from Apchi.
 - Helm templates these values and the Vault Plugin fills in any placeholder, so Apchi refuses
   `{{` and `<path:` in anything it writes.
 

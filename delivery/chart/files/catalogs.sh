@@ -1,9 +1,9 @@
-# Make the coordinator's catalogs match the revision, by SQL, so a catalog change never restarts
+# Make the coordinator's catalogs match the change, by SQL, so a catalog change never restarts
 # Trino. Trino does not report a catalog's properties back, so what was applied is recorded in
 # a ConfigMap; only delivery's Trino user may create or drop catalogs, so nothing else changes
 # them. A catalog the record does not match is dropped and created again -- the coordinator
 # seeds its store from the same Secret when it starts, so it may already exist -- and a
-# recorded one the revision no longer has is dropped. The record is updated after each catalog,
+# recorded one the change no longer has is dropped. The record is updated after each catalog,
 # so a Job that fails halfway leaves it true.
 record="apchi-catalogs-${release}"
 desired=/catalogs

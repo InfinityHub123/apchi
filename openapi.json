@@ -314,6 +314,17 @@
       "ClusterStatus": {
         "description": "What delivery last reported for one cluster.",
         "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
           "cluster": {
             "title": "Cluster",
             "type": "string"
@@ -350,17 +361,6 @@
               }
             ],
             "title": "Phase"
-          },
-          "revision": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revision"
           },
           "step": {
             "anyOf": [
@@ -433,6 +433,17 @@
       },
       "Delivery": {
         "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
           "clusters": {
             "items": {
               "$ref": "#/components/schemas/ClusterStatus"
@@ -462,6 +473,7 @@
         },
         "required": [
           "main",
+          "change",
           "merged_at",
           "clusters"
         ],
@@ -2558,7 +2570,7 @@
     },
     "/api/v1/delivery": {
       "get": {
-        "description": "What delivery last reported for each cluster, against what `main` holds. A cluster\nwhose revision is still not `main` long after `merged_at` was never picked up by Argo CD,\nwhose own UI has the reason.",
+        "description": "What delivery last reported for each cluster, against the change `main` holds. A cluster\nwhose change is still not `main`'s long after `merged_at` was never picked up by Argo CD,\nwhose own UI has the reason.",
         "operationId": "delivery_api_v1_delivery_get",
         "responses": {
           "200": {
