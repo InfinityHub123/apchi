@@ -23,7 +23,7 @@ class Forgejo:
             timeout=30,
         )
 
-    async def _get(self, path: str, **params: Any) -> Any | None:
+    async def _get(self, path: str, /, **params: Any) -> Any | None:
         response = await self._http.get(f"{self._repo}{path}", params=params)
         if response.status_code == 404:
             return None
@@ -140,8 +140,28 @@ class Forgejo:
                 )
         return None
 
-    async def history(self, branch: str, limit: int) -> list[Commit]:
-        found = await self._get("/commits", sha=branch, limit=limit, stat="false") or []
+    async def history(self, branch: str, limit: int, path: str | None = None) -> list[Commit]:
+        return await self._commits(sha=branch, limit=limit, **({"path": path} if path else {}))
+
+    async def mainline(self, branch: str, limit: int) -> list[Commit]:
+        # Forgejo's API cannot follow only first parents, so walk them through the history.
+        found: dict[str, Commit] = {}
+        line: list[Commit] = []
+        sha, page = await self.head(branch), 1
+        while sha is not None and len(line) < limit:
+            if sha in found:
+                line.append(found[sha])
+                sha = found[sha].parents[0] if found[sha].parents else None
+                continue
+            more = await self._commits(sha=branch, limit=50, page=page)
+            if not more:
+                break
+            found |= {commit.sha: commit for commit in more}
+            page += 1
+        return line
+
+    async def _commits(self, **params: Any) -> list[Commit]:
+        found = await self._get("/commits", stat="false", files="false", **params) or []
         return [
             Commit(
                 sha=item["sha"],

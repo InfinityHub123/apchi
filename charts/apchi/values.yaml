@@ -93,7 +93,7 @@ git:
   existingSecret: ""
   existingSecretKey: token
   mainBranch: main
-  # Each change set is a merge request from a branch named <candidatePrefix>-<id>.
+  # Each change set is a merge request from a branch named <candidatePrefix>-<folder>-<id>.
   candidatePrefix: apchi-candidate
   # This client's chart folder in the repository, holding the values.yaml Apchi edits.
   folder: ""
