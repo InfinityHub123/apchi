@@ -63,6 +63,7 @@ echo "== The client's folder, as the platform's setup automation writes it"
 # The delivery chart, the official chart beside it, and values sized for kind.
 folder=$(mktemp -d)
 cp -r "$root/delivery/chart/." "$folder"
+mkdir -p "$folder/charts"
 helm pull trino --repo https://trinodb.github.io/charts --version "$chart_version" -d "$folder/charts"
 (cd "$root" && uv run python "$here/seed.py" "$folder") |
   forgejo curl -sf -X POST "$api/repos/apchi/configuration/contents" \
