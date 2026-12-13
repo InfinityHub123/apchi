@@ -17,19 +17,6 @@ metadata:
   name: {{ include "apchi.fullname" . }}
   labels: {{- include "apchi.labels" . | nindent 4 }}
 rules:
-  # The validation probe: a pod and the Secret it mounts, created, watched, read and deleted.
-  # Its log is the only place a Trino that refuses to start explains itself. `list` finds what
-  # an Apchi that crashed mid-validation left behind.
-  - apiGroups: [""]
-    resources: [pods, secrets]
-    verbs: [get, list, create, delete]
-  - apiGroups: [""]
-    resources: [pods/log]
-    verbs: [get]
-  # The coordinator's image and pull secrets, which the probe runs with.
-  - apiGroups: [apps]
-    resources: [deployments]
-    verbs: [get, list]
   # Delivery's status, and Apchi's own: the revisions it abandoned, and a halt.
   - apiGroups: [""]
     resources: [configmaps]

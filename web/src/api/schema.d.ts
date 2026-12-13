@@ -109,15 +109,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The Candidate's validation
-         * @description The verdict on the merge request's head, read from the Git provider.
+         * The Candidate's pipeline
+         * @description The pipeline of the Candidate's merge request, which validates it. `none` when there is
+         *     no merge request -- not applied yet, merged, or no changes -- or no pipeline yet.
          */
         get: operations["apply_status_api_v1_apply_get"];
         put?: never;
         /**
-         * Validate the Candidate and merge it
-         * @description Validates in the background; poll `GET /apply`. On success the merge request merges
-         *     into the main branch, and Argo CD delivers it.
+         * Open the Candidate's merge request, and merge it once its pipeline passes
+         * @description Opening the merge request starts its pipeline, which validates it; the Git provider
+         *     merges it when that passes, and Argo CD delivers it. After a failed pipeline, Apply opens a
+         *     new merge request, so the pipeline runs again. Poll `GET /apply`.
          */
         post: operations["apply_api_v1_apply_post"];
         delete?: never;
@@ -517,25 +519,17 @@ export interface components {
              * @default
              */
             description: string;
-            /**
-             * Failures
-             * @default []
-             */
-            failures: components["schemas"]["Failure"][];
             /** Head */
             head: string | null;
             /** Merge Request */
             merge_request: string | null;
+            /** Pipeline */
+            pipeline?: string | null;
             /**
              * State
              * @enum {string}
              */
             state: "none" | "pending" | "success" | "failure";
-            /**
-             * Warnings
-             * @default []
-             */
-            warnings: components["schemas"]["Failure"][];
         };
         /**
          * AuthMode
@@ -676,16 +670,6 @@ export interface components {
             main: string;
             /** Merged At */
             merged_at: string;
-        };
-        /**
-         * Failure
-         * @description One reason a configuration should not be applied, named well enough to fix.
-         */
-        Failure: {
-            /** File */
-            file?: string | null;
-            /** Reason */
-            reason: string;
         };
         /** Grant */
         Grant: {

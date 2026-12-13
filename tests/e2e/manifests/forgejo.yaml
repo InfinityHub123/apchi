@@ -17,6 +17,8 @@ spec:
             - {name: FORGEJO__security__INSTALL_LOCK, value: "true"}
             - {name: FORGEJO__database__DB_TYPE, value: sqlite3}
             - {name: FORGEJO__server__ROOT_URL, value: "http://forgejo.e2e:3000/"}
+            # The configuration repository's pipeline runs on Forgejo Actions.
+            - {name: FORGEJO__actions__ENABLED, value: "true"}
           ports:
             - containerPort: 3000
           readinessProbe:

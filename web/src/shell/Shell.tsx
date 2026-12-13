@@ -158,8 +158,8 @@ function CandidateBar() {
           Applying
         </Pill>
         <span className="sm">
-          Validating {plural(changes, "change")} on a throwaway Trino, then merging. Edits wait
-          until it finishes.
+          Validating {plural(changes, "change")} on a throwaway Trino in the merge request's
+          pipeline; it merges once that passes.
         </span>
         <Link className="btn" to="/review" style={{ marginLeft: "auto" }}>
           Follow it

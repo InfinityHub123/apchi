@@ -1,120 +1,103 @@
-"""Apply: the merge request's files on a probe, then merged only if Trino accepts them."""
+"""Apply: opening the Candidate's merge request starts its pipeline, and the Git provider merges
+it once that passes, never before. A failed pipeline runs again at the next Apply."""
+
+import asyncio
 
 from httpx import AsyncClient
 
 from app.config import Settings
-from app.pipeline.validation import layout, missing
-from tests.conftest import FakeKubernetes, applied, finished, repo_for
+from app.pipeline.watch import CONTROL
+from tests.conftest import FakeKubernetes, check, repo_for, until_moved
 
 API = "/api/v1"
 
 
-async def test_a_configuration_trino_accepts_merges(
-    applying_client: AsyncClient, settings: Settings
+async def _opened(client: AsyncClient) -> str:
+    """Apply with no pipeline running here: the merge request opens, and Apply waits for a
+    pipeline that never starts. Returns the head it opened on."""
+    response = await client.post(f"{API}/apply")
+    assert response.status_code == 409 and "has not started" in response.text, response.text
+    head: str = (await client.get(f"{API}/apply")).json()["head"]
+    return head
+
+
+async def test_edits_open_no_merge_request_until_apply(client: AsyncClient) -> None:
+    await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
+    assert (await client.get(f"{API}/apply")).json()["merge_request"] is None
+
+    await _opened(client)
+
+    assert (await client.get(f"{API}/apply")).json()["merge_request"] is not None
+
+
+async def test_a_passing_pipeline_merges_the_candidate(
+    client: AsyncClient, settings: Settings
 ) -> None:
-    await applying_client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
+    repo = repo_for(settings)
+    await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
+    (before,) = await repo.git.history(repo.main, 1)
+    head = await _opened(client)
 
-    verdict = await applied(applying_client)
+    check(settings, head, "success")
+    assert (await client.post(f"{API}/apply")).status_code == 202
 
-    assert verdict["state"] == "success", verdict
-    files = (await repo_for(settings).load(settings.git_main_branch)).files
-    assert files["catalogs/scratch.properties"] == "connector.name=memory\n"
-    assert (await applying_client.get(f"{API}/review")).json()["changes"] == []
+    await until_moved(repo, before.sha)
+    main = (await repo.load(repo.main)).files
+    assert main["catalogs/scratch.properties"] == "connector.name=memory\n"
+    assert (await client.get(f"{API}/apply")).json()["state"] == "none"
+    assert (await client.get(f"{API}/review")).json()["changes"] == []
 
 
-async def test_a_catalog_trino_refuses_fails_and_nothing_merges(
-    applying_client: AsyncClient, settings: Settings, fake_kubernetes: FakeKubernetes
+async def test_nothing_merges_before_its_pipeline_finishes(
+    client: AsyncClient, settings: Settings
 ) -> None:
-    body = {"connector": "memory", "properties": {"memory.max-data-per-nodee": "1GB"}}
-    await applying_client.put(f"{API}/catalogs/scratch", json=body)
+    repo = repo_for(settings)
+    await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
+    (before,) = await repo.git.history(repo.main, 1)
+    head = await _opened(client)
 
-    verdict = await applied(applying_client)
+    check(settings, head, "pending")
+    assert (await client.post(f"{API}/apply")).status_code == 202
+    # Pressed again while it runs.
+    assert (await client.post(f"{API}/apply")).status_code == 202
+    await asyncio.sleep(3)
 
-    assert verdict["state"] == "failure"
-    (failure,) = verdict["failures"]
-    assert failure["file"] == "catalogs/scratch.properties"
-    assert "memory.max-data-per-nodee" in failure["reason"]
-    main = (await repo_for(settings).load(settings.git_main_branch)).files
-    assert "catalogs/scratch.properties" not in main
-    # The probe and its Secret are gone.
-    assert fake_kubernetes.pods == {} and fake_kubernetes.secrets == {}
+    assert (await client.get(f"{API}/apply")).json()["state"] == "pending"
+    assert (await repo.git.history(repo.main, 1))[0].sha == before.sha
 
 
-async def test_a_catalog_the_probe_cannot_reach_is_a_warning(
-    applying_client: AsyncClient,
+async def test_after_a_failed_pipeline_apply_runs_it_again(
+    client: AsyncClient, settings: Settings
 ) -> None:
-    body = {
-        "connector": "postgresql",
-        "properties": {
-            "connection-url": "jdbc:postgresql://nowhere.invalid:5432/x",
-            "connection-user": "u",
-            "connection-password": "p",
-        },
-    }
-    await applying_client.put(f"{API}/catalogs/finance", json=body)
+    """A database that was briefly down needs no change: Apply opens a new merge request,
+    whose pipeline runs on the same commit."""
+    repo = repo_for(settings)
+    await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
+    (before,) = await repo.git.history(repo.main, 1)
+    head = await _opened(client)
+    # A pipeline posts its check as it starts, and again as it ends.
+    check(settings, head, "pending")
+    check(settings, head, "failure")
+    failed = (await client.get(f"{API}/apply")).json()
+    assert failed["state"] == "failure" and failed["pipeline"] == "https://ci.invalid/1"
+    await asyncio.sleep(1)
 
-    verdict = await applied(applying_client)
+    # The failure is the earlier request's: the new one waits for a pipeline of its own.
+    assert await _opened(client) == head
+    again = (await client.get(f"{API}/apply")).json()
+    assert again["merge_request"] != failed["merge_request"]
+    assert again["state"] == "none"
+    assert (await repo.git.history(repo.main, 1))[0].sha == before.sha
 
-    assert verdict["state"] == "success", verdict
-    assert [w["file"] for w in verdict["warnings"]] == ["catalogs/finance.properties"]
 
-
-async def test_a_probe_that_will_not_start_names_the_file_trino_refused(
-    applying_client: AsyncClient, fake_kubernetes: FakeKubernetes
+async def test_apply_is_refused_with_nothing_to_apply_or_while_halted(
+    client: AsyncClient, fake_kubernetes: FakeKubernetes
 ) -> None:
-    await applying_client.put(f"{API}/admin/server/log", json={"properties": {"io.trino": "LOUD"}})
-    fake_kubernetes.pod_problem = "CrashLoopBackOff: back-off"
-    fake_kubernetes.pod_log = (
-        "ERROR main io.trino.server.Server Invalid log level in /etc/trino/log.properties\n"
-    )
+    assert (await client.post(f"{API}/apply")).status_code == 409
 
-    verdict = await applied(applying_client)
+    await client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
+    fake_kubernetes.config_maps[CONTROL] = {"halted": "the revert failed too"}
 
-    (failure,) = verdict["failures"]
-    assert failure["file"] == "server/log.properties"
-    assert "Invalid log level" in failure["reason"]
-
-
-def test_a_file_naming_a_certificate_the_configuration_lacks_fails_before_the_probe() -> None:
-    files = {"catalogs/pg.properties": "sslcert=/etc/trino/certificates/gone.pem\n"}
-    (failure,) = missing(files)
-    assert failure.file == "catalogs/pg.properties"
-    assert "/etc/trino/certificates/gone.pem" in failure.reason
-
-
-def test_the_probe_reads_every_file_where_delivery_puts_it() -> None:
-    placed = layout(
-        {
-            "server/config.properties": "a=1\nb=1\n",
-            "server/worker.properties": "b=2\n",
-            "server/coordinator.properties": "c=3\n",
-            "server/log.properties": "io.trino=INFO\n",
-            "access-control/rules.json": "{}",
-            "certificate-mapping/user-mapping.json": "{}",
-            "raw/x": "y",
-            "catalogs/pg.properties": "connector.name=postgresql\n",
-        }
-    )
-
-    config = placed["/etc/trino/config.properties"]
-    assert "a=1\nb=2\nc=3\n" in config
-    assert "catalog.management=dynamic\n" in config
-    assert "insecure.user-mapping.file=/etc/trino/certificate-mapping/user-mapping.json" in config
-    assert (
-        "security.config-file=/etc/trino/access-control/rules.json"
-        in (placed["/etc/trino/access-control.properties"])
-    )
-    assert placed["/etc/trino/raw/x"] == "y"
-    assert placed["/etc/trino/log.properties"] == "io.trino=INFO\n"
-    assert not any("catalogs" in path for path in placed)
-
-
-async def test_edits_wait_while_an_apply_runs(applying_client: AsyncClient) -> None:
-    """What merges is what was validated."""
-    await applying_client.put(f"{API}/catalogs/scratch", json={"connector": "memory"})
-    await applying_client.post(f"{API}/apply")
-
-    response = await applying_client.put(f"{API}/catalogs/other", json={"connector": "memory"})
-
+    response = await client.post(f"{API}/apply")
     assert response.status_code == 409
-    await finished(applying_client)
+    assert "the revert failed too" in response.text

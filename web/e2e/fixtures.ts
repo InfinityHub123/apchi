@@ -64,7 +64,8 @@ export const DEFAULTS: Stubs = {
   "POST /api/v1/auth/logout": null,
   "GET /api/v1/delivery": DELIVERY,
   "GET /api/v1/review": REVIEW,
-  "GET /api/v1/apply": { merge_request: REVIEW.merge_request, head: "c0ffee", state: "none", description: "", failures: [], warnings: [] },
+  // Edits open no merge request: Apply does.
+  "GET /api/v1/apply": { merge_request: null, head: null, state: "none", description: "", pipeline: null },
   "GET /api/v1/history": HISTORY,
   "POST /api/v1/candidate/reset": null,
   "GET /api/v1/catalogs": CATALOGS,

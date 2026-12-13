@@ -2,7 +2,7 @@
 
 Apchi is a management layer over a Trino deployment's configuration. People edit
 the configuration through Apchi's Web UI and REST API; Apchi keeps the files in Git and their
-secrets in Vault, validates every change against a real Trino before it merges, and the
+secrets in Vault, every change is validated against a real Trino before it merges, and the
 platform's delivery puts each merged change on the clusters. Apchi owns what Trino is
 configured to do; the platform owns how that reaches the clusters.
 
@@ -78,15 +78,17 @@ Any file an Admin's properties refer to, delivered as written and secret in its 
 ### Changing it
 
 **Candidate**:
-The configuration being edited: one merge request into the main branch, from a branch of its
-own. With no open merge request, the Candidate is the main branch and has no changes.
+The configuration being edited: a branch of its own, off the main branch. With no such branch,
+the Candidate is the main branch and has no changes.
 
 **Apply**:
-Validating the Candidate and, if it passes, merging it. Edits are refused while one runs.
+Opening the Candidate's merge request, whose pipeline Validates it, and asking the Git provider
+to merge it once that passes. After a failed Validation, the next Apply runs it again.
 
 **Validation**:
-Running the Candidate's exact files on a throwaway coordinator in the clusters' namespace, with
-the secrets resolved, creating every catalog on it and asking each to connect.
+Running a merge request's configuration on a throwaway coordinator, with the secrets resolved
+and the image the values name, creating every catalog on it and asking each to connect. The
+merge request's pipeline runs it, for Apchi's merge requests and an admin's alike.
 _Avoid_: dry run
 
 **Review**:
@@ -135,7 +137,8 @@ it, because two failures in a row mean the cause is not the configuration.
 
 - A **Configuration Repository** holds one **Section** per kind of file; a **Secret Reference**
   stands wherever a secret goes.
-- A **Candidate** is one merge request; an **Apply** **Validates** it and merges it.
+- An **Apply** opens the **Candidate**'s merge request, whose pipeline **Validates** it, and
+  merges it once that passes.
 - Each merge is **Synced** by every **Cluster** in turn, under the **Lock**.
 - A failed **Sync** of the main branch's head causes a **Revert**, which makes that commit
   **Abandoned**; a failed **Revert** causes a **Halt**.

@@ -6,7 +6,8 @@ status: accepted
 
 Apchi stops storing configuration and stops applying it. Each client's configuration is a folder
 in a Git repository: a Helm chart wrapping the official Trino chart, whose `values.yaml` Apchi
-edits. Each change is a merge request, validated in the Trino namespace before it merges. Argo
+edits. Each change is a merge request, which its pipeline validates on a real Trino before it
+merges. Argo
 CD renders the folder with the Argo CD Vault Plugin's Helm plugin and applies `main` to the
 clusters, and a failed sync makes Apchi revert the merge. Secret values live in Vault, and the
 values hold only references to them. MongoDB goes.
@@ -46,19 +47,21 @@ An unchanged secret keeps its version, so every commit names exactly the values 
 
 1. An Operator or Admin edits in Apchi. Apchi checks the edit, writes new secret values to
    Vault, and commits the values to the one candidate branch.
-2. On Apply, Apchi runs the validation pod in the Trino namespace with the merge request's
-   configuration, the placeholders resolved from Vault, and the running Trino's image. It reaches
-   the real databases, so a wrong password or host fails here. The result is the merge
-   request's commit status.
-3. On success, Apchi merges, pinned to the commit it validated.
+2. On Apply, Apchi opens the branch's merge request. Its pipeline -- like that of an admin's merge
+   request made by hand -- validates it: a job in a validation namespace runs the client
+   folder's configuration on a throwaway Trino, with the image the values name and the
+   placeholders resolved from Vault. It reaches the real databases, so a wrong password or host
+   fails here.
+3. Apchi has the Git provider merge the merge request once its pipeline passes, pinned to the
+   commit it validated. After a failure, the next Apply runs the pipeline again.
 4. Argo CD renders each cluster's Application on the folder and syncs them one at a time.
 5. Delivery reports each cluster's outcome in the Trino namespace. On a failure Apchi reverts the
    merge, and Argo CD syncs the revert like any other change.
 
 ## The rules
 
-1. **One open merge request per client.** Two merge requests validated against the same `main`
-   were never validated together (ADR-0002).
+1. **One candidate branch per client.** Two changes validated against the same `main` were never
+   validated together (ADR-0002).
 2. **Argo CD does not retry a failed sync.** A retry would re-apply what Apchi is about to
    revert.
 3. **Delivery makes a cluster match the commit. It never replays a diff.** A revert is then an
@@ -97,7 +100,11 @@ An unchanged secret keeps its version, so every commit names exactly the values 
 ## The choices inside it
 
 - **GitLab is the target, and Forgejo is supported too**, through one small interface.
-- **Apchi runs the validation, not CI.** It already has the validation pod and the Vault access.
+- **CI runs the validation, not Apchi.** A merge request an admin makes by hand -- an image
+  upgrade above all, which is exactly when a property disappears -- is validated like Apchi's,
+  and the Git provider merges only what passed. The runner needs rights only in its own namespace and
+  logs in to Vault with its job's ID token; one region's runners validate for every region,
+  since all reach the same databases. Apchi keeps no probe and no merge.
 - **Sign-in needs no storage.** `none`, a static password, or OIDC, with a signed-cookie
   session.
 
@@ -114,12 +121,16 @@ An unchanged secret keeps its version, so every commit names exactly the values 
   reaching the cluster goes through the tool the platform operates.
 - **The Jobs run Apchi's engine.** Two roles for Apchi with two lifecycles on one version.
 - **Validate in a PreSync hook.** That validates after the merge.
+- **Apchi runs the probe in its own namespace.** Apchi already had the pod and the Vault access,
+  but an admin's hand edit -- an image upgrade -- would reach `main` unvalidated, and the gate
+  would be Apchi's to keep. Chosen first, and replaced when the platform's runners turned out to
+  run inside the clusters.
 - **Keep MongoDB and use Git only as an export.** It leaves the database the platform does not
   want to run.
 
 ## Consequences
 
-- An admin's hand edit to `main` is delivered without validation; a failed sync of it is reverted
+- An admin's commit pushed straight to `main` is delivered without validation; a failed sync of it is reverted
   like any other. An admin's edit to Apchi's keys simply shows in Apchi.
 - The audit trail is Git's history: each commit names the person who made the change.
 - A secret changed directly in Vault does nothing until it is changed through Apchi. Vault must

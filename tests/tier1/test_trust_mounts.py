@@ -12,18 +12,23 @@ from app.config import (
     TRUSTSTORE_DIR,
     TRUSTSTORE_PATH,
     MountedFile,
-    Settings,
     Truststore,
+    ValidationSettings,
 )
 from app.pipeline.validation import manifest
 
-SPEC = {"containers": [{"name": "trino-coordinator", "image": "trinodb/trino:484"}]}
 BUNDLE = MountedFile(config_map="trusted-ca", key="ca-bundle.crt")
 STORE = Truststore(secret="truststore", key="cacerts")
 
 
 def _probe(**settings: Any) -> dict[str, Any]:
-    return manifest("probe", SPEC, {"/etc/trino/config.properties": ""}, Settings(**settings))
+    return manifest(
+        "probe",
+        "trinodb/trino:484",
+        [],
+        {"/etc/trino/config.properties": ""},
+        ValidationSettings(**settings),
+    )
 
 
 def test_nothing_is_mounted_when_nothing_is_configured() -> None:
@@ -34,7 +39,7 @@ def test_nothing_is_mounted_when_nothing_is_configured() -> None:
 
 def test_the_ca_bundle_is_one_file_at_the_system_path() -> None:
     """A single file, so the rest of /etc/pki/tls/certs -- the image's hash links -- stays."""
-    spec = _probe(validation_ca_bundle=BUNDLE)["spec"]
+    spec = _probe(ca_bundle=BUNDLE)["spec"]
 
     assert {
         "name": "ca-bundle",
@@ -50,7 +55,7 @@ def test_the_ca_bundle_is_one_file_at_the_system_path() -> None:
 
 def test_the_truststore_is_mounted_and_the_jvm_pointed_at_it() -> None:
     """Java reads only its own store, so a mounted one is used only because the JVM is told."""
-    container = _probe(validation_java_truststore=STORE)["spec"]["containers"][0]
+    container = _probe(java_truststore=STORE)["spec"]["containers"][0]
 
     assert {"name": "truststore", "mountPath": TRUSTSTORE_DIR} in container["volumeMounts"]
     assert {
@@ -61,7 +66,7 @@ def test_the_truststore_is_mounted_and_the_jvm_pointed_at_it() -> None:
 
 def test_a_truststore_password_comes_from_its_secret_and_never_appears() -> None:
     store = STORE.model_copy(update={"password_secret": "truststore-pw", "password_key": "pw"})
-    container = _probe(validation_java_truststore=store)["spec"]["containers"][0]
+    container = _probe(java_truststore=store)["spec"]["containers"][0]
     env = {e["name"]: e for e in container["env"]}
 
     assert env["TRUSTSTORE_PASSWORD"]["valueFrom"] == {

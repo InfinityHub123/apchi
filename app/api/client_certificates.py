@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Query, UploadFile, status
 
-from app.api.deps import OperatorMutationAllowed, RepoDep, SettingsDep
+from app.api.deps import RepoDep, SettingsDep
 from app.api.edit import commit
 from app.api.errors import Conflict, NotFound, UnprocessablePayload
 from app.sections import client_certificates as certificates
@@ -42,7 +42,6 @@ async def list_certificates(
     "/{name}",
     response_model=ClientCertificate,
     summary="Upload a certificate and its key as a ZIP",
-    dependencies=[OperatorMutationAllowed],
 )
 async def put_certificate(
     name: CertificateName,
@@ -71,7 +70,6 @@ async def put_certificate(
     "/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Remove a client certificate",
-    dependencies=[OperatorMutationAllowed],
 )
 async def delete_certificate(name: CertificateName, repo: RepoDep, settings: SettingsDep) -> None:
     candidate = await repo.load()

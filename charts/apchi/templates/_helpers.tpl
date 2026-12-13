@@ -56,17 +56,6 @@ group that makes it readable is the one OpenShift gives the pod at admission.
 {{- if or $s.existingSecret $s.configMap -}}true{{- end -}}
 {{- end -}}
 
-{{- define "apchi.hasTruststore" -}}
-{{- $s := .Values.javaTruststore -}}
-{{- if and $s.existingSecret $s.configMap -}}
-{{- fail "javaTruststore: set existingSecret or configMap, not both" -}}
-{{- end -}}
-{{- if and $s.password.existingSecret (not $s.password.key) -}}
-{{- fail "javaTruststore.password: key is required with existingSecret" -}}
-{{- end -}}
-{{- if or $s.existingSecret $s.configMap -}}true{{- end -}}
-{{- end -}}
-
 {{/* One key of a ConfigMap or a Secret, under a fixed filename. */}}
 {{- define "apchi.trustVolumeSource" -}}
 {{- if .source.existingSecret -}}
@@ -82,61 +71,21 @@ configMap:
 {{- end -}}
 {{- end -}}
 
-{{/* Called with (dict "root" $ "java" <bool>): the truststore only for pods that run Java. */}}
 {{- define "apchi.trustVolumes" -}}
-{{- $root := .root -}}
-{{- if include "apchi.hasCaBundle" $root }}
+{{- if include "apchi.hasCaBundle" . }}
 - name: ca-bundle
-  {{- include "apchi.trustVolumeSource" (dict "source" $root.Values.caBundle "path" "ca-bundle.crt") | nindent 2 }}
-{{- end }}
-{{- if and .java (include "apchi.hasTruststore" $root) }}
-- name: java-truststore
-  {{- include "apchi.trustVolumeSource" (dict "source" $root.Values.javaTruststore "path" "cacerts") | nindent 2 }}
+  {{- include "apchi.trustVolumeSource" (dict "source" .Values.caBundle "path" "ca-bundle.crt") | nindent 2 }}
 {{- end }}
 {{- end -}}
 
-{{/*
-The bundle as one file, at the path RHEL-based images read their system trust from -- which
-replaces the image's own bundle there rather than adding to it. In trinodb/trino that path is a
-symlink to /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem, and the kubelet mounts onto the
-target: both paths then hold this bundle, though `ls` still shows the link. Measured. The truststore as a
-directory, so a changed Secret or ConfigMap is projected into the pod without recreating it;
-Java still reads it only at startup.
-*/}}
+{{/* The bundle as one file, at the path RHEL-based images read their system trust from. */}}
 {{- define "apchi.trustMounts" -}}
-{{- $root := .root -}}
-{{- if include "apchi.hasCaBundle" $root }}
+{{- if include "apchi.hasCaBundle" . }}
 - name: ca-bundle
   mountPath: /etc/pki/tls/certs/ca-bundle.crt
   subPath: ca-bundle.crt
   readOnly: true
 {{- end }}
-{{- if and .java (include "apchi.hasTruststore" $root) }}
-- name: java-truststore
-  mountPath: /etc/pki/java/truststore
-  readOnly: true
-{{- end }}
-{{- end -}}
-
-{{/* The same two, as the JSON settings Apchi builds its Validation pod from. */}}
-{{- define "apchi.validationCaBundle" -}}
-{{- $s := .Values.caBundle -}}
-{{- if $s.existingSecret -}}
-{{- dict "secret" $s.existingSecret "key" $s.key | toJson -}}
-{{- else -}}
-{{- dict "config_map" $s.configMap "key" $s.key | toJson -}}
-{{- end -}}
-{{- end -}}
-
-{{- define "apchi.validationTruststore" -}}
-{{- $s := .Values.javaTruststore -}}
-{{- $d := ternary (dict "secret" $s.existingSecret) (dict "config_map" $s.configMap) (ne $s.existingSecret "") -}}
-{{- $_ := set $d "key" $s.key -}}
-{{- if $s.password.existingSecret -}}
-{{- $_ := set $d "password_secret" $s.password.existingSecret -}}
-{{- $_ := set $d "password_key" $s.password.key -}}
-{{- end -}}
-{{- $d | toJson -}}
 {{- end -}}
 
 {{- define "apchi.exposeKind" -}}

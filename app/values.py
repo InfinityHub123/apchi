@@ -268,3 +268,25 @@ def stamp(doc: CommentedMap, change: str) -> None:
 def change_of(text: str) -> str | None:
     found = _get(load(text), CHANGE)
     return None if found is None else str(found)
+
+
+def image(doc: CommentedMap) -> str | None:
+    """The Trino image the values run, as the official chart composes it. None when neither its
+    tag nor its digest is pinned: the chart would fall back to its own version, which the
+    values do not say."""
+    found = _get(doc, ("trino", "image")) or {}
+    repository = str(found.get("repository") or "trinodb/trino")
+    if found.get("useRepositoryAsSoleImageReference"):
+        return repository
+    if registry := found.get("registry"):
+        repository = f"{registry}/{repository}"
+    if digest := found.get("digest"):
+        return f"{repository}@{digest}"
+    return f"{repository}:{tag}" if (tag := found.get("tag")) else None
+
+
+def pull_secrets(doc: CommentedMap) -> list[dict[str, str]]:
+    """The image pull secrets the values name."""
+    return [
+        {"name": str(entry["name"])} for entry in _get(doc, ("trino", "imagePullSecrets")) or []
+    ]
