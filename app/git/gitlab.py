@@ -27,7 +27,7 @@ class GitLab:
             timeout=30,
         )
 
-    async def _get(self, path: str, **params: Any) -> Any | None:
+    async def _get(self, path: str, /, **params: Any) -> Any | None:
         response = await self._http.get(f"{self._project}{path}", params=params)
         if response.status_code == 404:
             return None
@@ -157,8 +157,16 @@ class GitLab:
                 )
         return None
 
-    async def history(self, branch: str, limit: int) -> list[Commit]:
-        found = await self._get("/repository/commits", ref_name=branch, per_page=limit) or []
+    async def history(self, branch: str, limit: int, path: str | None = None) -> list[Commit]:
+        return await self._commits(
+            ref_name=branch, per_page=limit, **({"path": path} if path else {})
+        )
+
+    async def mainline(self, branch: str, limit: int) -> list[Commit]:
+        return await self._commits(ref_name=branch, per_page=limit, first_parent="true")
+
+    async def _commits(self, **params: Any) -> list[Commit]:
+        found = await self._get("/repository/commits", **params) or []
         return [
             Commit(
                 sha=item["id"],

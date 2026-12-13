@@ -30,7 +30,7 @@ the `apchi-delivery` ServiceAccount and Role the delivery package's Jobs run as.
 |---|---|---|
 | `git.folder` | `""` | This client's chart folder in the repository, holding the `values.yaml` Apchi edits |
 | `git.mainBranch` | `main` | What the clusters run |
-| `git.candidatePrefix` | `apchi-candidate` | How a change set's branch is named |
+| `git.candidatePrefix` | `apchi-candidate` | How a change set's branch starts, followed by `git.folder` |
 | `trinoUser` | `apchi` | The Trino user delivery's Jobs run as; the delivery package's `trinoUser` |
 | `auth.mode` | `none` | `none` (every caller is an Admin), `password`, or `sso` |
 | `auth.password.*` | | The static password, from a Secret, for `password` mode |

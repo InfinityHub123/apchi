@@ -42,6 +42,7 @@ class HistoryEntry(BaseModel):
 
 
 class Delivery(BaseModel):
+    #: The commit on `main` that last changed this client's configuration.
     main: str
     #: The change id at `main`, which each cluster's `change` is compared with.
     change: str | None
@@ -114,13 +115,17 @@ async def apply_status(repo: RepoDep, applier: ApplierDep) -> ApplyStatus:
     )
 
 
-@router.get("/history", response_model=list[HistoryEntry], summary="What was applied, newest first")
+@router.get(
+    "/history",
+    response_model=list[HistoryEntry],
+    summary="The changes to this configuration, newest first",
+)
 async def history(
     repo: RepoDep, limit: int = Query(default=50, ge=1, le=200)
 ) -> list[HistoryEntry]:
     return [
         HistoryEntry(sha=c.sha, message=c.message, author=c.author, date=c.date)
-        for c in await repo.git.history(repo.main, limit)
+        for c in await repo.history(limit)
     ]
 
 
@@ -129,10 +134,10 @@ async def delivery(repo: RepoDep, watcher: WatcherDep) -> Delivery:
     """What delivery last reported for each cluster, against the change `main` holds. A cluster
     whose change is still not `main`'s long after `merged_at` was never picked up by Argo CD,
     whose own UI has the reason."""
-    (head,) = await repo.git.history(repo.main, 1)
+    head = await repo.last_change() or (await repo.git.history(repo.main, 1))[0]
     return Delivery(
         main=head.sha,
-        change=await repo.change_at(head.sha),
+        change=await repo.change_at(repo.main),
         merged_at=head.date,
         halted=await watcher.halted(),
         clusters=await watcher.statuses(),
