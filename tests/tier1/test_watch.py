@@ -6,7 +6,7 @@ from httpx import AsyncClient
 from app.config import Settings
 from app.pipeline.watch import CONTROL, Watcher
 from app.repo import REVERT_PREFIX, Repo
-from tests.conftest import FakeKubernetes, merged, repo_for
+from tests.conftest import DOC, FakeKubernetes, merged, repo_for
 
 API = "/api/v1"
 
@@ -38,8 +38,8 @@ def _report(kubernetes: FakeKubernetes, cluster: str, change: str, phase: str) -
 async def test_a_failed_sync_of_mains_head_is_reverted_and_abandoned(
     settings: Settings, repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
 ) -> None:
-    await merged(settings, repo, {"raw/a": "1"})
-    head = await merged(settings, repo, {"raw/a": "2"})
+    await merged(settings, repo, {DOC: "1"})
+    head = await merged(settings, repo, {DOC: "2"})
     sha = await _head(repo)
     _report(fake_kubernetes, "a", head, "failed")
     _report(fake_kubernetes, "b", head, "waiting")
@@ -49,7 +49,7 @@ async def test_a_failed_sync_of_mains_head_is_reverted_and_abandoned(
     reverted = (await repo.git.history(repo.main, 1))[0]
     assert reverted.message.startswith(f"{REVERT_PREFIX}{sha[:12]}")
     assert "a: failed at verify" in reverted.message
-    assert (await repo.load(repo.main)).files["raw/a"] == "1"
+    assert (await repo.load(repo.main)).files[DOC] == "1"
     # A sync of the reverted commit still waiting for the lock must not roll it out.
     assert fake_kubernetes.config_maps[CONTROL]["abandoned"].split() == [head]
 
@@ -57,8 +57,8 @@ async def test_a_failed_sync_of_mains_head_is_reverted_and_abandoned(
 async def test_a_failure_of_an_older_change_changes_nothing(
     settings: Settings, repo: Repo, watcher: Watcher, fake_kubernetes: FakeKubernetes
 ) -> None:
-    older = await merged(settings, repo, {"raw/a": "1"})
-    await merged(settings, repo, {"raw/a": "2"})
+    older = await merged(settings, repo, {DOC: "1"})
+    await merged(settings, repo, {DOC: "2"})
     sha = await _head(repo)
     _report(fake_kubernetes, "a", older, "failed")
 
@@ -74,8 +74,8 @@ async def test_a_failed_revert_halts_until_an_admin_clears_it(
     watcher: Watcher,
     fake_kubernetes: FakeKubernetes,
 ) -> None:
-    await merged(settings, repo, {"raw/a": "1"})
-    head = await merged(settings, repo, {"raw/a": "2"})
+    await merged(settings, repo, {DOC: "1"})
+    head = await merged(settings, repo, {DOC: "2"})
     _report(fake_kubernetes, "a", head, "failed")
     await watcher.once()
     revert = await _head(repo)
@@ -98,7 +98,7 @@ async def test_a_failed_revert_halts_until_an_admin_clears_it(
 async def test_delivery_shows_each_cluster_with_its_logs_redacted(
     settings: Settings, client: AsyncClient, repo: Repo, fake_kubernetes: FakeKubernetes
 ) -> None:
-    head = await merged(settings, repo, {"raw/a": "1"})
+    head = await merged(settings, repo, {DOC: "1"})
     _report(fake_kubernetes, "trino", head, "failed")
 
     delivery = (await client.get(f"{API}/delivery")).json()

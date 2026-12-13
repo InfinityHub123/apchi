@@ -32,8 +32,11 @@ There is no migration: nobody runs the earlier design.
   `clusters` is a list of names.
 - The API speaks Trino's formats: `PUT /catalogs/{name}`, `GET`/`PUT /permissions`,
   `PUT /resource-groups` and `PUT /certificate-mapping` with Trino's JSON,
-  `PUT /client-certificates/{name}`, `PUT /admin/server/{file}`, `PUT /admin/files/{name}`.
-  `POST /apply` validates and merges; `GET /delivery` reports each cluster.
+  `PUT /client-certificates/{name}`. `POST /apply` validates and merges; `GET /delivery`
+  reports each cluster.
+- Trino's server configuration and Raw Files are edited in `values.yaml` by hand, in a merge
+  request the pipeline validates: `/admin/server/{file}` and `/admin/files` are gone. Apchi
+  reads them and never writes them, and a Raw File is no longer put in Vault whole.
 - The merge request's pipeline validates every change, an admin's included, and Apply has the
   Git provider merge it once that passes (`delivery/gitlab-ci.yml`, `python -m app.validate`).
   Edits open no merge request; Apply opens it, and after a failed pipeline the next Apply runs

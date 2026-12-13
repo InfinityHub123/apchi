@@ -15,7 +15,8 @@ A member of the staff that runs Trino for its users. Edits every Section but the
 
 **Admin**:
 A member of the team that operates the underlying platform. Can do everything an Operator can,
-and owns the Server Configuration, Raw Files, whether Grants are enforced, and clearing a Halt.
+and owns the Server Configuration and Raw Files, which they edit in Git, whether Grants are
+enforced, and clearing a Halt.
 
 **End User**:
 A person or application issuing queries to Trino. Never an Apchi user; only ever the subject
@@ -70,10 +71,10 @@ How the subject of a certificate a client signs in with becomes a Trino Identity
 
 **Server Configuration**:
 Trino's own properties files: `config.properties` for every node or one role, and the node,
-log and event listener properties. An Admin's.
+log and event listener properties. An Admin's, edited in Git.
 
 **Raw File**:
-Any file an Admin's properties refer to, delivered as written and secret in its entirety.
+Any file an Admin's properties refer to, delivered as written. An Admin's, edited in Git.
 
 ### Changing it
 

@@ -6,7 +6,7 @@ import pytest
 from app.api.errors import Conflict, UnprocessablePayload
 from app.config import Settings
 from app.repo import REVERT_PREFIX, Repo
-from tests.conftest import VAULT_TOKEN, merged, repo_for
+from tests.conftest import DOC, VAULT_TOKEN, merged, repo_for
 
 CATALOG = "catalogs/pg.properties"
 PG = (
@@ -49,23 +49,17 @@ async def test_an_unchanged_secret_keeps_its_version(repo: Repo) -> None:
     assert rotated.endswith("#value#2>")
 
 
-async def test_a_raw_file_and_a_key_are_secret_whole(repo: Repo) -> None:
-    await repo.save(
-        await repo.load(),
-        {"raw/rules.json": "{}", "certificates/c.pem": "PEM", "certificates/c.key": "KEY"},
-    )
+async def test_a_private_key_is_secret_whole(repo: Repo) -> None:
+    await repo.save(await repo.load(), {"certificates/c.pem": "PEM", "certificates/c.key": "KEY"})
 
-    stored = await _stored(repo)
-    assert stored["raw/rules.json"].startswith("<path:")
-    assert stored["certificates/c.key"].startswith("<path:")
-    files = (await repo.load()).files
-    assert (files["raw/rules.json"], files["certificates/c.key"]) == ("{}", "KEY")
+    assert (await _stored(repo))["certificates/c.key"].startswith("<path:")
+    assert (await repo.load()).files["certificates/c.key"] == "KEY"
 
 
 @pytest.mark.parametrize("content", ["x=<path:secret/data/other#value#1>\n", "x={{ .Values }}\n"])
 async def test_what_delivery_would_interpret_is_refused(repo: Repo, content: str) -> None:
     with pytest.raises(UnprocessablePayload):
-        await repo.save(await repo.load(), {"server/config.properties": content})
+        await repo.save(await repo.load(), {CATALOG: content})
 
 
 async def test_a_stale_read_cannot_overwrite_a_newer_change(repo: Repo) -> None:
@@ -78,9 +72,9 @@ async def test_a_stale_read_cannot_overwrite_a_newer_change(repo: Repo) -> None:
 
 
 async def test_review_names_each_file_and_reset_discards_them(repo: Repo) -> None:
-    await repo.save(await repo.load(), {CATALOG: PG, "raw/x": "y"})
+    await repo.save(await repo.load(), {CATALOG: PG, DOC: "y"})
 
-    assert [str(change) for change in await repo.review()] == [f"+{CATALOG}", "+raw/x"]
+    assert [str(change) for change in await repo.review()] == [f"+{CATALOG}", f"+{DOC}"]
     # Edits open no merge request: Apply does.
     assert await repo.branch() is not None and await repo.merge_request() is None
 
@@ -93,7 +87,7 @@ async def test_a_revert_restores_the_files_and_secrets_before_a_commit(
     settings: Settings, repo: Repo
 ) -> None:
     await merged(settings, repo, {CATALOG: PG})
-    await merged(settings, repo, {CATALOG: PG.replace("s3cret", "rotated"), "raw/x": "y"})
+    await merged(settings, repo, {CATALOG: PG.replace("s3cret", "rotated"), DOC: "y"})
     head = (await repo.git.history(repo.main, 1))[0]
 
     await repo.revert(head, "trino: verify failed")
@@ -102,7 +96,7 @@ async def test_a_revert_restores_the_files_and_secrets_before_a_commit(
     assert reverted.message.startswith(f"{REVERT_PREFIX}{head.sha[:12]}: trino: verify failed")
     files = (await repo.load(repo.main)).files
     assert files[CATALOG] == PG
-    assert "raw/x" not in files
+    assert DOC not in files
 
 
 async def test_a_revert_to_a_secret_vault_no_longer_has_is_refused(
@@ -126,15 +120,16 @@ async def test_a_revert_to_a_secret_vault_no_longer_has_is_refused(
 
 async def test_two_first_edits_at_once_leave_one_candidate(repo: Repo) -> None:
     first, second = await repo.load(), await repo.load()
-    await repo.save(first, {"raw/a": "1"})
+    await repo.save(first, {DOC: "1"})
 
     with pytest.raises(Conflict):
-        await repo.save(second, {"raw/b": "2"})
-    assert [str(change) for change in await repo.review()] == ["+raw/a"]
+        await repo.save(second, {DOC: "2"})
+    assert [str(change) for change in await repo.review()] == [f"+{DOC}"]
 
 
 async def test_apchi_edits_only_its_keys_in_the_values_file(repo: Repo) -> None:
-    """The platform's automation and admins write the rest of the file, comments included."""
+    """The platform's automation and admins write the rest of the file, comments included:
+    Trino's server configuration and Raw Files among it, which Apchi reads and never writes."""
     written = """\
 # Written by the platform's setup automation.
 trino:
@@ -142,36 +137,31 @@ trino:
     workers: 3  # three per cluster
   additionalConfigProperties:
     - catalog.management=dynamic
+    - query.max-run-time=1h
+    - some.password=${ENV:PASSWORD}
 apchi:
   trinoUser: apchi
+  env:
+    PASSWORD: s3cret
+  rawFiles:
+    rules.json: '{}'
 """
     await repo.git.commit(repo.main, {"values.yaml": (written, None)}, "setup", "platform")
     candidate = await repo.load()
-    await repo.save(
-        candidate,
-        {
-            "server/config.properties": "query.max-run-time=1h\nsome.password=s3cret\n",
-            CATALOG: PG,
-        },
+    assert candidate.files["server/config.properties"] == (
+        "query.max-run-time=1h\nsome.password=s3cret\n"
     )
+    assert candidate.files["raw/rules.json"] == "{}"
+    await repo.save(candidate, {CATALOG: PG})
 
     branch = await repo.branch()
     assert branch is not None
     found = await repo.git.read(branch, "values.yaml")
     assert found is not None
     text = found[0]
-    assert text.startswith("# Written by the platform's setup automation.\n")
-    assert "workers: 3  # three per cluster" in text
-    assert "trinoUser: apchi" in text
-    # The platform's own line stays, and Apchi's join it.
-    assert "- catalog.management=dynamic\n    - query.max-run-time=1h" in text
-    # A secret in a server file reaches Trino through the environment, never a ConfigMap.
-    assert "s3cret" not in text
-    assert "- some.password=${ENV:APCHI_" in text
+    assert all(line in text for line in written.splitlines())
     assert "connector: postgresql" in text
     assert "checksum/apchi:" in text
-    # The platform's line is not Apchi's to show or change.
-    assert "catalog.management" not in (await repo.load()).files["server/config.properties"]
 
 
 async def test_a_merged_branch_the_provider_has_not_deleted_yet_is_no_candidate(
@@ -186,5 +176,5 @@ async def test_a_merged_branch_the_provider_has_not_deleted_yet_is_no_candidate(
     ).raise_for_status()
 
     assert await repo.branch() is None
-    await repo.save(await repo.load(), {"raw/x": "y"})
+    await repo.save(await repo.load(), {DOC: "y"})
     assert await repo.branch() != f"{repo.prefix}-0badc0de"

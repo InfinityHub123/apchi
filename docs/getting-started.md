@@ -71,12 +71,13 @@ The catalog was created by SQL on each cluster, with no restart.
 ## A change that restarts Trino
 
 ```sh
-curl -s -X PUT $api/admin/server/log -H 'Content-Type: application/json' \
-  -d '{"properties": {"io.trino": "INFO"}}'
+curl -s -X PUT $api/resource-groups -H 'Content-Type: application/json' -d '{
+  "rootGroups": [{"name": "all", "hardConcurrencyLimit": 10, "maxQueued": 100}],
+  "selectors": [{"group": "all"}]}'
 curl -s -X POST $api/apply
 ```
 
-Trino reads `log.properties` only at startup, so each cluster restarts, one at a time. Each
+Trino reads the resource groups only at startup, so each cluster restarts, one at a time. Each
 coordinator leaves the Gateway's routing first and waits for its queries.
 
 ## A change that fails

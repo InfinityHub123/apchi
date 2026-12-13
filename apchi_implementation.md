@@ -45,8 +45,8 @@ keys:
 | `resource-groups/resource-groups.json` | resource groups | at startup |
 | `certificate-mapping/user-mapping.json` | certificate mapping | at startup |
 | `certificates/<name>.pem`, `.key` | client certificates | on each connection, by the driver |
-| `server/{config,coordinator,worker,node,log,event-listener}.properties` | server configuration | at startup |
-| `raw/<name>` | Raw Files | as the property naming it says |
+| `server/{config,coordinator,worker,node,log,event-listener}.properties` | server configuration, in Git | at startup |
+| `raw/<name>` | Raw Files, in Git | at startup |
 
 Certificates are at `/etc/trino/certificates/<name>` on every node and Raw Files at
 `/etc/trino/raw/<name>`: those two paths are what a catalog or a property names them by.
@@ -54,7 +54,7 @@ Certificates are at `/etc/trino/certificates/<name>` on every node and Raw Files
 ### Secrets
 
 A property is secret when its key looks like one -- `password`, `secret`, `token` and the like,
-the rule log redaction uses. A private key or a Raw File is secret whole. Apchi writes each
+the rule log redaction uses. A private key is secret whole. Apchi writes each
 secret value to Vault (KV version 2) and puts in its place the Argo CD Vault Plugin's
 placeholder, pinned to the version written:
 
@@ -92,7 +92,10 @@ properties the platform sets, CPU limits Trino would refuse. Everything else is 
   whole.
 - **Client certificates**: a ZIP holding a certificate and its key, in any common format; Apchi
   proves they are a pair and stores both as PEM.
-- **Server configuration** and **Raw Files**: an Admin's.
+- **Server configuration** and **Raw Files**: an Admin's, edited by hand in `values.yaml`.
+  Apchi reads them, so the probe runs them, and never writes them: an Admin's merge request
+  runs the same pipeline. A secret there is the Admin's to put in Vault, with its placeholder
+  in the values (a server property's as `${ENV:<name>}`, the placeholder at `apchi.env.<name>`).
 
 ## 4. Validation and Apply
 
