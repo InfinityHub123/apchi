@@ -48,7 +48,7 @@ jobs:
         # runner's own timeout with nothing to point at.
         run: uv run pytest tests/tier1 -q --timeout=300 --timeout-method=signal
 
-  # ADR-0012 end to end on kind: Forgejo, Vault, Argo CD with the delivery package as its
+  # ADR-0012 end to end on kind: Forgejo, Vault, Argo CD with the Vault Plugin's Helm
   # plugin, the Trino Gateway and two clusters. See tests/e2e/setup.sh.
   e2e:
     name: End to end on kind
