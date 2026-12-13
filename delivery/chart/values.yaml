@@ -13,6 +13,10 @@ trino:
     coordinatorExtraConfig: |
       catalog.store=file
   coordinator:
+    # The chart restarts Trino when its own ConfigMaps change; this adds the Secrets Trino
+    # reads at startup, from `apchi` below.
+    annotations:
+      checksum/apchi: "{{ toJson .Values.apchi | sha256sum }}"
     jvm:
       maxHeapSize: 8G
     config:
@@ -54,6 +58,8 @@ trino:
           command: ["bash", "/etc/apchi/scripts/rejoin.sh"]
 
   worker:
+    annotations:
+      checksum/apchi: "{{ toJson .Values.apchi | sha256sum }}"
     # Workers finish their tasks before they stop; the chart wants twice the grace period.
     gracefulShutdown:
       enabled: true
@@ -84,7 +90,9 @@ trino:
           - {name: apchi-catalogs, mountPath: /catalogs}
           - {name: apchi-catalog-store, mountPath: /store}
 
-  # Certificates, Raw Files and secret properties, which Apchi keeps in Vault.
+  # Client certificates, Raw Files and secret properties: Secrets of `trino.apchi`, which Apchi
+  # writes `certificates` of and an Admin `rawFiles` and `env` (a secret server property's
+  # placeholder, which the property names as `${ENV:<name>}`).
   secretMounts:
     - name: apchi-certificates
       secretName: "{{ .Release.Name }}-apchi-certificates"

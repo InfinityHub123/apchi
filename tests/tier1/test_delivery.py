@@ -3,6 +3,7 @@ avp-helm plugin renders it (`helm template <app> .`), against the official chart
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ import pytest
 import yaml
 
 from app import values
-from app.sections import client_certificates, raw_files
+from app.sections import client_certificates
 
 CHART = Path(__file__).resolve().parents[2] / "delivery" / "chart"
 CHART_VERSION = "1.45.0"
@@ -20,8 +21,6 @@ FILES = {
         "connector.name=postgresql\nconnection-password=<path:secret/data/a/pg#value#3>\n"
     ),
     "access-control/rules.json": '{"catalogs": []}\n',
-    "server/config.properties": "query.max-run-time=1h\n",
-    "server/coordinator.properties": "some.password=<path:secret/data/a/server#value#1>\n",
     "certificates/c.pem": "PEM\n",
     "certificates/c.key": "<path:secret/data/a/c.key#value#1>",
 }
@@ -46,10 +45,21 @@ def folder(tmp_path: Path, official: Path, files: dict[str, str], change: str = 
     (chart / "charts").mkdir(exist_ok=True)
     shutil.copy(official, chart / "charts")
     doc = values.load((chart / "values.yaml").read_text())
+    by_admin(doc)
     values.apply(doc, files)
     values.stamp(doc, change)
     (chart / "values.yaml").write_text(values.dump(doc))
     return chart
+
+
+def by_admin(doc: Any) -> None:
+    """What an Admin writes in Git: a server property, a secret one, and a Raw File."""
+    doc["trino"]["additionalConfigProperties"].append("query.max-run-time=1h")
+    doc["trino"]["server"]["coordinatorExtraConfig"] += "some.password=${ENV:PASSWORD}\n"
+    doc["trino"]["apchi"] = {
+        "env": {"PASSWORD": "<path:secret/data/a/server#value#1>"},
+        "rawFiles": {"rules.json": "{}"},
+    }
 
 
 def render(chart: Path) -> list[dict[str, Any]]:
@@ -79,10 +89,11 @@ def test_the_official_chart_renders_what_apchi_wrote(tmp_path: Path, official: P
     assert "catalog.management=dynamic" in config
     assert "catalog.store=file" in config
     # A server file is a ConfigMap, so a secret reaches Trino through the environment.
-    assert "<path:" not in config
-    assert "some.password=${ENV:APCHI_" in config
+    assert "some.password=${ENV:PASSWORD}" in config
     env = named(documents, "Secret", "trino-a-apchi-env")["stringData"]
-    assert list(env.values()) == ["<path:secret/data/a/server#value#1>"]
+    assert env == {"PASSWORD": "<path:secret/data/a/server#value#1>"}
+    raw = named(documents, "Secret", "trino-a-apchi-raw")["stringData"]
+    assert raw == {"rules.json": "{}"}
     catalogs = named(documents, "Secret", "trino-a-apchi-catalogs")["stringData"]
     assert "connection-password=<path:secret/data/a/pg#value#3>" in catalogs["pg.properties"]
 
@@ -99,13 +110,12 @@ def test_files_land_where_catalogs_and_admins_name_them(tmp_path: Path, official
     (container,) = pod["spec"]["containers"]
     mounts = {m["name"]: m["mountPath"] for m in container["volumeMounts"]}
     assert mounts["apchi-certificates"] == client_certificates.MOUNT
-    assert mounts["apchi-raw"] == raw_files.MOUNT
+    assert mounts["apchi-raw"] == "/etc/trino/raw"
 
 
 @pytest.mark.parametrize(
     ("path", "restarts"),
     [
-        ("server/config.properties", True),
         ("certificates/c.pem", True),
         ("catalogs/pg.properties", False),
         ("access-control/rules.json", False),
@@ -123,6 +133,40 @@ def test_only_what_trino_reads_at_startup_restarts_it(
     before = annotations(tmp_path / "a", FILES)
     after = annotations(tmp_path / "b", {**FILES, path: FILES[path] + "# changed\n"})
     assert (before != after) is restarts
+
+
+def _restarts(documents: list[dict[str, Any]]) -> list[Any]:
+    """What a change to restarts the coordinator and the workers."""
+    return [
+        named(documents, "Deployment", f"trino-a-trino-{role}")["spec"]["template"]["metadata"][
+            "annotations"
+        ]
+        for role in ("coordinator", "worker")
+    ]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda doc: doc["trino"]["apchi"]["rawFiles"].update({"rules.json": "[]"}),
+        lambda doc: doc["trino"]["apchi"]["env"].update(
+            {"PASSWORD": "<path:secret/data/a/server#value#2>"}
+        ),
+        lambda doc: doc["trino"]["additionalConfigProperties"].append("query.max-run-time=2h"),
+    ],
+    ids=["a Raw File", "a secret property's version", "a server property"],
+)
+def test_an_admins_edit_in_git_restarts_trino(
+    tmp_path: Path, official: Path, edit: Callable[[Any], None]
+) -> None:
+    """The chart restarts it from what it renders: nothing of Apchi's runs for an edit by hand."""
+    chart = folder(tmp_path, official, FILES)
+    before = _restarts(render(chart))
+    doc = values.load((chart / "values.yaml").read_text())
+    edit(doc)
+    (chart / "values.yaml").write_text(values.dump(doc))
+    after = _restarts(render(chart))
+    assert all(b != a for b, a in zip(before, after, strict=True))
 
 
 def test_every_change_changes_what_argo_cd_compares(tmp_path: Path, official: Path) -> None:

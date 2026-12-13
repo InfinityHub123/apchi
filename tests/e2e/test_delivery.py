@@ -170,10 +170,11 @@ def test_a_restart_drains_one_cluster_at_a_time_and_finishes_a_held_query(
         response = httpx.post(f"{trino_a}/v1/statement", content=sql, headers=headers).json()
         rows = 0
         observer = Observer(apchi)
-        assert (
-            apchi.put("/admin/server/log", json={"properties": {"io.trino": "INFO"}}).status_code
-            == 200
-        )
+        groups = {
+            "rootGroups": [{"name": "all", "hardConcurrencyLimit": 10, "maxQueued": 100}],
+            "selectors": [{"group": "all"}],
+        }
+        assert apchi.put("/resource-groups", json=groups).status_code == 200
         assert apply(apchi)["state"] == "success"
 
         # Fetch slowly, keeping the query running, until trino-a's coordinator is draining.

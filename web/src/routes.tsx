@@ -25,10 +25,5 @@ export const routes: RouteObject[] = [
   { path: "certificate-mapping", ...screen(() => import("./screens/CertMapping"), "CertMappingScreen") },
   { path: "certificates", ...screen(() => import("./screens/Certificates"), "CertificatesScreen") },
   { path: "history", ...screen(() => import("./screens/History"), "HistoryScreen") },
-  {
-    path: "admin/server-configuration",
-    ...screen(() => import("./screens/ServerConfiguration"), "ServerConfigurationScreen"),
-  },
-  { path: "admin/raw-files", ...screen(() => import("./screens/RawFiles"), "RawFilesScreen") },
   { path: "*", ...screen(() => import("./screens/NotFound"), "NotFound") },
 ];

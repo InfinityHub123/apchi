@@ -68,21 +68,3 @@ test("JSON that does not parse is refused before it is sent", async ({ page }) =
   await page.getByRole("button", { name: "Stage" }).click();
   await expect(page.getByText("Not JSON:")).toBeVisible();
 });
-
-test("a server property is staged into its file", async ({ page }) => {
-  let sent: unknown = null;
-  await stubApi(page, {
-    "PUT /api/v1/admin/server/*": (route: Route) => {
-      sent = route.request().postDataJSON();
-      return sent;
-    },
-  });
-  await page.goto("/admin/server-configuration");
-  await page.getByRole("tab", { name: "log.properties" }).click();
-  await page.getByRole("button", { name: "Edit" }).click();
-  await page.getByRole("button", { name: "Add property" }).click();
-  await page.getByLabel("Property", { exact: true }).fill("io.trino");
-  await page.getByLabel("Value of io.trino").fill("DEBUG");
-  await page.getByRole("button", { name: "Stage" }).click();
-  await expect.poll(() => sent).toEqual({ properties: { "io.trino": "DEBUG" } });
-});

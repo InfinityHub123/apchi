@@ -22,25 +22,25 @@ example), rendered by the Vault Plugin's Helm plugin: `helm template <app> . |
 argocd-vault-plugin generate -`. The Application's name is the cluster's name, and Apchi's
 `clusters` setting lists it.
 
-## What Apchi edits in values.yaml
+## What the configuration is in values.yaml
 
-Apchi edits only these keys, and keeps everything else in the file as written, comments
-included. A property the platform sets stays where it is, and Apchi neither shows nor
-changes it.
+Apchi edits the keys below that are not marked an Admin's, and keeps everything else in the
+file as written, comments included. An Admin edits the rest by hand; Apchi reads them, so the
+pipeline's probe runs them, and never writes them.
 
 | Key | What |
 |---|---|
-| `trino.additionalConfigProperties` | `config.properties` on every node (Apchi's lines) |
-| `trino.server.coordinatorExtraConfig`, `workerExtraConfig` | one role's `config.properties` (Apchi's lines) |
-| `trino.additionalNodeProperties`, `additionalLogProperties` | node and log properties |
-| `trino.eventListenerProperties` | the event listener |
+| `trino.additionalConfigProperties` | `config.properties` on every node (an Admin's, in Git) |
+| `trino.server.coordinatorExtraConfig`, `workerExtraConfig` | one role's `config.properties` (an Admin's) |
+| `trino.additionalNodeProperties`, `additionalLogProperties` | node and log properties (an Admin's) |
+| `trino.eventListenerProperties` | the event listener (an Admin's) |
 | `trino.accessControl` | the access rules, re-read without a restart |
 | `trino.resourceGroups` | resource groups |
 | `trino.coordinator.additionalConfigFiles."user-mapping.json"` | the certificate mapping |
-| `checksum/apchi` in `trino.coordinator.annotations`, `trino.worker.annotations` | restarts Trino when something it reads at startup changed |
+| `trino.apchi.certificates` | client certificates, at `/etc/trino/certificates/` |
+| `trino.apchi.rawFiles` | Raw Files, at `/etc/trino/raw/` (an Admin's) |
+| `trino.apchi.env` | secret server properties, which reach Trino as `${ENV:...}` (an Admin's) |
 | `apchi.catalogs` | catalogs, applied by SQL |
-| `apchi.certificates`, `apchi.rawFiles` | client certificates and Raw Files, at `/etc/trino/certificates/` and `/etc/trino/raw/` |
-| `apchi.env` | secret properties, which reach Trino as `${ENV:...}` |
 | `apchi.change` | the change each commit is, which every cluster reports |
 
 Every secret is a Vault Plugin placeholder pinned to a version, such as

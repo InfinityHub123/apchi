@@ -131,35 +131,4 @@ export const useDeleteCertificate = () =>
     api.DELETE("/api/v1/client-certificates/{name}", { params: { path: { name } } }).then(done),
   );
 
-export type ServerFile = "config" | "coordinator" | "worker" | "node" | "log" | "event-listener";
-
-export const useServerFile = (name: ServerFile) =>
-  useQuery({
-    queryKey: ["server", name],
-    queryFn: () =>
-      api.GET("/api/v1/admin/server/{name}", { params: { path: { name } } }).then(unwrap),
-  });
-
-export const usePutServerFile = () =>
-  useEdit(({ name, properties }: { name: ServerFile; properties: Record<string, string> }) =>
-    api
-      .PUT("/api/v1/admin/server/{name}", { params: { path: { name } }, body: { properties } })
-      .then(unwrap),
-  );
-
-export const useRawFiles = () =>
-  useQuery({ queryKey: ["raw-files"], queryFn: () => api.GET("/api/v1/admin/files").then(unwrap) });
-
-export const usePutRawFile = () =>
-  useEdit(({ name, content }: { name: string; content: string }) =>
-    api
-      .PUT("/api/v1/admin/files/{name}", { params: { path: { name } }, body: { content } })
-      .then(unwrap),
-  );
-
-export const useDeleteRawFile = () =>
-  useEdit((name: string) =>
-    api.DELETE("/api/v1/admin/files/{name}", { params: { path: { name } } }).then(done),
-  );
-
 export const useClearHalt = () => useEdit(() => api.DELETE("/api/v1/admin/halt").then(done));

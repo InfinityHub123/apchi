@@ -31,7 +31,7 @@ export function Shell() {
       <Halt />
       <CandidateBar />
       <div className="body">
-        <Sidebar open={menu} admin={identity.data?.role === "admin"} />
+        <Sidebar open={menu} />
         <main className="main" id="main">
           <Outlet />
         </main>
@@ -267,7 +267,7 @@ const SECTIONS: ReadonlyArray<{ path: string; label: string; icon: IconName; fil
   { path: "/certificates", label: "Client certificates", icon: "key", files: ["certificates/"] },
 ];
 
-function Sidebar({ open, admin }: { open: boolean; admin: boolean }) {
+function Sidebar({ open }: { open: boolean }) {
   const review = useReview();
   const changed = (prefixes: string[]) =>
     (review.data?.changes ?? []).filter((c) => prefixes.some((p) => c.path.startsWith(p))).length;
@@ -292,17 +292,6 @@ function Sidebar({ open, admin }: { open: boolean; admin: boolean }) {
       })}
       <div className="gl">Operations</div>
       <Item to="/history" icon="clock" label="History" />
-      {admin && (
-        <>
-          <div className="gl">Admin</div>
-          <Item to="/admin/server-configuration" icon="sliders" label="Server configuration">
-            {changed(["server/"]) > 0 && <span className="bdg">{changed(["server/"])}</span>}
-          </Item>
-          <Item to="/admin/raw-files" icon="file" label="Raw files">
-            {changed(["raw/"]) > 0 && <span className="bdg">{changed(["raw/"])}</span>}
-          </Item>
-        </>
-      )}
     </nav>
   );
 }

@@ -2,7 +2,7 @@
 
 Each client's folder in the configuration repository is a Helm chart: the official Trino chart,
 the delivery package's templates, and one `values.yaml` that the platform's automation writes
-first and admins may edit by hand. Apchi edits only the keys below, and keeps every other byte:
+first and admins edit by hand. Apchi writes only the keys below, and keeps every other byte:
 comments, order, and whatever anybody else wrote.
 
 Inside Apchi the configuration is Trino's own files, by path. This module is the one place that
@@ -11,25 +11,32 @@ knows where each lives in the values:
 | File | Key |
 |---|---|
 | `catalogs/<name>.properties` | `apchi.catalogs.<name>` |
-| `certificates/<name>.pem`, `.key` | `apchi.certificates.<name>` |
-| `raw/<name>` | `apchi.rawFiles.<name>` |
+| `certificates/<name>.pem`, `.key` | `trino.apchi.certificates.<name>` |
 | `access-control/rules.json` | `trino.accessControl.rules` |
 | `resource-groups/resource-groups.json` | `trino.resourceGroups.resourceGroupsConfig` |
 | `certificate-mapping/user-mapping.json` | `trino.coordinator.additionalConfigFiles` |
+
+Trino's server configuration and Raw Files are an Admin's, edited in Git. Apchi reads them, so
+the validation probe runs them, and never writes them:
+
+| File | Key |
+|---|---|
 | `server/config.properties` | `trino.additionalConfigProperties` |
 | `server/coordinator.properties` | `trino.server.coordinatorExtraConfig` |
 | `server/worker.properties` | `trino.server.workerExtraConfig` |
 | `server/node.properties`, `log.properties` | `trino.additionalNodeProperties`, `...Log...` |
 | `server/event-listener.properties` | `trino.eventListenerProperties` |
+| `raw/<name>` | `trino.apchi.rawFiles.<name>` |
 
-The chart renders server files into ConfigMaps, so a secret there is `${ENV:...}`, its Vault
-placeholder in `apchi.env`. A property the platform owns stays where it was written, and Apchi
-never shows or changes it.
+The chart renders server files into ConfigMaps, so a secret there is `${ENV:<name>}`, with its
+Vault placeholder at `trino.apchi.env.<name>`.
+
+What Trino mounts from Apchi's Secrets is under `trino.apchi`, where the chart's own pod
+annotations can hash it: the official chart restarts Trino when its ConfigMaps change, and the
+platform's values add those Secrets to that.
 """
 
-import hashlib
 import io
-from collections.abc import Iterator
 from typing import Any, Final
 
 from ruamel.yaml import YAML
@@ -37,23 +44,57 @@ from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.scalarstring import LiteralScalarString
 
 from app import properties
-from app.sections.server import OWNED
 
 PATH: Final = "values.yaml"
 #: Where each commit's change id is: delivery reports which change a cluster took by it, since
 #: the chart cannot know the commit it is rendered from.
 CHANGE: Final = ("apchi", "change")
-CHECKSUM: Final = "checksum/apchi"
 
-#: Each server file: the keys that hold it, and whether they hold a list of lines or one string.
-_SERVER: Final[dict[str, tuple[tuple[str, ...], bool]]] = {
-    "server/config.properties": (("additionalConfigProperties",), True),
-    "server/coordinator.properties": (("server", "coordinatorExtraConfig"), False),
-    "server/worker.properties": (("server", "workerExtraConfig"), False),
-    "server/node.properties": (("additionalNodeProperties",), True),
-    "server/log.properties": (("additionalLogProperties",), True),
-    "server/event-listener.properties": (("eventListenerProperties",), True),
+#: Where each server file is in the values.
+_SERVER: Final[dict[str, tuple[str, ...]]] = {
+    "server/config.properties": ("additionalConfigProperties",),
+    "server/coordinator.properties": ("server", "coordinatorExtraConfig"),
+    "server/worker.properties": ("server", "workerExtraConfig"),
+    "server/node.properties": ("additionalNodeProperties",),
+    "server/log.properties": ("additionalLogProperties",),
+    "server/event-listener.properties": ("eventListenerProperties",),
 }
+#: Server properties the platform's delivery sets for its own wiring, which the probe sets for
+#: its own.
+OWNED: Final = frozenset(
+    {
+        "coordinator",
+        "discovery.uri",
+        "http-server.http.port",
+        "http-server.https.enabled",
+        "http-server.https.port",
+        "http-server.https.keystore.path",
+        "http-server.process-forwarded",
+        "internal-communication.shared-secret",
+        "query.max-memory",
+        "query.max-memory-per-node",
+        "memory.heap-headroom-per-node",
+        "shutdown.grace-period",
+        "node.environment",
+        "node.data-dir",
+        "node.id",
+        "plugin.dir",
+        "access-control.config-files",
+        "event-listener.config-files",
+        "catalog.management",
+        "catalog.store",
+        "catalog.config-dir",
+        "management.user",
+        "node-scheduler.include-coordinator",
+        "jmx.rmiregistry.port",
+        "jmx.rmiserver.port",
+        "access-control.name",
+        "security.config-file",
+        "security.refresh-period",
+        "exchange-manager.name",
+        "exchange.base-directories",
+    }
+)
 _DOCUMENTS: Final[dict[str, tuple[str, ...]]] = {
     "access-control/rules.json": ("accessControl", "rules", "rules.json"),
     "resource-groups/resource-groups.json": ("resourceGroups", "resourceGroupsConfig"),
@@ -131,26 +172,19 @@ def _lines(value: Any) -> list[str]:
     return []
 
 
-def _key(line: str) -> str:
-    return line.partition("=")[0].strip()
-
-
 def _block(text: str) -> str | LiteralScalarString:
     """A multi-line string as a `|` block, so it reads as the file it is."""
     return LiteralScalarString(text) if "\n" in text.rstrip("\n") else text
-
-
-def _env_name(path: str, key: str) -> str:
-    return "APCHI_" + hashlib.sha256(f"{path}/{key}".encode()).hexdigest()[:12].upper()
 
 
 def to_files(doc: CommentedMap) -> dict[str, str]:
     """The configuration in the values, as Trino's files by path."""
     trino = doc.get("trino") or {}
     apchi = doc.get("apchi") or {}
-    env = apchi.get("env") or {}
+    mounted = trino.get("apchi") or {}
+    env = mounted.get("env") or {}
     files: dict[str, str] = {}
-    for path, (keys, _) in _SERVER.items():
+    for path, keys in _SERVER.items():
         found: dict[str, str] = {}
         for key, value in properties.parse("\n".join(_lines(_get(trino, keys)))).items():
             if key in OWNED or key.startswith("http-server.authentication."):
@@ -168,22 +202,15 @@ def to_files(doc: CommentedMap) -> dict[str, str]:
                 **{str(k): str(v) for k, v in (catalog.get("properties") or {}).items()},
             }
         )
-    for name, certificate in (apchi.get("certificates") or {}).items():
+    for name, certificate in (mounted.get("certificates") or {}).items():
         files[f"certificates/{name}.pem"] = str(certificate["certificate"])
         files[f"certificates/{name}.key"] = str(certificate["key"])
-    for name, content in (apchi.get("rawFiles") or {}).items():
+    for name, content in (mounted.get("rawFiles") or {}).items():
         files[f"raw/{name}"] = str(content)
     for path, keys in _DOCUMENTS.items():
         if (content := _get(trino, keys)) is not None:
             files[path] = str(content)
     return files
-
-
-def _startup(files: dict[str, str]) -> Iterator[str]:
-    """What Trino reads only at startup, so a change to it must restart the pods."""
-    for path in sorted(files):
-        if not path.startswith(("catalogs/", "access-control/")):
-            yield f"{path}\0{files[path]}\0"
 
 
 def apply(doc: CommentedMap, files: dict[str, str]) -> None:
@@ -195,29 +222,8 @@ def apply(doc: CommentedMap, files: dict[str, str]) -> None:
     if not isinstance(apchi, dict):
         apchi = doc["apchi"] = CommentedMap()
 
-    env: dict[str, str] = {}
-    for path, (keys, is_list) in _SERVER.items():
-        current = _lines(_get(trino, keys))
-        owned = [
-            line
-            for line in current
-            if _key(line) in OWNED or _key(line).startswith("http-server.authentication.")
-        ]
-        lines = list(owned)
-        for key, value in properties.parse(files.get(path, "")).items():
-            if value.startswith("<path:"):
-                env[_env_name(path, key)] = value
-                value = f"${{ENV:{_env_name(path, key)}}}"
-            lines.append(f"{key}={value}")
-        if lines == current:
-            continue
-        if not lines and _get(trino, keys) is None:
-            continue
-        _set(trino, keys, lines if is_list else _block("\n".join(lines)))
-
     catalogs = CommentedMap()
     certificates = CommentedMap()
-    raw = CommentedMap()
     for path, content in sorted(files.items()):
         if path.startswith("catalogs/"):
             found = properties.parse(content)
@@ -230,18 +236,14 @@ def apply(doc: CommentedMap, files: dict[str, str]) -> None:
             certificates[name] = CommentedMap(
                 certificate=_block(content), key=_block(files.get(f"certificates/{name}.key", ""))
             )
-        elif path.startswith("raw/"):
-            raw[path.removeprefix("raw/")] = _block(content)
-    for key, block in (
-        ("catalogs", catalogs),
-        ("certificates", certificates),
-        ("rawFiles", raw),
-        ("env", CommentedMap(sorted(env.items()))),
-    ):
-        if block:
-            apchi[key] = block
-        else:
-            apchi.pop(key, None)
+    if catalogs:
+        apchi["catalogs"] = catalogs
+    else:
+        apchi.pop("catalogs", None)
+    if certificates:
+        _set(trino, ("apchi", "certificates"), certificates)
+    else:
+        _pop(trino, ("apchi", "certificates"))
 
     for path, keys in _DOCUMENTS.items():
         if path in files:
@@ -253,9 +255,6 @@ def apply(doc: CommentedMap, files: dict[str, str]) -> None:
         elif _get(trino, keys) is not None:
             _pop(trino, keys if path not in _ALONGSIDE else keys[:1])
 
-    checksum = hashlib.sha256("".join(_startup(files)).encode()).hexdigest()
-    for role in ("coordinator", "worker"):
-        _set(trino, (role, "annotations", CHECKSUM), checksum)
     if not apchi:
         doc.pop("apchi")
 
