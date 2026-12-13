@@ -136,6 +136,8 @@ spec:
               value: {{ .Values.git.mainBranch | quote }}
             - name: APCHI_GIT_CANDIDATE_PREFIX
               value: {{ .Values.git.candidatePrefix | quote }}
+            - name: APCHI_GIT_FOLDER
+              value: {{ .Values.git.folder | quote }}
             # Where secret values are kept.
             - name: APCHI_VAULT_URL
               value: {{ required "vault.url is required" .Values.vault.url | quote }}

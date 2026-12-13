@@ -9,15 +9,17 @@ import type { Page, Route } from "@playwright/test";
  */
 
 export const MAIN = "3b29e112231c067aaa1e96183201147df8856fb1";
+export const CHANGE = "9f1c2a7e4b3d4c8e8a6f0b1d2e3f4a5b";
 export const NOW = "2026-12-13T09:41:00Z";
 
 export const DELIVERY = {
   main: MAIN,
+  change: CHANGE,
   merged_at: NOW,
   halted: null,
   clusters: [
-    { cluster: "trino-a", revision: MAIN, phase: "succeeded", step: "done", summary: "catalogs: +warehouse; verified: 3 workers", updated: NOW, message: null, logs: null },
-    { cluster: "trino-b", revision: MAIN, phase: "succeeded", step: "done", summary: "catalogs: +warehouse; verified: 3 workers", updated: NOW, message: null, logs: null },
+    { cluster: "trino-a", change: CHANGE, phase: "succeeded", step: "done", summary: "catalogs: +warehouse; verified: 3 workers", updated: NOW, message: null, logs: null },
+    { cluster: "trino-b", change: CHANGE, phase: "succeeded", step: "done", summary: "catalogs: +warehouse; verified: 3 workers", updated: NOW, message: null, logs: null },
   ],
 };
 

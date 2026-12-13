@@ -42,7 +42,7 @@ export function OverviewScreen() {
           {delivery.data.halted && <HaltCard reason={delivery.data.halted} />}
           <div className="row">
             {delivery.data.clusters.map((c) => (
-              <ClusterCard key={c.cluster} cluster={c} main={delivery.data.main} />
+              <ClusterCard key={c.cluster} cluster={c} change={delivery.data.change} />
             ))}
           </div>
           <p className="sm muted" style={{ margin: 0 }}>
@@ -68,9 +68,9 @@ export function OverviewScreen() {
   );
 }
 
-function ClusterCard({ cluster, main }: { cluster: S["ClusterStatus"]; main: string }) {
+function ClusterCard({ cluster, change }: { cluster: S["ClusterStatus"]; change: string | null }) {
   const phase = PHASE[cluster.phase ?? ""] ?? { tone: "x" as Tone, label: "No sync reported yet" };
-  const behind = cluster.revision !== null && cluster.revision !== main;
+  const behind = cluster.change != null && cluster.change !== change;
   return (
     <section className="card" style={{ flex: "1 1 340px", minWidth: 0 }} aria-label={cluster.cluster}>
       <div className="chd">
@@ -81,9 +81,9 @@ function ClusterCard({ cluster, main }: { cluster: S["ClusterStatus"]; main: str
         </Pill>
       </div>
       <div className="cp kv">
-        <span className="k">Commit</span>
+        <span className="k">Change</span>
         <span className="v mono">
-          {cluster.revision?.slice(0, 12) ?? "—"}
+          {cluster.change?.slice(0, 12) ?? "—"}
           {behind && cluster.phase !== "abandoned" && " (not main yet)"}
         </span>
         <span className="k">Step</span>

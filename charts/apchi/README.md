@@ -1,7 +1,7 @@
 # Apchi Helm chart
 
 Installs Apchi in the Trino clusters' namespace. Nothing of Trino's: each cluster is an Argo CD
-Application of the official Trino chart, delivered with the delivery package.
+Application on the client's chart folder, whose `values.yaml` Apchi edits.
 
 ```sh
 helm install apchi oci://ghcr.io/infinityhub123/charts/apchi -n trino \
@@ -28,6 +28,7 @@ the `apchi-delivery` ServiceAccount and Role the delivery package's Jobs run as.
 
 | Value | Default | What it is |
 |---|---|---|
+| `git.folder` | `""` | This client's chart folder in the repository, holding the `values.yaml` Apchi edits |
 | `git.mainBranch` | `main` | What the clusters run |
 | `git.candidatePrefix` | `apchi-candidate` | How a change set's branch is named |
 | `trinoUser` | `apchi` | The Trino user delivery's Jobs run as; the delivery package's `trinoUser` |

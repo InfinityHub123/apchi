@@ -43,8 +43,9 @@ curl -s -X PUT $api/catalogs/warehouse -H 'Content-Type: application/json' -d '{
 curl -s $api/review | jq
 ```
 
-The edit is a commit on a merge request in Forgejo, and the password is in Vault: the file in
-Git holds `connection-password=<path:secret/data/apchi/catalogs/warehouse/connection-password#value#1>`.
+The edit is a commit on a merge request in Forgejo, changing the client's `trino/values.yaml`
+under `apchi.catalogs`. The password is in Vault: the values hold
+`<path:secret/data/apchi/catalogs/warehouse/connection-password#value#1>`.
 
 ## Apply it
 

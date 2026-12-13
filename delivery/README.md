@@ -1,67 +1,73 @@
-# Apchi's delivery package
+# Apchi's delivery
 
-How a configuration repository that Apchi writes reaches Trino. The platform team pins a version
-of this package and owns it. Apchi only writes the repository and reads the status described
-below (ADR-0012).
+How the configuration Apchi edits reaches Trino, with nothing installed in Argo CD beyond what a
+platform already runs: Argo CD and the Argo CD Vault Plugin's Helm plugin (ADR-0012).
 
-## The configuration repository
+## The client's folder
 
-Only native Trino files. Apchi writes every one of them.
+Each client has one folder in the configuration repository, which the platform's setup
+automation creates from `chart/` in this directory:
 
-| File | What Trino does with it |
+```
+<client>/
+├── Chart.yaml
+├── charts/trino-1.45.0.tgz    the official Trino chart, unmodified, committed beside it
+├── templates/                  the catalogs, certificates, Raw Files and secrets Secrets, and
+├── files/                      the Jobs and the coordinator's drain, with their scripts
+└── values.yaml                 written by the automation, edited by Apchi and by admins
+```
+
+Every cluster of the client is an Argo CD Application on this folder (`application.yaml` is an
+example), rendered by the Vault Plugin's Helm plugin: `helm template <app> . |
+argocd-vault-plugin generate -`. The Application's name is the cluster's name, and Apchi's
+`clusters` setting lists it.
+
+## What Apchi edits in values.yaml
+
+Apchi edits only these keys, and keeps everything else in the file as written, comments
+included. A property the platform sets stays where it is, and Apchi neither shows nor
+changes it.
+
+| Key | What |
 |---|---|
-| `catalogs/<name>.properties` | A catalog, applied by SQL. A change never restarts Trino. |
-| `access-control/rules.json` | File-based access control. Re-read on a timer, so no restart. |
-| `resource-groups/resource-groups.json` | File-based resource groups. Read at startup. |
-| `certificate-mapping/user-mapping.json` | How certificate subjects become users. Read at startup. |
-| `server/config.properties` | `config.properties` on every node. Read at startup. |
-| `server/coordinator.properties`, `server/worker.properties` | `config.properties` on one role. |
-| `server/node.properties`, `server/log.properties` | Those files on every node. |
-| `server/event-listener.properties` | The event listener. |
-| `certificates/<name>.pem`, `.key` | At `/etc/trino/certificates/` on every node. |
-| `raw/<name>` | At `/etc/trino/raw/` on every node. |
+| `trino.additionalConfigProperties` | `config.properties` on every node (Apchi's lines) |
+| `trino.server.coordinatorExtraConfig`, `workerExtraConfig` | one role's `config.properties` (Apchi's lines) |
+| `trino.additionalNodeProperties`, `additionalLogProperties` | node and log properties |
+| `trino.eventListenerProperties` | the event listener |
+| `trino.accessControl` | the access rules, re-read without a restart |
+| `trino.resourceGroups` | resource groups |
+| `trino.coordinator.additionalConfigFiles."user-mapping.json"` | the certificate mapping |
+| `checksum/apchi` in `trino.coordinator.annotations`, `trino.worker.annotations` | restarts Trino when something it reads at startup changed |
+| `apchi.catalogs` | catalogs, applied by SQL |
+| `apchi.certificates`, `apchi.rawFiles` | client certificates and Raw Files, at `/etc/trino/certificates/` and `/etc/trino/raw/` |
+| `apchi.env` | secret properties, which reach Trino as `${ENV:...}` |
+| `apchi.change` | the change each commit is, which every cluster reports |
 
-A secret is a Vault Plugin placeholder pinned to a version, where the value goes:
-`connection-password=<path:secret/data/apchi/catalogs/pg/connection-password#value#3>`. A key
-or a Raw File is a placeholder in its entirety. A secret in a server file reaches Trino as
-`${ENV:...}`, because those files are ConfigMaps.
+Every secret is a Vault Plugin placeholder pinned to a version, such as
+`<path:secret/data/apchi/catalogs/pg/connection-password#value#3>`. The Vault Plugin fills it in
+when Argo CD renders.
 
 ## What a sync does
 
-Each cluster is one Argo CD Application (`application.yaml`) rendered by
-`render.sh`: the official chart with the platform's values and then this
-configuration's, and `chart/` beside it.
-
-1. **lock** (Sync hook, wave −1): take ConfigMap `apchi-rollout-lock`. Exactly one cluster
-   holds it, so clusters change one at a time. A revision Apchi has reverted stops here.
-2. **The chart applies.** A file Trino reads at startup is in a checksum on the pod template,
-   so changing it rolls the pods. With a Gateway, the coordinator's `preStop` leaves routing
-   and waits for its queries; workers use the chart's graceful shutdown.
-3. **catalogs** (PostSync): `CREATE`, `DROP` then `CREATE`, or `DROP`, against a record of
-   what was applied. Only `trinoUser` may manage catalogs.
-4. **verify** (PostSync): every worker joined, a query runs, the backend is active in the
+1. **lock** (Sync hook, wave −1): take ConfigMap `apchi-rollout-lock`. Exactly one cluster holds
+   it, so clusters change one at a time. A change Apchi has reverted stops here.
+2. **The chart applies.** With the Gateway, the coordinator's `preStop` leaves its routing and
+   waits for its queries; workers finish their tasks.
+3. **catalogs** (PostSync): `CREATE`, `DROP` then `CREATE`, or `DROP`, against a record of what
+   was applied. Only `apchi.trinoUser` may manage catalogs.
+4. **verify** (PostSync): every worker joined, a query runs, the cluster is active in the
    Gateway.
 5. **unlock** (PostSync).
-6. **report** (SyncFail): why, and the last lines of the failing pods' logs. The lock stays
-   held, so a bad change stops at one cluster.
+6. **report** (SyncFail): why, with the failing pods' last log lines. The lock stays held, so a
+   failed change stops at one cluster.
 
-## What Apchi reads and writes
+Each step writes `apchi-delivery-<cluster>` in the Trino namespace: the change, the phase, the
+step, and on failure the reason and the log lines. Apchi reads it, reverts a change a cluster
+failed, and records the change as abandoned in `apchi-control`.
 
-- `apchi-delivery-<cluster>`: each cluster's `revision`, `phase` (`waiting`, `syncing`,
-  `succeeded`, `failed`, `abandoned`), `step`, `summary`, and on failure `message` and `logs`.
-  Apchi reverts `main`'s head when a cluster failed it.
-- `apchi-control`: Apchi's `abandoned` revisions, and `halted` when a revert failed too.
+## What the platform provides
 
-## Installing it
-
-- A sidecar of `argocd-repo-server` with `helm` and `argocd-vault-plugin`, with this directory
-  at `/home/argocd/apchi-delivery` and `plugin.yaml` as its plugin config.
-- Each Application: `retry.limit: 0`, because Apchi reverts a failed sync instead; automated
-  sync on.
-- Vault keeps enough versions (`max_versions`) for the commits a revert may return to.
-- Apchi's chart creates the `apchi-delivery` ServiceAccount the Jobs run as.
-
-The platform's values must not set the lists `chart/templates/trino-values.yaml`
-sets, since a later values file replaces a list whole. The properties in `owned` in
-`chart/values.yaml` are the platform's, and a configuration that sets one
-fails to render.
+- The setup automation that creates the folder, and an Application per cluster on it with
+  `retry.limit: 0`: Apchi reverts a failed sync instead.
+- Vault keeping enough versions (`max_versions`) for the commits a revert may return to.
+- Apchi's chart, which creates the `apchi-delivery` ServiceAccount the Jobs run as.

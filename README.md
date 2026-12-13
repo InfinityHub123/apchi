@@ -2,7 +2,8 @@
 
 Apchi is a management layer over Trino's configuration: catalogs, permissions, resource groups,
 certificates and Trino's own properties files. People edit them through a REST API (and a Web
-UI); Apchi keeps them in Git as Trino's native files with their secrets in Vault, validates
+UI); Apchi keeps them in the official Trino chart's `values.yaml` in Git, with their secrets in
+Vault, validates
 every change on a real Trino before it merges, and the platform's GitOps delivery puts each
 merged change on the clusters.
 

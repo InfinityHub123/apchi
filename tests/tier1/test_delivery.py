@@ -1,8 +1,5 @@
-"""The delivery package: a configuration repository rendered for the official Trino chart.
-
-Rendered with helm against chart 1.45.0, the version the package is written for, so a chart
-that moved a key fails here.
-"""
+"""The delivery folder: what Apchi writes into `values.yaml`, rendered as Argo CD's official
+avp-helm plugin renders it (`helm template <app> .`), against the official chart 1.45.0."""
 
 import shutil
 import subprocess
@@ -12,12 +9,13 @@ from typing import Any
 import pytest
 import yaml
 
+from app import values
 from app.sections import client_certificates, raw_files
 
-PACKAGE = Path(__file__).resolve().parents[2] / "delivery"
+CHART = Path(__file__).resolve().parents[2] / "delivery" / "chart"
 CHART_VERSION = "1.45.0"
 
-CONFIGURATION = {
+FILES = {
     "catalogs/pg.properties": (
         "connector.name=postgresql\nconnection-password=<path:secret/data/a/pg#value#3>\n"
     ),
@@ -34,88 +32,74 @@ def official(tmp_path_factory: pytest.TempPathFactory) -> Path:
     where = tmp_path_factory.mktemp("official")
     subprocess.run(
         ["helm", "pull", "trino", "--repo", "https://trinodb.github.io/charts",
-         "--version", CHART_VERSION, "--untar", "-d", str(where)],
+         "--version", CHART_VERSION, "-d", str(where)],
         check=True, capture_output=True,
     )  # fmt: skip
-    return where / "trino"
+    (tgz,) = where.glob("*.tgz")
+    return tgz
 
 
-def _chart(tmp_path: Path, files: dict[str, str]) -> Path:
+def folder(tmp_path: Path, official: Path, files: dict[str, str], change: str = "c0ffee") -> Path:
+    """A client's folder after Apchi wrote `files` into its values."""
     chart = tmp_path / "chart"
-    shutil.copytree(PACKAGE / "chart", chart)
-    for path, content in files.items():
-        (chart / "config" / path).parent.mkdir(parents=True, exist_ok=True)
-        (chart / "config" / path).write_text(content)
+    shutil.copytree(CHART, chart)
+    (chart / "charts").mkdir(exist_ok=True)
+    shutil.copy(official, chart / "charts")
+    doc = values.load((chart / "values.yaml").read_text())
+    values.apply(doc, files)
+    values.stamp(doc, change)
+    (chart / "values.yaml").write_text(values.dump(doc))
     return chart
 
 
-def _helm(*arguments: str) -> str:
-    done = subprocess.run(["helm", "template", *arguments], capture_output=True, text=True)
+def render(chart: Path) -> list[dict[str, Any]]:
+    done = subprocess.run(
+        ["helm", "template", "trino-a", str(chart)], capture_output=True, text=True
+    )
     if done.returncode:
         raise RuntimeError(done.stderr)
-    return done.stdout
+    return [d for d in yaml.safe_load_all(done.stdout) if d]
 
 
-def values(tmp_path: Path, files: dict[str, str] = CONFIGURATION, *settings: str) -> dict[str, Any]:
-    rendered = _helm("trino-a", str(_chart(tmp_path, files)), "--set", "mode=values", *settings)
-    found: dict[str, Any] = yaml.safe_load(rendered)
+def named(documents: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
+    (found,) = [d for d in documents if d["kind"] == kind and d["metadata"].get("name") == name]
     return found
 
 
-def manifests(tmp_path: Path, *settings: str) -> list[dict[str, Any]]:
-    chart = _chart(tmp_path, CONFIGURATION)
-    rendered = _helm("trino-a", str(chart), "--set", "revision=abc", *settings)
-    return [d for d in yaml.safe_load_all(rendered) if d]
+def coordinator(documents: list[dict[str, Any]]) -> dict[str, Any]:
+    return named(documents, "Deployment", "trino-a-trino-coordinator")
 
 
-def test_the_official_chart_renders_with_the_values(tmp_path: Path, official: Path) -> None:
-    generated = tmp_path / "apchi.yaml"
-    generated.write_text(
-        yaml.safe_dump(values(tmp_path, CONFIGURATION, "--set", "gateway.url=http://gw"))
-    )
+def test_the_official_chart_renders_what_apchi_wrote(tmp_path: Path, official: Path) -> None:
+    documents = render(folder(tmp_path, official, FILES))
 
-    documents = [
-        d for d in yaml.safe_load_all(_helm("trino-a", str(official), "-f", str(generated))) if d
-    ]
-
-    (coordinator,) = [
-        d
-        for d in documents
-        if d["kind"] == "Deployment" and d["metadata"]["name"] == "trino-a-coordinator"
-    ]
-    pod = coordinator["spec"]["template"]
-    assert "checksum/apchi" in pod["metadata"]["annotations"]
-    assert coordinator["spec"]["strategy"] == {"type": "Recreate"}
-    (container,) = pod["spec"]["containers"]
-    assert container["lifecycle"]["preStop"]["exec"]["command"][-1] == "/etc/trino/apchi-drain.sh"
-    config = next(
-        d["data"]["config.properties"]
-        for d in documents
-        if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "trino-a-coordinator"
-    )
+    config = named(documents, "ConfigMap", "trino-a-trino-coordinator")["data"]["config.properties"]
     assert "query.max-run-time=1h" in config
+    # The platform's lines, which Apchi kept.
     assert "catalog.management=dynamic" in config
+    assert "catalog.store=file" in config
+    # A server file is a ConfigMap, so a secret reaches Trino through the environment.
     assert "<path:" not in config
     assert "some.password=${ENV:APCHI_" in config
+    env = named(documents, "Secret", "trino-a-apchi-env")["stringData"]
+    assert list(env.values()) == ["<path:secret/data/a/server#value#1>"]
+    catalogs = named(documents, "Secret", "trino-a-apchi-catalogs")["stringData"]
+    assert "connection-password=<path:secret/data/a/pg#value#3>" in catalogs["pg.properties"]
+
+    pod = coordinator(documents)["spec"]["template"]
+    assert "checksum/apchi" in pod["metadata"]["annotations"]
+    assert coordinator(documents)["spec"]["strategy"] == {"type": "Recreate"}
+    (container,) = pod["spec"]["containers"]
+    preStop = container["lifecycle"]["preStop"]["exec"]["command"]
+    assert preStop[-1] == "/etc/apchi/scripts/drain.sh"
 
 
-def test_files_land_where_apchi_tells_catalogs_and_admins_they_are(tmp_path: Path) -> None:
-    """A catalog names a certificate, and an Admin's property a Raw File, by these paths."""
-    mounts = values(tmp_path, {**CONFIGURATION, "raw/r": "<path:x#value#1>"})["secretMounts"]
-    paths = {m["name"]: m["path"] for m in mounts}
-    assert paths == {"apchi-certificates": client_certificates.MOUNT, "apchi-raw": raw_files.MOUNT}
-
-
-def test_a_secret_in_a_server_file_reaches_trino_through_the_environment(tmp_path: Path) -> None:
-    """Server files become ConfigMaps, so a secret value must not be in them."""
-    (env,) = [d for d in manifests(tmp_path) if d["metadata"].get("name") == "trino-a-apchi-env"]
-    assert list(env["stringData"].values()) == ["<path:secret/data/a/server#value#1>"]
-
-
-def test_a_property_the_platform_sets_fails_the_render(tmp_path: Path) -> None:
-    files = {**CONFIGURATION, "server/config.properties": "query.max-memory=1TB\n"}
-    with pytest.raises(RuntimeError, match="query.max-memory is set by the platform"):
-        values(tmp_path, files)
+def test_files_land_where_catalogs_and_admins_name_them(tmp_path: Path, official: Path) -> None:
+    pod = coordinator(render(folder(tmp_path, official, FILES)))["spec"]["template"]
+    (container,) = pod["spec"]["containers"]
+    mounts = {m["name"]: m["mountPath"] for m in container["volumeMounts"]}
+    assert mounts["apchi-certificates"] == client_certificates.MOUNT
+    assert mounts["apchi-raw"] == raw_files.MOUNT
 
 
 @pytest.mark.parametrize(
@@ -128,24 +112,31 @@ def test_a_property_the_platform_sets_fails_the_render(tmp_path: Path) -> None:
     ],
 )
 def test_only_what_trino_reads_at_startup_restarts_it(
-    tmp_path: Path, path: str, restarts: bool
+    tmp_path: Path, official: Path, path: str, restarts: bool
 ) -> None:
-    """Catalogs are applied by SQL, and the rules are re-read: neither changes the pods."""
-    before = values(tmp_path / "a")["coordinator"]["annotations"]
-    changed = {**CONFIGURATION, path: CONFIGURATION[path] + "# changed\n"}
-    after = values(tmp_path / "b", changed)["coordinator"]["annotations"]
+    """Catalogs are applied by SQL, and the rules re-read: neither changes the pods."""
+
+    def annotations(where: Path, files: dict[str, str]) -> Any:
+        pod = coordinator(render(folder(where, official, files)))["spec"]["template"]
+        return pod["metadata"]["annotations"]
+
+    before = annotations(tmp_path / "a", FILES)
+    after = annotations(tmp_path / "b", {**FILES, path: FILES[path] + "# changed\n"})
     assert (before != after) is restarts
 
 
-def test_without_a_gateway_a_restart_is_a_plain_recreate(tmp_path: Path) -> None:
-    coordinator = values(tmp_path)["coordinator"]
-    assert "lifecycle" not in coordinator
-    assert "apchi-drain.sh" not in coordinator["additionalConfigFiles"]
-    assert coordinator["deployment"]["strategy"] == {"type": "Recreate"}
+def test_every_change_changes_what_argo_cd_compares(tmp_path: Path, official: Path) -> None:
+    """So every cluster syncs every change and reports which one it took."""
+    documents = render(folder(tmp_path, official, FILES, change="abc123"))
+    assert named(documents, "ConfigMap", "trino-a-apchi-change")["data"] == {"change": "abc123"}
 
 
-def test_the_hooks_run_in_order_with_the_revision(tmp_path: Path) -> None:
-    jobs = {d["metadata"]["generateName"]: d for d in manifests(tmp_path) if d["kind"] == "Job"}
+def test_the_hooks_run_in_order_and_report_the_change(tmp_path: Path, official: Path) -> None:
+    jobs = {
+        d["metadata"]["generateName"]: d
+        for d in render(folder(tmp_path, official, FILES))
+        if d["kind"] == "Job"
+    }
     hooks = {
         name.removeprefix("trino-a-apchi-").removesuffix("-"): (
             job["metadata"]["annotations"]["argocd.argoproj.io/hook"],
@@ -160,36 +151,22 @@ def test_the_hooks_run_in_order_with_the_revision(tmp_path: Path) -> None:
         "unlock": ("PostSync", "2"),
         "report": ("SyncFail", "0"),
     }
-    script = jobs["trino-a-apchi-lock-"]["spec"]["template"]["spec"]["containers"][0]["command"][2]
-    assert "revision='abc'" in script
+    lock = jobs["trino-a-apchi-lock-"]["spec"]["template"]
+    script = lock["spec"]["containers"][0]["command"][2]
+    assert "change='c0ffee'" in script
+    assert lock["metadata"]["labels"]["apchi/change"] == "c0ffee"
+    # The Gateway runs in another namespace, so the cluster is registered by its full name.
+    assert 'trino="http://trino-a-trino.${POD_NAMESPACE}.svc:8080"' in script
 
 
-def test_every_commit_changes_what_argo_cd_compares(tmp_path: Path) -> None:
-    (revision,) = [
-        d for d in manifests(tmp_path) if d["metadata"].get("name") == "trino-a-apchi-revision"
+def test_every_script_is_valid_bash(tmp_path: Path, official: Path) -> None:
+    documents = render(folder(tmp_path, official, FILES))
+    scripts = [
+        d["spec"]["template"]["spec"]["containers"][0]["command"][2]
+        for d in documents
+        if d["kind"] == "Job"
     ]
-    assert revision["data"] == {"revision": "abc"}
-
-
-def test_every_script_is_valid_bash(tmp_path: Path) -> None:
-    for job in (
-        d for d in manifests(tmp_path, "--set", "gateway.url=http://gw") if d["kind"] == "Job"
-    ):
-        script = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    scripts += list(named(documents, "ConfigMap", "trino-a-apchi-scripts")["data"].values())
+    for script in scripts:
         checked = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
-        assert checked.returncode == 0, (job["metadata"]["name"], checked.stderr)
-    coordinator = values(tmp_path / "v", CONFIGURATION, "--set", "gateway.url=http://gw")[
-        "coordinator"
-    ]
-    for name in ("apchi-drain.sh", "apchi-rejoin.sh"):
-        script = coordinator["additionalConfigFiles"][name]
-        checked = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
-        assert checked.returncode == 0, (name, checked.stderr)
-
-
-def test_apchi_refuses_the_properties_delivery_refuses() -> None:
-    """Apchi checks early what delivery enforces; the two lists are one list."""
-    from app.sections.server import OWNED
-
-    owned = yaml.safe_load((PACKAGE / "chart" / "values.yaml").read_text())["owned"]
-    assert set(owned) == OWNED
+        assert checked.returncode == 0, (script[:80], checked.stderr)

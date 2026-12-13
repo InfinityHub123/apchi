@@ -1,9 +1,8 @@
 """Server configuration: `server/*.properties`, Trino's own files. An Admin's.
 
-Trino reads them only at startup, so a change restarts it. Delivery puts `config.properties` on
-every node, `coordinator.properties` and `worker.properties` into each role's
-`config.properties`, and the rest at `/etc/trino/<name>`. A property the platform sets is
-refused here; delivery refuses it too, and its list is the authority.
+Trino reads them only at startup, so a change restarts it. In the chart's values they are the
+official chart's property lists (`app.values`). A property the platform sets stays as written
+in the values: Apchi neither shows nor writes it, and refuses it here.
 """
 
 import re
