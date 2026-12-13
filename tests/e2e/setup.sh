@@ -36,7 +36,7 @@ for manifest in forgejo vault gateway warehouse; do
 done
 kubectl -n e2e rollout status deploy --timeout=300s > /dev/null
 
-forgejo() { kubectl -n e2e exec deploy/forgejo -- "$@"; }
+forgejo() { kubectl -n e2e exec -i deploy/forgejo -- "$@"; }
 if ! forgejo su git -c "forgejo admin user list" 2>/dev/null | grep -q apchi; then
   forgejo su git -c "forgejo admin user create --username apchi --password apchi-e2e \
     --email apchi@example.invalid --admin --must-change-password=false" > /dev/null
@@ -47,30 +47,26 @@ token=$(forgejo curl -sf -X POST "$api/users/apchi/tokens" -H 'Content-Type: app
 forgejo curl -sf -X POST "$api/user/repos" -H 'Content-Type: application/json' \
   -d '{"name": "configuration", "auto_init": true, "default_branch": "main"}' > /dev/null || true
 
-echo "== Argo CD $argocd_version, with the delivery package as its plugin"
+echo "== Argo CD $argocd_version, with the Vault Plugin's Helm plugin"
 kubectl -n argocd apply --server-side --force-conflicts -f \
   "https://raw.githubusercontent.com/argoproj/argo-cd/$argocd_version/manifests/install.yaml" > /dev/null
 # Notice a new commit within seconds, rather than the default three minutes.
 kubectl -n argocd patch configmap argocd-cm --type merge \
   -p '{"data": {"timeout.reconciliation": "10s"}}' > /dev/null
-kubectl -n argocd create configmap apchi-delivery-plugin \
-  --from-file=plugin.yaml="$root/delivery/plugin.yaml" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
-# The package's tree, flattened into ConfigMap keys and mounted back at its paths.
-files=$(cd "$root/delivery" && find . -type f ! -name '*.md' ! -name application.yaml | sed 's|^\./||' | sort)
-args=(); items=''
-for file in $files; do
-  key=$(echo "$file" | tr '/' '_')
-  args+=(--from-file="$key=$root/delivery/$file")
-  items="$items{\"key\": \"$key\", \"path\": \"$file\"},"
-done
-kubectl -n argocd create configmap apchi-delivery "${args[@]}" --dry-run=client -o yaml | kubectl apply -f - > /dev/null
+kubectl -n argocd create configmap avp-helm --from-file=plugin.yaml="$here/manifests/avp-helm.yaml" \
+  --dry-run=client -o yaml | kubectl apply -f - > /dev/null
 kubectl -n argocd patch deployment argocd-repo-server --type strategic \
   --patch-file "$here/manifests/argocd-cmp.yaml" > /dev/null
-kubectl -n argocd patch deployment argocd-repo-server --type strategic -p "{\"spec\": {\"template\": {
-  \"metadata\": {\"annotations\": {\"e2e/package\": \"$(cat $(printf "$root/delivery/%s " $files) | sha256sum | cut -c1-16)\"}},
-  \"spec\": {\"volumes\": [{\"name\": \"apchi-delivery\", \"configMap\": {\"name\": \"apchi-delivery\",
-  \"defaultMode\": 493, \"items\": [${items%,}]}}]}}}}" > /dev/null
 kubectl -n argocd rollout status deploy argocd-repo-server --timeout=300s > /dev/null
+
+echo "== The client's folder, as the platform's setup automation writes it"
+# The delivery chart, the official chart beside it, and values sized for kind.
+folder=$(mktemp -d)
+cp -r "$root/delivery/chart/." "$folder"
+helm pull trino --repo https://trinodb.github.io/charts --version "$chart_version" -d "$folder/charts"
+(cd "$root" && uv run python "$here/seed.py" "$folder") |
+  forgejo curl -sf -X POST "$api/repos/apchi/configuration/contents" \
+    -H 'Content-Type: application/json' --data @- > /dev/null || echo "the folder is already there"
 
 echo "== Apchi"
 kubectl -n trino create secret generic apchi-git --from-literal=token="$token" \
@@ -83,7 +79,7 @@ helm upgrade --install apchi "$root/charts/apchi" -n trino --wait --timeout 300s
   --set git.repository=apchi/configuration --set git.existingSecret=apchi-git \
   --set vault.url=http://vault.e2e:8200 --set vault.mount=secret --set vault.prefix=apchi \
   --set vault.tokenSecret=apchi-vault \
-  --set 'clusters={trino-a,trino-b}' \
+  --set 'clusters={trino-a,trino-b}' --set git.folder=trino \
   --set validation.catalogConnectivityBlocksApply=true > /dev/null
 # The rollout picks up a rebuilt image of the same tag.
 kubectl -n trino rollout restart deploy/apchi > /dev/null
@@ -102,30 +98,9 @@ spec:
   source:
     repoURL: http://forgejo.e2e:3000/apchi/configuration.git
     targetRevision: main
-    path: .
+    path: trino
     plugin:
-      name: apchi-delivery
-      env:
-        - {name: CHART_VERSION, value: "$chart_version"}
-        - name: HELM_VALUES
-          value: |
-            server:
-              workers: 0
-            coordinator:
-              config:
-                nodeScheduler:
-                  includeCoordinator: true
-                query:
-                  maxMemoryPerNode: 400MB
-              jvm:
-                maxHeapSize: 1G
-              resources:
-                requests: {cpu: 100m, memory: 1Gi}
-        - name: DELIVERY_VALUES
-          value: |
-            drainTimeoutSeconds: 60
-            gateway:
-              url: http://trino-gateway.e2e:8080
+      name: argocd-vault-plugin-helm
   destination:
     server: https://kubernetes.default.svc
     namespace: trino

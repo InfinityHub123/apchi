@@ -22,9 +22,9 @@ Two breaks the committed contract cannot show you, and which belong here when th
 
 ### Breaking
 
-Apchi manages Trino's native configuration files in Git, with their secrets in Vault, and the
-platform's Argo CD delivers them with the official Trino chart and the package in `delivery/`
-(ADR-0012). There is no migration: nobody runs the earlier design.
+Apchi edits the official Trino chart's `values.yaml` in each client's folder in Git, with the
+secrets in Vault, and Argo CD renders the folder with the Vault Plugin's Helm plugin (ADR-0012).
+There is no migration: nobody runs the earlier design.
 
 - MongoDB, Snapshots, rollback, local users and API tokens are gone. History is the Git
   repository's; a failed sync is reverted.

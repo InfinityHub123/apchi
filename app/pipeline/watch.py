@@ -2,7 +2,7 @@
 
 Delivery's hook Jobs write each cluster's status to `apchi-delivery-<cluster>` in the Trino
 namespace, so Apchi needs no route to Argo CD. Apchi's own decisions live in `apchi-control`:
-the revisions it abandoned, which a sync still waiting for the lock must not roll out, and
+the changes it abandoned, which a sync still waiting for the lock must not roll out, and
 whether delivery is halted. Both are read afresh on every pass, so a restarted Apchi picks up
 where it was.
 
@@ -26,7 +26,7 @@ from app.repo import REVERT_PREFIX, Repo
 logger = logging.getLogger(__name__)
 
 CONTROL: Final = "apchi-control"
-#: How many abandoned revisions to remember: far more than can be waiting at once.
+#: How many abandoned changes to remember: far more than can be waiting at once.
 _REMEMBERED: Final = 20
 
 
@@ -34,7 +34,8 @@ class ClusterStatus(BaseModel):
     """What delivery last reported for one cluster."""
 
     cluster: str
-    revision: str | None = None
+    #: The change id of the values file the cluster last took.
+    change: str | None = None
     phase: str | None = None
     step: str | None = None
     summary: str | None = None
@@ -55,8 +56,9 @@ class Watcher:
         found = []
         for cluster in self._settings.clusters:
             data = await self._kubernetes.config_map(f"apchi-delivery-{cluster}") or {}
-            # Logs are Trino's and the Jobs' own words, which can quote a credential.
-            data = {key: redact(value) for key, value in data.items()}
+            # Logs are Trino's and the Jobs' own words, which can quote a credential. An empty
+            # value is none: a folder the automation wrote has no change id yet.
+            data = {key: redact(value) for key, value in data.items() if value}
             found.append(ClusterStatus.model_validate({**data, "cluster": cluster}))
         return found
 
@@ -81,17 +83,16 @@ class Watcher:
         if await self.halted():
             return
         (head,) = await self._repo.git.history(self._repo.main, 1)
-        failed = [
-            s for s in await self.statuses() if s.phase == "failed" and s.revision == head.sha
-        ]
-        if not failed:
+        change = await self._repo.change_at(head.sha)
+        failed = [s for s in await self.statuses() if s.phase == "failed" and s.change == change]
+        if change is None or not failed:
             return
         why = "; ".join(f"{s.cluster}: {s.message or 'the sync failed'}" for s in failed)
         if head.message.startswith(REVERT_PREFIX):
             await self._halt(f"the revert {head.sha[:12]} failed to sync too: {why}")
             return
         control = await self._control()
-        abandoned = [*control.get("abandoned", "").split(), head.sha][-_REMEMBERED:]
+        abandoned = [*control.get("abandoned", "").split(), change][-_REMEMBERED:]
         await self._kubernetes.set_config_map(
             CONTROL, {**control, "abandoned": " ".join(abandoned)}
         )

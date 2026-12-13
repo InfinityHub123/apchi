@@ -1,5 +1,5 @@
-# The delivery package as Argo CD's config management plugin: a sidecar of the repo server with
-# helm and the Vault Plugin, the package mounted from ConfigMaps setup.sh makes.
+# The Argo CD Vault Plugin's Helm plugin, as a platform installs it: a sidecar of the repo server
+# with helm and argocd-vault-plugin.
 spec:
   template:
     spec:
@@ -16,7 +16,7 @@ spec:
           volumeMounts:
             - {name: tools, mountPath: /tools}
       containers:
-        - name: apchi-delivery
+        - name: avp-helm
           image: alpine/k8s:1.31.4
           command: [/var/run/argocd/argocd-cmp-server]
           securityContext:
@@ -32,11 +32,9 @@ spec:
             - {name: var-files, mountPath: /var/run/argocd}
             - {name: plugins, mountPath: /home/argocd/cmp-server/plugins}
             - {name: cmp-tmp, mountPath: /tmp}
-            - {name: apchi-delivery-plugin, mountPath: /home/argocd/cmp-server/config/plugin.yaml, subPath: plugin.yaml}
-            - {name: apchi-delivery, mountPath: /home/argocd/apchi-delivery}
+            - {name: avp-helm, mountPath: /home/argocd/cmp-server/config/plugin.yaml, subPath: plugin.yaml}
             - {name: tools, mountPath: /usr/local/bin/argocd-vault-plugin, subPath: argocd-vault-plugin}
       volumes:
         - {name: tools, emptyDir: {}}
         - {name: cmp-tmp, emptyDir: {}}
-        - {name: apchi-delivery-plugin, configMap: {name: apchi-delivery-plugin}}
-        - {name: apchi-delivery, configMap: {name: apchi-delivery, defaultMode: 0755}}
+        - {name: avp-helm, configMap: {name: avp-helm}}

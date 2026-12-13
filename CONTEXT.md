@@ -1,6 +1,6 @@
 # Apchi
 
-Apchi is a management layer over a Trino deployment's native configuration files. People edit
+Apchi is a management layer over a Trino deployment's configuration. People edit
 the configuration through Apchi's Web UI and REST API; Apchi keeps the files in Git and their
 secrets in Vault, validates every change against a real Trino before it merges, and the
 platform's delivery puts each merged change on the clusters. Apchi owns what Trino is
@@ -41,8 +41,9 @@ One Trino cluster: a coordinator and its workers. One Apchi manages one or more 
 and they all run the same configuration.
 
 **Configuration Repository**:
-The Git repository holding the configuration as Trino's own files. Apchi is its only writer;
-its main branch is what the clusters run.
+The Git repository holding each client's folder: the official Trino chart and its values file.
+Apchi writes its part of the values; admins may edit the rest by hand. Its main branch is what
+the clusters run.
 
 **Section**:
 One kind of file in the Configuration Repository, as Apchi edits it: catalogs, permissions,

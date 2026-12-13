@@ -1,9 +1,10 @@
 # Apchi: design
 
-Apchi is a management layer over a Trino deployment's native configuration files. It edits
-them, keeps them in Git with their secrets in Vault, and validates every change on a real
-Trino before it merges. The platform's delivery -- Argo CD, the official Trino chart and the
-delivery package in `delivery/` -- puts each merged change on the clusters. Apchi owns *what*
+Apchi is a management layer over a Trino deployment's configuration. It edits the official
+Trino chart's `values.yaml` in each client's folder in Git, keeps the secrets in Vault, and
+validates every change on a real Trino before it merges. Argo CD, with the Argo CD Vault
+Plugin's Helm plugin, renders the folder and puts each merged change on the clusters; nothing is
+installed in Argo CD for Apchi. Apchi owns *what*
 Trino is configured to do; the platform owns *how* it is delivered. ADR-0012 records the
 decision and the alternatives; the vocabulary is `CONTEXT.md`'s.
 
@@ -11,24 +12,30 @@ decision and the alternatives; the vocabulary is `CONTEXT.md`'s.
 
 ```
                  Git provider (GitLab; Forgejo in tests)
-   Apchi  ──────▶  the configuration repository: Trino's own files
+   Apchi  ──────▶  the configuration repository: a chart folder per client, its values.yaml
      │    ──────▶  Vault: every secret, versioned
      │                         │
      │                         ▼
-     │            Argo CD + the Vault Plugin + the delivery package
-     │                         │ one Application per cluster
+     │            Argo CD + the Vault Plugin's Helm plugin
+     │                         │ one Application per cluster, on the client's folder
      ▼                         ▼
    the Trino namespace: the validation probe, each cluster, and delivery's status
 ```
 
-Per Trino namespace: one Apchi and one or more clusters, each an Argo CD Application of the
-official `trinodb/charts` chart. Shared by the platform: the Git provider, Vault, Argo CD and
+Per client: one Apchi, one folder, and one to three clusters, each an Argo CD Application on
+the folder. Shared by the platform: the Git provider, Vault, Argo CD and
 the Trino Gateway. Apchi reaches the Git provider, Vault and the Kubernetes API in its own
 namespace, and nothing else: it needs no route to Argo CD.
 
 ## 2. The configuration repository
 
-Only Trino's own files, which Apchi alone writes:
+Each client's folder is a Helm chart, which the platform's setup automation creates from
+`delivery/chart`: the official chart in `charts/`, the delivery templates, and `values.yaml`.
+Apchi edits only its keys in `values.yaml`, keeping every other byte as written -- the
+automation's settings, an admin's hand edits, comments (`app/values.py`, `delivery/README.md`).
+
+Inside Apchi the configuration is Trino's own files, which `app/values.py` maps to and from those
+keys:
 
 | File | Section | Trino reads it |
 |---|---|---|
@@ -100,10 +107,10 @@ network may not be the clusters'.
 
 ## 5. Delivery
 
-Each cluster's Application renders, through the Vault Plugin's Helm command (`delivery/render.sh`),
-the official chart with the platform's values and then the values `delivery/chart` derives from
-the files, plus the Secrets and hook Jobs beside them. The platform pins a version of the package
-and owns it. `delivery/README.md` is its contract.
+Each cluster's Application renders the client's folder with the Vault Plugin's Helm plugin --
+`helm template <cluster> . | argocd-vault-plugin generate -` -- which the platform already runs:
+the official chart with the values, and beside it the delivery templates' Secrets and hook
+Jobs. `delivery/README.md` is the contract.
 
 A sync, per cluster:
 
@@ -125,8 +132,9 @@ workers use the chart's graceful shutdown. That covers every restart, whatever c
 Without a Gateway a restart is a plain `Recreate`. A secret in a server file reaches Trino as
 `${ENV:...}`, because server files become ConfigMaps.
 
-Every commit changes a ConfigMap naming it, so every cluster syncs every commit and its
-status always names the commit it last took.
+Each commit Apchi makes stamps a change id into the values (`apchi.change`): the chart cannot
+know the commit it is rendered from, so the Jobs report the change id, and a ConfigMap carrying it
+makes every cluster sync every change.
 
 ## 6. Watching, reverting, halting
 
@@ -135,7 +143,7 @@ Delivery writes each cluster's status to `apchi-delivery-<cluster>`: the commit,
 the reason and the log lines. Apchi reads it (`GET /delivery`, logs redacted) and, when a
 cluster failed `main`'s head:
 
-- it records the commit as **abandoned** in `apchi-control`, so a sync of it still waiting for
+- it records the change as **abandoned** in `apchi-control`, so a sync of it still waiting for
   the lock stops -- Argo CD does not cancel a running sync when a new commit arrives;
 - it checks Vault still holds every version the earlier commit names, and commits a **revert**
   with the reason, delivered like any other commit.

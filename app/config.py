@@ -159,6 +159,8 @@ class Settings(BaseSettings):
     #: The branch that runs, and how the branches of the Candidate's merge requests start.
     git_main_branch: str = "main"
     git_candidate_prefix: str = "apchi-candidate"
+    #: This client's chart folder in the repository: where its `values.yaml` is.
+    git_folder: str = ""
 
     #: Where secret values are kept: a KV version 2 mount, and the path under it. Apchi signs
     #: in with `vault_token`, or else with its service account through Vault's Kubernetes

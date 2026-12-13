@@ -23,7 +23,8 @@ async def _stored(repo: Repo) -> dict[str, str]:
     """The Candidate's files, as Git holds them."""
     request = await repo.merge_request()
     assert request is not None
-    return {path: content for path, (content, _) in (await repo.git.files(request.branch)).items()}
+    files, _, _ = await repo._stored(request.branch)
+    return files
 
 
 async def test_git_holds_a_placeholder_and_never_the_secret(repo: Repo) -> None:
@@ -49,7 +50,10 @@ async def test_an_unchanged_secret_keeps_its_version(repo: Repo) -> None:
 
 
 async def test_a_raw_file_and_a_key_are_secret_whole(repo: Repo) -> None:
-    await repo.save(await repo.load(), {"raw/rules.json": "{}", "certificates/c.key": "KEY"})
+    await repo.save(
+        await repo.load(),
+        {"raw/rules.json": "{}", "certificates/c.pem": "PEM", "certificates/c.key": "KEY"},
+    )
 
     stored = await _stored(repo)
     assert stored["raw/rules.json"].startswith("<path:")
@@ -81,7 +85,7 @@ async def test_review_names_each_file_and_reset_discards_them(repo: Repo) -> Non
 
     await repo.reset()
     assert await repo.review() == []
-    assert (await repo.load()).files.keys() == {"README.md"}
+    assert (await repo.load()).files == {}
 
 
 async def _merged(repo: Repo, files: dict[str, str | None]) -> None:
@@ -131,3 +135,44 @@ async def test_two_first_edits_at_once_leave_one_candidate(repo: Repo) -> None:
     with pytest.raises(Conflict):
         await repo.save(second, {"raw/b": "2"})
     assert [str(change) for change in await repo.review()] == ["+raw/a"]
+
+
+async def test_apchi_edits_only_its_keys_in_the_values_file(repo: Repo) -> None:
+    """The platform's automation and admins write the rest of the file, comments included."""
+    written = """\
+# Written by the platform's setup automation.
+trino:
+  server:
+    workers: 3  # three per cluster
+  additionalConfigProperties:
+    - catalog.management=dynamic
+apchi:
+  trinoUser: apchi
+"""
+    await repo.git.commit(repo.main, {"values.yaml": (written, None)}, "setup", "platform")
+    candidate = await repo.load()
+    await repo.save(
+        candidate,
+        {
+            "server/config.properties": "query.max-run-time=1h\nsome.password=s3cret\n",
+            CATALOG: PG,
+        },
+    )
+
+    request = await repo.merge_request()
+    assert request is not None
+    found = await repo.git.read(request.branch, "values.yaml")
+    assert found is not None
+    text = found[0]
+    assert text.startswith("# Written by the platform's setup automation.\n")
+    assert "workers: 3  # three per cluster" in text
+    assert "trinoUser: apchi" in text
+    # The platform's own line stays, and Apchi's join it.
+    assert "- catalog.management=dynamic\n    - query.max-run-time=1h" in text
+    # A secret in a server file reaches Trino through the environment, never a ConfigMap.
+    assert "s3cret" not in text
+    assert "- some.password=${ENV:APCHI_" in text
+    assert "connector: postgresql" in text
+    assert "checksum/apchi:" in text
+    # The platform's line is not Apchi's to show or change.
+    assert "catalog.management" not in (await repo.load()).files["server/config.properties"]

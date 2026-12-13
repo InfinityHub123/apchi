@@ -109,13 +109,13 @@ def statuses(apchi: httpx.Client) -> dict[str, Any]:
 
 
 def delivered(apchi: httpx.Client, timeout: float = 900) -> str:
-    """Wait until every cluster has synced `main`'s head, and return it."""
+    """Wait until every cluster has taken the change at `main`, and return its id."""
 
     def done() -> str | None:
         delivery = statuses(apchi)
         clusters = delivery["clusters"]
-        if all(c["revision"] == delivery["main"] and c["phase"] == "succeeded" for c in clusters):
-            return str(delivery["main"])
+        if all(c["change"] == delivery["change"] and c["phase"] == "succeeded" for c in clusters):
+            return str(delivery["change"])
         return None
 
     found: str = wait("every cluster to sync main", done, timeout)

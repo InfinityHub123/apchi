@@ -43,6 +43,8 @@ class HistoryEntry(BaseModel):
 
 class Delivery(BaseModel):
     main: str
+    #: The change id at `main`, which each cluster's `change` is compared with.
+    change: str | None
     merged_at: str
     halted: str | None = None
     clusters: list[ClusterStatus]
@@ -124,12 +126,13 @@ async def history(
 
 @router.get("/delivery", response_model=Delivery, summary="Where each cluster's delivery is")
 async def delivery(repo: RepoDep, watcher: WatcherDep) -> Delivery:
-    """What delivery last reported for each cluster, against what `main` holds. A cluster
-    whose revision is still not `main` long after `merged_at` was never picked up by Argo CD,
+    """What delivery last reported for each cluster, against the change `main` holds. A cluster
+    whose change is still not `main`'s long after `merged_at` was never picked up by Argo CD,
     whose own UI has the reason."""
     (head,) = await repo.git.history(repo.main, 1)
     return Delivery(
         main=head.sha,
+        change=await repo.change_at(head.sha),
         merged_at=head.date,
         halted=await watcher.halted(),
         clusters=await watcher.statuses(),

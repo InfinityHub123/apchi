@@ -44,7 +44,9 @@ class PodState(BaseModel):
 
 @runtime_checkable
 class KubernetesAdapter(Protocol):
-    async def pod_spec(self, deployment: str) -> dict[str, Any]: ...
+    async def pod_spec(self, cluster: str) -> dict[str, Any]:
+        """A cluster's coordinator pod template, so the probe runs what the cluster runs."""
+        ...
 
     async def create_pod(self, manifest: dict[str, Any]) -> None: ...
 
@@ -110,15 +112,21 @@ class RealKubernetes:
                 return None
             raise
 
-    async def pod_spec(self, deployment: str) -> dict[str, Any]:
-        """The Deployment's pod template, so the probe runs what the cluster runs."""
+    async def pod_spec(self, cluster: str) -> dict[str, Any]:
+        """Found by the official chart's labels, since its names depend on the release."""
         from kubernetes import client
 
         self._load()
         found = await self._call(
-            self._apps_api.read_namespaced_deployment, deployment, self._namespace
+            self._apps_api.list_namespaced_deployment,
+            self._namespace,
+            label_selector=f"app.kubernetes.io/instance={cluster},"
+            "app.kubernetes.io/component=coordinator",
         )
-        return dict(client.ApiClient().sanitize_for_serialization(found.spec.template.spec))
+        if not found.items:
+            raise LookupError(f"cluster {cluster!r} has no coordinator Deployment here")
+        spec = found.items[0].spec.template.spec
+        return dict(client.ApiClient().sanitize_for_serialization(spec))
 
     async def create_pod(self, manifest: dict[str, Any]) -> None:
         await self._call(self._core().create_namespaced_pod, self._namespace, manifest)

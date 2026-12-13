@@ -1,7 +1,7 @@
 # The coordinator's preStop: leave the Gateway's routing, then wait for every query to finish,
 # so a restart loses none.
 backend='{{ .Release.Name }}'
-gateway='{{ .Values.gateway.url }}'
+gateway='{{ .Values.apchi.gateway.url }}'
 # The header the Gateway's API takes, from its mounted Secret when there is one.
 gateway_auth() {
   if [ -r /etc/apchi-gateway/authorization ]; then
@@ -16,7 +16,7 @@ curl -sf -X POST -H "$(gateway_auth)" \
   "$gateway/gateway/backend/deactivate/$backend" > /dev/null || log "could not leave routing"
 log "out of routing"
 
-while queries=$(curl -sf -H "X-Trino-User: {{ .Values.trinoUser }}" http://localhost:8080/v1/query); do
+while queries=$(curl -sf -H "X-Trino-User: {{ .Values.apchi.trinoUser }}" http://localhost:8080/v1/query); do
   case "$queries" in
     *'"state":"QUEUED"'*|*'"state":"WAITING_FOR_RESOURCES"'*|*'"state":"DISPATCHING"'*|\
     *'"state":"PLANNING"'*|*'"state":"STARTING"'*|*'"state":"RUNNING"'*|*'"state":"FINISHING"'*)
