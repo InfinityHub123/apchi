@@ -26,7 +26,7 @@ package in `delivery/`, which this repository ships for them to pin.
 | Certificate mapping | `certificate-mapping/user-mapping.json` | Yes |
 | Resource groups | `resource-groups/resource-groups.json` | Yes |
 | Server configuration (Admin, in Git) | `trino.additionalConfigProperties` and the chart's other property lists | Yes |
-| Raw Files (Admin, in Git) | `apchi.rawFiles.<name>` | At Trino's next restart |
+| Raw Files (Admin, in Git) | `trino.apchi.rawFiles.<name>` | Yes |
 
 An Admin edits the server configuration and Raw Files in `values.yaml` by hand, in a merge
 request the pipeline validates like any other; Apchi reads them and never writes them. A

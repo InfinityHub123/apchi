@@ -74,8 +74,8 @@ An unchanged secret keeps its version, so every commit names exactly the values 
 ## Delivery
 
 - **Restarts** follow Kubernetes: a changed pod template rolls the pods. The chart hashes its
-  ConfigMaps; Apchi writes a checksum annotation over what Trino reads at startup that the chart
-  does not hash.
+  ConfigMaps, and the delivery values' own pod annotation hashes `trino.apchi`: the Secrets
+  Trino reads at startup. Apchi computes nothing, so an edit made by hand restarts Trino too.
 - **Reloads without a restart:** access rules, through `accessControl.refreshPeriod`; catalogs,
   through SQL. Resource groups, server properties and the certificate mapping are read only at
   startup -- tested on Trino 484.
