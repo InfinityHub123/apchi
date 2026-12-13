@@ -30,13 +30,26 @@ export const useHistory = (limit = 50) =>
     queryFn: () => api.GET("/api/v1/history", { params: { query: { limit } } }).then(unwrap),
   });
 
-/** Pending while an Apply validates and merges, so it is polled until it is not. */
-export const useApplyStatus = () =>
-  useQuery({
+/**
+ * The merge request's pipeline, polled while it runs and while a passed one merges. When the
+ * merge request is gone -- merged -- everything is read again: the Candidate is now `main`.
+ */
+export const useApplyStatus = () => {
+  const queries = useQueryClient();
+  return useQuery({
     queryKey: ["apply"],
-    queryFn: () => api.GET("/api/v1/apply").then(unwrap),
-    refetchInterval: (query) => (query.state.data?.state === "pending" ? 2_000 : false),
+    queryFn: async () => {
+      const before = queries.getQueryData<S["ApplyStatus"]>(["apply"]);
+      const now = await api.GET("/api/v1/apply").then(unwrap);
+      if (before?.merge_request && !now.merge_request) {
+        void queries.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "apply" });
+      }
+      return now;
+    },
+    refetchInterval: (query) =>
+      query.state.data?.state === "pending" || query.state.data?.state === "success" ? 2_000 : false,
   });
+};
 
 export const useApply = () => useEdit(() => api.POST("/api/v1/apply").then(unwrap));
 export const useReset = () => useEdit(() => api.POST("/api/v1/candidate/reset").then(done));

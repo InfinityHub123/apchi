@@ -1,14 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { REVIEW, stubApi } from "./fixtures";
 
-/** Review and apply: what would change, and the verdict. */
+const PIPELINE = "http://forgejo.e2e:3000/apchi/configuration/actions/runs/1/jobs/0";
+
+/** Review and apply: what would change, and the merge request's pipeline. */
 
 test("the review lists each changed file and applies them", async ({ page }) => {
   let applied = false;
   await stubApi(page, {
     "POST /api/v1/apply": () => {
       applied = true;
-      return { merge_request: REVIEW.merge_request, head: "c0ffee", state: "pending", description: "", failures: [], warnings: [] };
+      return { merge_request: REVIEW.merge_request, head: "c0ffee", state: "pending", description: "", pipeline: PIPELINE };
     },
   });
   await page.goto("/review");
@@ -18,22 +20,28 @@ test("the review lists each changed file and applies them", async ({ page }) => 
   await expect.poll(() => applied).toBe(true);
 });
 
-test("a refusal names the file and Trino's reason, and a warning is amber", async ({ page }) => {
+test("a refused pipeline links to its log, and Apply runs it again", async ({ page }) => {
+  let applied = false;
   await stubApi(page, {
     "GET /api/v1/apply": {
       merge_request: REVIEW.merge_request,
       head: "c0ffee",
       state: "failure",
-      description: "Validation failed",
-      failures: [{ file: "catalogs/warehouse.properties", reason: "password authentication failed for user reader" }],
-      warnings: [],
+      description: "validate / validate (pull_request): Failing after 12s",
+      pipeline: PIPELINE,
+    },
+    "POST /api/v1/apply": () => {
+      applied = true;
+      return { merge_request: REVIEW.merge_request, head: "c0ffee", state: "pending", description: "", pipeline: null };
     },
   });
   await page.goto("/review");
   const verdict = page.getByRole("region", { name: "The last Apply" });
   await expect(verdict).toContainText("Refused");
-  await expect(verdict).toContainText("catalogs/warehouse.properties");
-  await expect(verdict).toContainText("password authentication failed");
+  await expect(verdict).toContainText("Failing after 12s");
+  await expect(verdict.getByRole("link", { name: "The pipeline" })).toHaveAttribute("href", PIPELINE);
+  await page.getByRole("button", { name: "Apply again" }).click();
+  await expect.poll(() => applied).toBe(true);
 });
 
 test("Discard asks first", async ({ page }) => {

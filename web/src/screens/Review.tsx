@@ -11,8 +11,8 @@ const ACTION = {
 } as const;
 
 /**
- * What applying would change, file by file, and applying it: Apchi runs the files on a
- * throwaway Trino and, if Trino accepts them, merges.
+ * What applying would change, file by file, and applying it: Apply opens the merge request,
+ * whose pipeline runs the configuration on a throwaway Trino, and it merges once that passes.
  */
 export function ReviewScreen() {
   const review = useReview();
@@ -20,12 +20,13 @@ export function ReviewScreen() {
   const apply = useApply();
   const changes = review.data?.changes ?? [];
   const pending = status.data?.state === "pending" || apply.isPending;
+  const failed = status.data?.state === "failure";
 
   return (
     <div className="page" style={{ maxWidth: 1100 }}>
       <PageHead
         title="Review and apply"
-        sub="Applying runs these files on a throwaway Trino, then merges them for delivery."
+        sub="Applying opens the merge request: its pipeline runs these changes on a throwaway Trino, and they merge for delivery once it passes."
       >
         {review.data?.merge_request && (
           <a className="btn" href={review.data.merge_request} target="_blank" rel="noreferrer">
@@ -39,7 +40,7 @@ export function ReviewScreen() {
           onClick={() => apply.mutate()}
         >
           <Icon name="check" size={14} width={2} />
-          {pending ? "Applying…" : `Apply ${plural(changes.length, "change")}`}
+          {pending ? "Applying…" : failed ? "Apply again" : `Apply ${plural(changes.length, "change")}`}
         </button>
       </PageHead>
       <ErrorNote error={review.error ?? apply.error} />
@@ -78,10 +79,16 @@ export function ReviewScreen() {
 
 function Verdict({ status }: { status: ReturnType<typeof useApplyStatus>["data"] }) {
   if (status === undefined || status.state === "none") return null;
+  const log = status.pipeline && (
+    <a href={status.pipeline} target="_blank" rel="noreferrer">
+      The pipeline
+    </a>
+  );
   if (status.state === "pending") {
     return (
       <div className="note note--blue note--flush" role="status">
-        Validating on a throwaway Trino, then merging. This takes a minute or two.
+        Validating on a throwaway Trino in the merge request's pipeline; it merges once that
+        passes. This takes a minute or two. {log}
       </div>
     );
   }
@@ -90,7 +97,7 @@ function Verdict({ status }: { status: ReturnType<typeof useApplyStatus>["data"]
       <div className="chd">
         {status.state === "success" ? (
           <Pill tone="g" dot>
-            Applied
+            Passed
           </Pill>
         ) : (
           <Pill tone="r" dot>
@@ -100,16 +107,14 @@ function Verdict({ status }: { status: ReturnType<typeof useApplyStatus>["data"]
         <span className="ct mono">{status.head?.slice(0, 12)}</span>
         <span className="sm muted">{status.description}</span>
       </div>
-      {status.state === "success" && (
-        <div className="note">Merged. Each cluster syncs it in turn: the Overview follows them.</div>
-      )}
-      {[...status.failures.map((f) => ["r", f] as const), ...status.warnings.map((f) => ["a", f] as const)].map(
-        ([tone, f], i) => (
-          <div key={i} className={`note ${tone === "r" ? "note--red" : "note--amber"}`}>
-            {f.file && <div className="mono">{f.file}</div>}
-            {f.reason}
-          </div>
-        ),
+      {status.state === "success" ? (
+        <div className="note">Merging. Each cluster syncs it in turn: the Overview follows them.</div>
+      ) : (
+        <div className="note note--red">
+          The pipeline refused it, and nothing merged. Its log says which file and why. Fix it and
+          apply again — or, if the cause has passed, such as a database that was down, apply
+          again as it is: that runs the pipeline again. {log}
+        </div>
       )}
     </section>
   );
