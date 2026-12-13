@@ -35,16 +35,11 @@ class Forgejo:
         response.raise_for_status()
         return response.json() if response.content else None
 
-    async def files(self, ref: str) -> dict[str, tuple[str, str]]:
-        tree = await self._get(f"/git/trees/{ref}", recursive="true", per_page=10000)
-        files: dict[str, tuple[str, str]] = {}
-        for entry in (tree or {}).get("tree", []):
-            if entry["type"] == "blob":
-                response = await self._http.get(f"{self._repo}/git/blobs/{entry['sha']}")
-                response.raise_for_status()
-                content = base64.b64decode(response.json()["content"]).decode()
-                files[entry["path"]] = (content, entry["sha"])
-        return files
+    async def read(self, ref: str, path: str) -> tuple[str, str] | None:
+        found = await self._get(f"/contents/{path}", ref=ref)
+        if found is None:
+            return None
+        return base64.b64decode(found["content"]).decode(), found["sha"]
 
     async def head(self, branch: str) -> str | None:
         found = await self._get(f"/branches/{branch}")

@@ -29,7 +29,7 @@ rules:
   # The coordinator's image and pull secrets, which the probe runs with.
   - apiGroups: [apps]
     resources: [deployments]
-    verbs: [get]
+    verbs: [get, list]
   # Delivery's status, and Apchi's own: the revisions it abandoned, and a halt.
   - apiGroups: [""]
     resources: [configmaps]

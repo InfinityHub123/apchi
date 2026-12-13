@@ -87,25 +87,24 @@ def test_a_failed_sync_is_reverted_and_the_other_cluster_never_takes_it(
     observer = Observer(apchi)
 
     assert apply(apchi)["state"] == "success"
-    bad = statuses(apchi)["main"]
+    bad, bad_commit = statuses(apchi)["change"], statuses(apchi)["main"]
     reverted = delivered(apchi)
     observer.stop()
 
     history = apchi.get("/history", params={"limit": 3}).json()
-    assert history[0]["sha"] == reverted
-    assert history[0]["message"].startswith(f"Revert {bad[:12]}")
+    assert history[0]["message"].startswith(f"Revert {bad_commit[:12]}")
     assert apchi.get("/resource-groups").status_code == 404
     failed = [
         cluster
         for sample in observer.seen
         for cluster, status in sample.items()
-        if status["revision"] == bad and status["phase"] == "failed"
+        if status["change"] == bad and status["phase"] == "failed"
     ]
     assert failed, "no cluster reported the failure"
     (first,) = set(failed)
     other = next(c for c in CLUSTERS if c != first)
     assert not any(
-        s[other]["revision"] == bad and s[other]["phase"] == "syncing" for s in observer.seen
+        s[other]["change"] == bad and s[other]["phase"] == "syncing" for s in observer.seen
     ), f"{other} rolled out the reverted change"
     assert before != reverted
 
@@ -160,7 +159,7 @@ def test_a_restart_drains_one_cluster_at_a_time_and_finishes_a_held_query(
     the Gateway and waits for its queries: one held open on trino-a finishes, and a query
     sent meanwhile is routed to the other cluster."""
     pods = coordinator_pods(kubeconfig)
-    with forwarded(kubeconfig, "trino", "svc/trino-a", 8080) as trino_a:
+    with forwarded(kubeconfig, "trino", "svc/trino-a-trino", 8080) as trino_a:
         headers = {"X-Trino-User": "e2e"}
         sql = "SELECT orderkey, comment FROM tpch.sf1.lineitem"
         response = httpx.post(f"{trino_a}/v1/statement", content=sql, headers=headers).json()
@@ -226,10 +225,10 @@ def test_a_failed_revert_halts_delivery_until_an_admin_clears_it(
 
     assert apchi.delete("/admin/halt").status_code == 204
     # The platform syncs the failed cluster again once its cause is fixed.
-    main = statuses(apchi)["main"]
+    main, change = statuses(apchi)["main"], statuses(apchi)["change"]
     for cluster in CLUSTERS:
         kubectl(
             kubeconfig, "-n", "argocd", "patch", "application", cluster, "--type", "merge",
             "-p", f'{{"operation": {{"sync": {{"revision": "{main}"}}}}}}',
         )  # fmt: skip
-    assert delivered(apchi) == main
+    assert delivered(apchi) == change

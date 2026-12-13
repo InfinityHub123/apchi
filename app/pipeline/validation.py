@@ -246,7 +246,7 @@ async def probe(
     kubernetes: KubernetesAdapter, settings: Settings, name: str, files: dict[str, str]
 ) -> AsyncIterator[Trino]:
     """A serving probe, deleted however the block exits."""
-    spec = await kubernetes.pod_spec(f"{settings.clusters[0]}-coordinator")
+    spec = await kubernetes.pod_spec(settings.clusters[0])
     placed = layout(files)
     keyed = {f"f{i}": placed[path] for i, path in enumerate(sorted(placed))}
     await kubernetes.create_secret(name, keyed, {**LABELS, "apchi/probe": name})

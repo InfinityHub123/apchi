@@ -1,58 +1,107 @@
-# Set by render.sh for each render.
-# `values`: the official chart's values for this configuration. `manifests`: what goes beside it.
-mode: manifests
-# The commit being delivered, so the hook Jobs report on it and skip a reverted one.
-revision: ""
+# One client's Trino. The setup automation writes this once; admins may edit it by hand. Apchi
+# edits only the keys it manages, listed in delivery/README.md, and keeps everything else here
+# as written, comments included.
 
-# The platform's choices.
-# The Trino user the Jobs run as; Apchi's `trinoUser` setting must match.
-trinoUser: apchi
-# Anything with bash, kubectl, curl and jq.
-jobImage: alpine/k8s:1.31.4
-# The ServiceAccount Apchi's chart creates for these Jobs.
-serviceAccount: apchi-delivery
-# How often Trino re-reads the access-control rules, so a permission change needs no restart.
-accessControlRefreshPeriod: 30s
-# Whether clients sign in by certificate, so the certificate mapping is Trino's.
-certificateAuthentication: false
-# How long a coordinator waits for its queries before it stops anyway. With a Gateway only.
-drainTimeoutSeconds: 3600
-gateway:
-  # Trino Gateway's API. Empty: no Gateway, and a restart is a plain Recreate.
-  url: ""
-  # A Secret whose `authorization` key is the header the Gateway's API takes.
-  authorizationSecret: ""
-  # The routing group a cluster's backend joins when verify first adds it.
-  routingGroup: trino
-# Properties the configuration may not set: this delivery, or the platform's values, set them.
-owned:
-  - coordinator
-  - discovery.uri
-  - http-server.http.port
-  - http-server.https.enabled
-  - http-server.https.port
-  - http-server.https.keystore.path
-  - http-server.process-forwarded
-  - internal-communication.shared-secret
-  - query.max-memory
-  - query.max-memory-per-node
-  - memory.heap-headroom-per-node
-  - shutdown.grace-period
-  - node.environment
-  - node.data-dir
-  - node.id
-  - plugin.dir
-  - access-control.config-files
-  - event-listener.config-files
-  - catalog.management
-  - catalog.store
-  - catalog.config-dir
-  - management.user
-  - node-scheduler.include-coordinator
-  - jmx.rmiregistry.port
-  - jmx.rmiserver.port
-  - access-control.name
-  - security.config-file
-  - security.refresh-period
-  - exchange-manager.name
-  - exchange.base-directories
+trino:
+  # ---- The platform's: sizing, image, placement ----------------------------------------------
+  server:
+    workers: 2
+    coordinatorExtraConfig: |
+      catalog.store=file
+  coordinator:
+    jvm:
+      maxHeapSize: 8G
+    config:
+      query:
+        maxMemoryPerNode: 4GB
+
+    # ---- Delivery: the catalog store, seeded from its Secret at every start -----------------
+    additionalConfigFiles:
+      catalog-store.properties: |
+        catalog.config-dir=/data/trino/catalogs
+    secretMounts:
+      - name: apchi-catalogs
+        secretName: "{{ .Release.Name }}-apchi-catalogs"
+        path: /etc/apchi/catalogs
+    configMounts:
+      - name: apchi-scripts
+        configMap: "{{ .Release.Name }}-apchi-scripts"
+        path: /etc/apchi/scripts
+    additionalVolumes:
+      - name: apchi-catalog-store
+        emptyDir: {}
+    additionalVolumeMounts:
+      - name: apchi-catalog-store
+        mountPath: /data/trino/catalogs
+
+    # ---- Delivery: one coordinator, which leaves the Gateway and drains before it stops -----
+    deployment:
+      strategy:
+        type: Recreate
+      # The drain timeout, plus time to start.
+      progressDeadlineSeconds: 4200
+    terminationGracePeriodSeconds: 3600
+    lifecycle:
+      preStop:
+        exec:
+          command: ["bash", "/etc/apchi/scripts/drain.sh"]
+      postStart:
+        exec:
+          command: ["bash", "/etc/apchi/scripts/rejoin.sh"]
+
+  worker:
+    # Workers finish their tasks before they stop; the chart wants twice the grace period.
+    gracefulShutdown:
+      enabled: true
+      gracePeriodSeconds: 120
+    terminationGracePeriodSeconds: 3600
+
+  # Catalogs are dynamic and applied by SQL, never the chart's own.
+  catalogs:
+    tpch: null
+    tpcds: null
+  additionalConfigProperties:
+    - catalog.management=dynamic
+    # Behind the Trino Gateway.
+    - http-server.process-forwarded=true
+
+  initContainers:
+    coordinator:
+      - name: apchi-catalogs
+        image: alpine/k8s:1.31.4
+        command: ["sh", "-c", "cp /catalogs/*.properties /store/ 2>/dev/null || true"]
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        volumeMounts:
+          - {name: apchi-catalogs, mountPath: /catalogs}
+          - {name: apchi-catalog-store, mountPath: /store}
+
+  # Certificates, Raw Files and secret properties, which Apchi keeps in Vault.
+  secretMounts:
+    - name: apchi-certificates
+      secretName: "{{ .Release.Name }}-apchi-certificates"
+      path: /etc/trino/certificates
+    - name: apchi-raw
+      secretName: "{{ .Release.Name }}-apchi-raw"
+      path: /etc/trino/raw
+  envFrom:
+    - secretRef:
+        name: "{{ .Release.Name }}-apchi-env"
+
+apchi:
+  # The Trino user the Jobs run as; Apchi's `trinoUser` setting must match.
+  trinoUser: apchi
+  # Anything with bash, kubectl, curl and jq.
+  jobImage: alpine/k8s:1.31.4
+  # Created by Apchi's own chart.
+  serviceAccount: apchi-delivery
+  gateway:
+    url: http://trino-gateway.gateway:8080
+    # A Secret whose `authorization` key is the header the Gateway's API takes. Empty: none.
+    authorizationSecret: ""
+    # The routing group a cluster joins when verify first adds it.
+    routingGroup: trino

@@ -1,6 +1,6 @@
 # The coordinator's postStart: back in the Gateway's routing once Trino serves.
 backend='{{ .Release.Name }}'
-gateway='{{ .Values.gateway.url }}'
+gateway='{{ .Values.apchi.gateway.url }}'
 
 # The header the Gateway's API takes, from its mounted Secret when there is one.
 gateway_auth() {
