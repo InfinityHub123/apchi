@@ -1,0 +1,33 @@
+# The validation namespace's service account, which the runner's jobs run as: the probe is a pod
+# and a Secret holding its files, created, watched, read and deleted by `python -m app.validate`.
+# Its log is the only place a Trino that refuses to start explains itself.
+#
+# A reference: the platform owns the namespace and the runner. Apply in the validation namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trino-validation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: trino-validation
+rules:
+  - apiGroups: [""]
+    resources: [pods, secrets]
+    verbs: [get, list, create, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: trino-validation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: trino-validation
+subjects:
+  - kind: ServiceAccount
+    name: trino-validation

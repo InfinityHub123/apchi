@@ -53,8 +53,6 @@ TWO_CLUSTERS = VALUES + ("--set", "clusters={trino-a,trino-b}")
 TLS_VALUES = VALUES + (
     "--set",
     "caBundle.existingSecret=apchi-ca",
-    "--set",
-    "javaTruststore.configMap=apchi-truststore",
     # Apchi serving HTTPS itself: three more settings and a second key on its pod (#339).
     "--set",
     "https.enabled=true",

@@ -5,7 +5,7 @@ import json
 
 from fastapi import APIRouter, status
 
-from app.api.deps import OperatorMutationAllowed, RepoDep, SettingsDep
+from app.api.deps import RepoDep, SettingsDep
 from app.api.edit import commit
 from app.api.errors import NotFound
 from app.sections import certificate_mapping, resource_groups
@@ -49,7 +49,6 @@ async def get_resource_groups(repo: RepoDep) -> ResourceGroups:
     response_model_exclude_none=True,
     tags=["resource groups"],
     summary="Replace the resource groups",
-    dependencies=[OperatorMutationAllowed],
 )
 async def put_resource_groups(
     groups: ResourceGroups, repo: RepoDep, settings: SettingsDep
@@ -63,7 +62,6 @@ async def put_resource_groups(
     status_code=status.HTTP_204_NO_CONTENT,
     tags=["resource groups"],
     summary="Stop using resource groups",
-    dependencies=[OperatorMutationAllowed],
 )
 async def delete_resource_groups(repo: RepoDep, settings: SettingsDep) -> None:
     await _remove(repo, settings, resource_groups.PATH)
@@ -86,7 +84,6 @@ async def get_certificate_mapping(repo: RepoDep) -> CertificateMapping:
     response_model_exclude_none=True,
     tags=["certificate mapping"],
     summary="Replace the certificate mapping",
-    dependencies=[OperatorMutationAllowed],
 )
 async def put_certificate_mapping(
     mapping: CertificateMapping, repo: RepoDep, settings: SettingsDep
@@ -100,7 +97,6 @@ async def put_certificate_mapping(
     status_code=status.HTTP_204_NO_CONTENT,
     tags=["certificate mapping"],
     summary="Remove the certificate mapping",
-    dependencies=[OperatorMutationAllowed],
 )
 async def delete_certificate_mapping(repo: RepoDep, settings: SettingsDep) -> None:
     await _remove(repo, settings, certificate_mapping.PATH)

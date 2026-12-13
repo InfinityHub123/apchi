@@ -26,8 +26,6 @@ from app.git import GitProvider
 from app.git.forgejo import Forgejo
 from app.git.gitlab import GitLab
 from app.logging import configure_logging
-from app.pipeline.apply import Applier
-from app.pipeline.validation import SELECTOR
 from app.pipeline.watch import Watcher
 from app.repo import Repo
 from app.trust import verification
@@ -78,19 +76,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if not hasattr(app.state, "oidc"):
         app.state.oidc = OidcProvider(settings)
     app.state.watcher = Watcher(app.state.repo, app.state.kubernetes, settings)
-    app.state.applier = Applier(app.state.repo, app.state.kubernetes, app.state.watcher, settings)
     if settings.watch_seconds > 0:
         app.state.watcher.start()
-    try:
-        # A probe left behind by an Apchi that died mid-validation.
-        if orphans := await app.state.kubernetes.delete(SELECTOR):
-            logger.warning("deleted orphaned validation objects", extra={"objects": orphans})
-    except Exception:
-        # Apchi still serves; the probes stop themselves at their deadline.
-        logger.exception("could not sweep orphaned validation objects")
     logger.info("apchi starting")
     yield
-    await app.state.applier.shutdown()
     await app.state.watcher.shutdown()
     await app.state.oidc.close()
     await app.state.repo.git.aclose()

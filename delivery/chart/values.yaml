@@ -4,6 +4,10 @@
 
 trino:
   # ---- The platform's: sizing, image, placement ----------------------------------------------
+  # Pinned: validation runs this image, and an empty tag would be whatever the chart defaults to.
+  # An upgrade is a merge request like any other, validated on the new image.
+  image:
+    tag: "484"
   server:
     workers: 2
     coordinatorExtraConfig: |

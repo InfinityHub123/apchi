@@ -1,8 +1,9 @@
-"""Validation: the merge request's files on a throwaway coordinator, before anything merges.
+"""Validation: a merge request's configuration on a throwaway coordinator, before it merges.
 
-The probe runs the cluster's own image, with every file where delivery puts it and every secret
-resolved from Vault. A file Trino refuses stops it starting, and its log says why. Then every
-catalog is created on it and asked to connect, so a wrong password or host fails here.
+The merge request's pipeline runs it (`app.validate`), in a namespace of its own. The probe runs
+the image the values name, with every file where delivery puts it and every secret resolved
+from Vault. A file Trino refuses stops it starting, and its log says why. Then every catalog is
+created on it and asked to connect, so a wrong password or host fails here.
 """
 
 import asyncio
@@ -22,14 +23,13 @@ from app.config import (
     TRUSTSTORE_DIR,
     TRUSTSTORE_PATH,
     MountedFile,
-    Settings,
+    ValidationSettings,
 )
 from app.sections import Failure, catalogs, certificate_mapping, permissions, resource_groups
 
 logger = logging.getLogger(__name__)
 
 LABELS: Final = {"app.kubernetes.io/managed-by": "apchi", "apchi/role": "validation"}
-SELECTOR: Final = "apchi/role=validation"
 TRINO: Final = "/etc/trino"
 
 #: The probe's own wiring, over whatever the Admin's properties say.
@@ -40,8 +40,6 @@ _CONFIG: Final = {
     "discovery.uri": "http://localhost:8080",
     "catalog.management": "dynamic",
 }
-#: The official chart's coordinator container, whose image the probe runs.
-_CONTAINER: Final = "trino-coordinator"
 _NODE: Final = {"node.environment": "apchi_probe", "node.data-dir": "/data/trino"}
 #: How much of a failed probe's log to read. A bootstrap failure prints its cause, then every
 #: property Trino knows: on 483 the cause sat 3,000 lines from the end.
@@ -137,15 +135,18 @@ def _mounted(name: str, source: MountedFile, filename: str) -> dict[str, Any]:
 
 
 def manifest(
-    name: str, spec: dict[str, Any], files: dict[str, str], settings: Settings
+    name: str,
+    image: str,
+    pull_secrets: list[dict[str, str]],
+    files: dict[str, str],
+    settings: ValidationSettings,
 ) -> dict[str, Any]:
-    """A coordinator and nothing else, with the cluster's image and pull secrets.
+    """A coordinator and nothing else, with the image and pull secrets the values name.
 
     Every file is a key of one Secret, mounted by subPath: the pod is new every time, so a
     mount that never updates never needs to. The image's example catalogs are hidden, so a
     catalog named `memory` does not already exist.
     """
-    image = next(c["image"] for c in spec["containers"] if c["name"] == _CONTAINER)
     mounts: list[dict[str, Any]] = [{"name": "no-catalogs", "mountPath": f"{TRINO}/catalog"}]
     mounts += [
         {"name": "files", "mountPath": path, "subPath": f"f{i}", "readOnly": True}
@@ -170,17 +171,17 @@ def manifest(
         "volumeMounts": mounts,
         "env": [],
     }
-    if settings.validation_resources:
-        container["resources"] = settings.validation_resources
+    if settings.resources:
+        container["resources"] = settings.resources
     if settings.restricted_pod_security:
         # The platform assigns the uid, and the image's data directory is uid 1000's.
         mounts.append({"name": "data", "mountPath": "/data/trino"})
         volumes.append({"name": "data", "emptyDir": {}})
-    if (bundle := settings.validation_ca_bundle) is not None:
+    if (bundle := settings.ca_bundle) is not None:
         filename = PurePosixPath(CA_BUNDLE_PATH).name
         volumes.append(_mounted("ca-bundle", bundle, filename))
         mounts.append({"name": "ca-bundle", "mountPath": CA_BUNDLE_PATH, "subPath": filename})
-    if (store := settings.validation_java_truststore) is not None:
+    if (store := settings.java_truststore) is not None:
         volumes.append(_mounted("truststore", store, PurePosixPath(TRUSTSTORE_PATH).name))
         mounts.append({"name": "truststore", "mountPath": TRUSTSTORE_DIR})
         options = f"-Djavax.net.ssl.trustStore={TRUSTSTORE_PATH}"
@@ -201,18 +202,14 @@ def manifest(
         "metadata": {"name": name, "labels": {**LABELS, "apchi/probe": name}},
         "spec": {
             "restartPolicy": "Never",
-            # Stops itself if Apchi dies mid-validation and never cleans up.
-            "activeDeadlineSeconds": int(settings.validation_timeout_seconds) + 60,
+            # Stops itself if its job is killed mid-validation and never cleans up.
+            "activeDeadlineSeconds": int(settings.timeout_seconds) + 60,
             **(
                 {}
                 if settings.restricted_pod_security
                 else {"securityContext": {"fsGroup": TRINO_GROUP}}
             ),
-            **(
-                {"imagePullSecrets": spec["imagePullSecrets"]}
-                if spec.get("imagePullSecrets")
-                else {}
-            ),
+            **({"imagePullSecrets": pull_secrets} if pull_secrets else {}),
             "containers": [container],
             "volumes": volumes,
         },
@@ -243,16 +240,20 @@ def _blame(logs: str, files: dict[str, str]) -> str | None:
 
 @asynccontextmanager
 async def probe(
-    kubernetes: KubernetesAdapter, settings: Settings, name: str, files: dict[str, str]
+    kubernetes: KubernetesAdapter,
+    settings: ValidationSettings,
+    name: str,
+    image: str,
+    pull_secrets: list[dict[str, str]],
+    files: dict[str, str],
 ) -> AsyncIterator[Trino]:
     """A serving probe, deleted however the block exits."""
-    spec = await kubernetes.pod_spec(settings.clusters[0])
     placed = layout(files)
     keyed = {f"f{i}": placed[path] for i, path in enumerate(sorted(placed))}
     await kubernetes.create_secret(name, keyed, {**LABELS, "apchi/probe": name})
-    await kubernetes.create_pod(manifest(name, spec, placed, settings))
+    await kubernetes.create_pod(manifest(name, image, pull_secrets, placed, settings))
     try:
-        deadline = time.monotonic() + settings.validation_timeout_seconds
+        deadline = time.monotonic() + settings.timeout_seconds
         while True:
             state = await kubernetes.pod_state(name)
             if state.problem is not None:
@@ -271,7 +272,7 @@ async def probe(
                     [
                         Failure(
                             reason=f"The validation coordinator was not serving within "
-                            f"{settings.validation_timeout_seconds:.0f}s ({state.phase})."
+                            f"{settings.timeout_seconds:.0f}s ({state.phase})."
                         )
                     ]
                 )
@@ -281,7 +282,12 @@ async def probe(
 
 
 async def validate(
-    files: dict[str, str], kubernetes: KubernetesAdapter, settings: Settings, name: str
+    files: dict[str, str],
+    image: str,
+    pull_secrets: list[dict[str, str]],
+    kubernetes: KubernetesAdapter,
+    settings: ValidationSettings,
+    name: str,
 ) -> list[Failure]:
     """Raises ValidationFailed if the files should not be applied. Returns the catalogs the
     probe could not reach, unless settings make those failures: the probe's network may not
@@ -293,7 +299,7 @@ async def validate(
         return []
     found = catalogs.read(files)
     warnings: list[Failure] = []
-    async with probe(kubernetes, settings, name, files) as trino:
+    async with probe(kubernetes, settings, name, image, pull_secrets, files) as trino:
         from trino.exceptions import TrinoQueryError
 
         for catalog in found.values():
@@ -313,7 +319,7 @@ async def validate(
                             reason=f"The probe could not reach it: {error.message}",
                         )
                     )
-    if settings.catalog_connectivity_blocks_apply:
+    if settings.unreachable_catalogs_fail:
         failures += warnings
         warnings = []
     if failures:
