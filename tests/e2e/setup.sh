@@ -3,7 +3,7 @@
 #
 #   e2e      Forgejo (the configuration repository), Vault (dev mode), the Trino Gateway and a
 #            PostgreSQL a catalog reaches
-#   argocd   Argo CD, with the delivery package as its plugin, and an Application per cluster
+#   argocd   Argo CD, with the Vault Plugin's Helm plugin, and an Application per cluster
 #   trino    Apchi, and the clusters trino-a and trino-b it configures
 #
 # Writes what the tests need to $E2E_STATE (an env file). Rerunning it on an existing cluster
