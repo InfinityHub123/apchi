@@ -34,6 +34,10 @@ There is no migration: nobody runs the earlier design.
   `PUT /resource-groups` and `PUT /certificate-mapping` with Trino's JSON,
   `PUT /client-certificates/{name}`, `PUT /admin/server/{file}`, `PUT /admin/files/{name}`.
   `POST /apply` validates and merges; `GET /delivery` reports each cluster.
+- One repository can hold every client's folder: each client's branches carry its folder
+  (`<candidatePrefix>-<folder>-<id>`), `GET /history` lists the commits that changed its
+  `values.yaml`, and a failed sync reverts its last change even when another client merged
+  since.
 
 The rest of this section describes the design on `main`.
 

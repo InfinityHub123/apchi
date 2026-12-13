@@ -2731,7 +2731,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "What was applied, newest first",
+        "summary": "The changes to this configuration, newest first",
         "tags": [
           "candidate"
         ]
