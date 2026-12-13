@@ -42,7 +42,7 @@ curl -s -X PUT $api/catalogs/warehouse -H 'Content-Type: application/json' -d '{
 curl -s $api/review | jq
 ```
 
-The edit is a commit on a merge request in Forgejo, changing the client's `trino/values.yaml`
+The edit is a commit on the Candidate's branch in Forgejo, changing the client's `trino/client-a/values.yaml`
 under `apchi.catalogs`. The password is in Vault: the values hold
 `<path:secret/data/apchi/catalogs/warehouse/connection-password#value#1>`.
 
@@ -50,14 +50,17 @@ under `apchi.catalogs`. The password is in Vault: the values hold
 
 ```sh
 curl -s -X POST $api/apply | jq
-curl -s $api/apply | jq '{state, failures, warnings}'    # until it is not "pending"
+curl -s $api/apply | jq '{state, pipeline}'    # until the merge request is gone, or "failure"
 ```
 
-Apchi starts a throwaway coordinator in the `trino` namespace with the merge request's files,
-creates the catalog on it and connects to the database. Change the password to a wrong one and
-apply again to see it refused, with `main` unchanged.
+Apply opens the merge request, which starts its pipeline.
 
-Once it passes, Apchi merges, and each cluster syncs in turn:
+The pull request's pipeline -- a Forgejo Actions runner in the `validation` namespace -- starts
+a throwaway coordinator there with the client's configuration, creates the catalog on it and
+connects to the database. Change the password to a wrong one and apply again to see it refused:
+the pipeline fails, its job log says why, and `main` is unchanged.
+
+Once it passes, Forgejo merges, and each cluster syncs in turn:
 
 ```sh
 curl -s $api/delivery | jq '.clusters[] | {cluster, phase, step, summary}'

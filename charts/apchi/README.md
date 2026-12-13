@@ -36,13 +36,9 @@ the `apchi-delivery` ServiceAccount and Role the delivery package's Jobs run as.
 | `auth.password.*` | | The static password, from a Secret, for `password` mode |
 | `auth.sessionKey.*` | | The Secret that signs session cookies; required unless `none` |
 | `auth.oidc.*` | | The identity provider, for `sso` mode; `adminGroups` map to Admin |
-| `validation.catalogConnectivityBlocksApply` | `false` | Whether a catalog the probe cannot reach fails the Apply |
-| `validation.resources` | `{}` | The probe's requests and limits; Trino needs about 2Gi |
-| `validation.timeoutSeconds` | `300` | How long the probe has to start |
 | `certificates.expiringWithinDays` | `30` | When a client certificate counts as expiring |
 | `restrictedPodSecurity` | `false` | The platform assigns uid and group, as OpenShift's restricted-v2 does |
-| `caBundle.*` | | A CA bundle Apchi and the probe trust, from a Secret or ConfigMap |
-| `javaTruststore.*` | | A Java truststore for the probe |
+| `caBundle.*` | | A CA bundle Apchi trusts, from a Secret or ConfigMap |
 | `https.*` | | Apchi's own HTTPS listener, beside HTTP |
 | `expose.*` | | A Route or Ingress for Apchi |
 | `logging.level`, `logging.json`, `logging.debug` | | Apchi's log |
@@ -52,9 +48,9 @@ the `apchi-delivery` ServiceAccount and Role the delivery package's Jobs run as.
 
 In the release's namespace only:
 
-- **Apchi**: pods and Secrets (the validation probe), pod logs (why a probe would not start),
-  Deployments `get` (the coordinator's image), and ConfigMaps `get`, `create`, `update`
-  (delivery's status, and its own abandoned commits and halt).
+- **Apchi**: ConfigMaps `get`, `create`, `update` (delivery's status, and its own abandoned
+  commits and halt). The merge request's pipeline validates, in a namespace of its own
+  (`delivery/validation.yaml`).
 - **`apchi-delivery`**: ConfigMaps (the lock, the catalog record, status), pods and their logs
   (why a sync failed), Deployments `get` (how many workers should join).
 

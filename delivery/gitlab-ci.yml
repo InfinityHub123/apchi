@@ -1,0 +1,50 @@
+# Trino's part of the configuration repository's pipeline (ADR-0012): every merge request into
+# main that changes a client folder under trino/ -- Apchi's and an admin's alike -- validates
+# each one on a throwaway Trino. Apchi's Apply opens the merge request and has GitLab merge it
+# once this passes. The repository holds other products too, so their merge requests never
+# start these jobs; include this file from the root .gitlab-ci.yml:
+#
+#   include:
+#     - local: trino/gitlab-ci.yml
+#
+# A reference: the platform owns the real one. Pin Apchi's image, and set the runner tag, Vault
+# and the probe's settings to the platform's.
+.trino:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: [trino/**/*]
+
+# The client folders whose values the merge request changes. Apchi's image has no git.
+trino-changes:
+  extends: .trino
+  stage: build
+  image: alpine/git:2.47.2
+  interruptible: true
+  script:
+    - git fetch --quiet origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+    - git diff --name-only "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA"
+      | { grep '^trino/.*/values.yaml$' || true; } | xargs -r -n1 dirname | sort -u > folders.txt
+    - cat folders.txt
+  artifacts:
+    paths: [folders.txt]
+
+trino-validate:
+  extends: .trino
+  stage: test
+  needs: [trino-changes]
+  image: ghcr.io/infinityhub123/apchi:0.0.0  # pin the release
+  # A runner whose jobs run in the validation namespace: it reaches every client's databases
+  # and lets the job's service account create the probe's pod and Secret there.
+  tags: [trino-validation]
+  interruptible: true
+  id_tokens:
+    VAULT_ID_TOKEN:
+      aud: https://vault.example.com
+  variables:
+    VAULT_ADDR: https://vault.example.com
+    # A Vault JWT role that reads the clients' secrets, bound to this project's pipelines.
+    APCHI_VALIDATION_VAULT_ROLE: trino-validation
+    # Requests and limits, which a namespace that requires them on every container needs.
+    APCHI_VALIDATION_RESOURCES: '{"requests": {"cpu": "1", "memory": "2Gi"}, "limits": {"memory": "2Gi"}}'
+  script:
+    - if [ -s folders.txt ]; then python -m app.validate $(cat folders.txt); fi

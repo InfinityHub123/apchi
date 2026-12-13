@@ -106,11 +106,9 @@ spec:
             {{- end }}
             {{- if include "apchi.hasCaBundle" . }}
             # One CA for every destination -- the Git provider, Vault and the OIDC provider.
-            # Apchi adds it to the public store; it also reaches the Validation pod.
+            # Apchi adds it to the public store.
             - name: APCHI_CA_FILE
               value: "/etc/pki/tls/certs/ca-bundle.crt"
-            - name: APCHI_VALIDATION_CA_BUNDLE
-              value: {{ include "apchi.validationCaBundle" . | quote }}
             {{- end }}
             {{- if .Values.https.enabled }}
             - name: APCHI_HTTPS_PORT
@@ -166,23 +164,6 @@ spec:
               value: {{ .Values.clusters | toJson | quote }}
             - name: APCHI_TRINO_USER
               value: {{ .Values.trinoUser | quote }}
-            - name: APCHI_CATALOG_CONNECTIVITY_BLOCKS_APPLY
-              value: {{ .Values.validation.catalogConnectivityBlocksApply | quote }}
-            - name: APCHI_VALIDATION_TIMEOUT_SECONDS
-              value: {{ .Values.validation.timeoutSeconds | int64 | quote }}
-            {{- if include "apchi.hasTruststore" . }}
-            # Apchi is not Java and never reads it; the Validation pod it creates runs Trino.
-            - name: APCHI_VALIDATION_JAVA_TRUSTSTORE
-              value: {{ include "apchi.validationTruststore" . | quote }}
-            {{- end }}
-            {{- with .Values.validation.resources }}
-            - name: APCHI_VALIDATION_RESOURCES
-              value: {{ toJson . | quote }}
-            {{- end }}
-            {{- if .Values.restrictedPodSecurity }}
-            - name: APCHI_RESTRICTED_POD_SECURITY
-              value: "true"
-            {{- end }}
             - name: APCHI_CERTIFICATE_EXPIRING_WITHIN_DAYS
               value: {{ .Values.certificates.expiringWithinDays | int64 | quote }}
             {{- with .Values.logging.level }}
@@ -210,15 +191,13 @@ spec:
               path: /api/v1/health
               port: http
             periodSeconds: 20
-            # A Validation holds the loop for up to validationSeconds doing nothing
-            # visible; a short budget here would kill it mid-Apply.
-            failureThreshold: {{ max 6 (div (int .Values.validation.timeoutSeconds) 20 | int) }}
+            failureThreshold: 6
           {{- with .Values.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
           {{- if or (include "apchi.hasCaBundle" .) .Values.https.enabled }}
           volumeMounts:
-            {{- include "apchi.trustMounts" (dict "root" $ "java" false) | trim | nindent 12 }}
+            {{- include "apchi.trustMounts" . | trim | nindent 12 }}
             {{- if .Values.https.enabled }}
             - name: https
               mountPath: /etc/apchi-https
@@ -227,7 +206,7 @@ spec:
           {{- end }}
       {{- if or (include "apchi.hasCaBundle" .) .Values.https.enabled }}
       volumes:
-        {{- include "apchi.trustVolumes" (dict "root" $ "java" false) | trim | nindent 8 }}
+        {{- include "apchi.trustVolumes" . | trim | nindent 8 }}
         {{- if .Values.https.enabled }}
         # The private key Apchi serves HTTPS with: a credential, so 0640.
         - name: https

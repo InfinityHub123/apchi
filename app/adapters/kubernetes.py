@@ -1,4 +1,5 @@
-"""Kubernetes, in Apchi's own namespace: the validation probe, and delivery's status.
+"""Kubernetes, in one namespace: delivery's status for Apchi, and the validation probe for the
+pipeline's job (`app.validate`).
 
 The official client is synchronous, so every call is wrapped in a threadpool here and nowhere
 else.
@@ -44,10 +45,6 @@ class PodState(BaseModel):
 
 @runtime_checkable
 class KubernetesAdapter(Protocol):
-    async def pod_spec(self, cluster: str) -> dict[str, Any]:
-        """A cluster's coordinator pod template, so the probe runs what the cluster runs."""
-        ...
-
     async def create_pod(self, manifest: dict[str, Any]) -> None: ...
 
     async def pod_state(self, name: str) -> PodState: ...
@@ -73,7 +70,6 @@ class RealKubernetes:
     def __init__(self, namespace: str) -> None:
         self._namespace = namespace
         self._core_api: Any = None
-        self._apps_api: Any = None
 
     def _load(self) -> None:
         if self._core_api is not None:
@@ -86,7 +82,6 @@ class RealKubernetes:
         except ConfigException:
             config.load_kube_config()
         self._core_api = client.CoreV1Api()
-        self._apps_api = client.AppsV1Api()
 
     async def _call(self, method: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """One call, logged at DEBUG by name and timing. Never the body: it can be a Secret,
@@ -111,22 +106,6 @@ class RealKubernetes:
             if exc.status == 404:
                 return None
             raise
-
-    async def pod_spec(self, cluster: str) -> dict[str, Any]:
-        """Found by the official chart's labels, since its names depend on the release."""
-        from kubernetes import client
-
-        self._load()
-        found = await self._call(
-            self._apps_api.list_namespaced_deployment,
-            self._namespace,
-            label_selector=f"app.kubernetes.io/instance={cluster},"
-            "app.kubernetes.io/component=coordinator",
-        )
-        if not found.items:
-            raise LookupError(f"cluster {cluster!r} has no coordinator Deployment here")
-        spec = found.items[0].spec.template.spec
-        return dict(client.ApiClient().sanitize_for_serialization(spec))
 
     async def create_pod(self, manifest: dict[str, Any]) -> None:
         await self._call(self._core().create_namespaced_pod, self._namespace, manifest)

@@ -134,6 +134,8 @@ def settings(forgejo: tuple[str, str], vault_url: str, repository: str) -> Setti
         vault_token=VAULT_TOKEN,
         # Tests drive the watcher themselves.
         watch_seconds=0,
+        # Nothing runs a pipeline here unless a test posts its check.
+        pipeline_start_seconds=2,
     )
 
 
@@ -170,9 +172,6 @@ class FakeKubernetes:
     created since, as a real pod takes them with it. ConfigMaps are a dict."""
 
     def __init__(self, validation: DockerContainer | None = None) -> None:
-        self.spec: dict[str, Any] = {
-            "containers": [{"name": "trino-coordinator", "image": TRINO_IMAGE}]
-        }
         self.pods: dict[str, dict[str, Any]] = {}
         self.secrets: dict[str, dict[str, str]] = {}
         self.labels: dict[str, dict[str, str]] = {}
@@ -186,9 +185,6 @@ class FakeKubernetes:
 
     def attach_validation(self, container: DockerContainer) -> None:
         self._validation = container
-
-    async def pod_spec(self, cluster: str) -> dict[str, Any]:
-        return self.spec
 
     async def create_pod(self, manifest: dict[str, Any]) -> None:
         name = manifest["metadata"]["name"]
@@ -255,35 +251,35 @@ async def client(settings: Settings, fake_kubernetes: FakeKubernetes) -> AsyncIt
         yield http_client
 
 
-@pytest.fixture
-async def applying_client(
-    settings: Settings, fake_kubernetes: FakeKubernetes, trino_validation: DockerContainer
-) -> AsyncIterator[AsyncClient]:
-    """The API with a real Trino behind the validation pod, so an Apply validates."""
-    fake_kubernetes.attach_validation(trino_validation)
-    app = create_app(settings)
-    app.state.kubernetes = fake_kubernetes
-    async with (
-        AsyncClient(transport=ASGITransport(app=app), base_url="https://apchi") as http_client,
-        app.router.lifespan_context(app),
-    ):
-        yield http_client
+def check(settings: Settings, sha: str, state: str) -> None:
+    """Post a commit's check, as the merge request's pipeline does."""
+    response = httpx.post(
+        f"{settings.git_url}/api/v1/repos/{settings.git_repository}/statuses/{sha}",
+        headers={"Authorization": f"token {settings.git_token}"},
+        json={"state": state, "context": "validate", "target_url": "https://ci.invalid/1"},
+    )
+    response.raise_for_status()
 
 
-async def applied(client: AsyncClient, timeout: float = 240.0) -> dict[str, Any]:
-    """Start an Apply and wait for its verdict."""
-    started = await client.post("/api/v1/apply")
-    assert started.status_code == 202, started.text
-    return await finished(client, timeout)
+async def merged(settings: Settings, repo: Repo, files: dict[str, str | None]) -> str | None:
+    """Commit `files`, pass the pipeline and auto-merge them, as an Apply does; return the change
+    id the client's values carry on `main` afterwards."""
+    await repo.save(await repo.load(), files)
+    request = await repo.submit()
+    assert request is not None
+    (before,) = await repo.git.history(repo.main, 1)
+    await repo.git.auto_merge(request, "Apply")
+    check(settings, request.head, "success")
+    await until_moved(repo, before.sha)
+    return await repo.change_at(repo.main)
 
 
-async def finished(client: AsyncClient, timeout: float = 240.0) -> dict[str, Any]:
-    """Wait for the running Apply's verdict."""
+async def until_moved(repo: Repo, before: str | None, timeout: float = 30.0) -> None:
+    """Wait for the provider to merge in the background. Read from the commit history, which
+    the tests read next: Forgejo's branch record can move before it."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    while loop.time() < deadline:
-        status = (await client.get("/api/v1/apply")).json()
-        if status["state"] != "pending":
-            return dict(status)
-        await asyncio.sleep(1)
-    raise AssertionError("the Apply did not finish")
+    while (await repo.git.history(repo.main, 1))[0].sha == before:
+        if loop.time() > deadline:
+            raise AssertionError("the merge request was not merged")
+        await asyncio.sleep(0.5)

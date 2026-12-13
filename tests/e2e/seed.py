@@ -1,5 +1,6 @@
 """The client's folder as one commit for Forgejo's API, on stdout: the delivery chart with the
-official chart in charts/, and values sized for kind. What the platform's automation does."""
+official chart in charts/, and values sized for kind -- what the platform's automation does --
+and the repository's validation pipeline."""
 
 import base64
 import json
@@ -25,10 +26,20 @@ doc["apchi"]["gateway"]["url"] = "http://trino-gateway.e2e:8080"
 files = [
     {
         "operation": "create",
-        "path": f"trino/{path.relative_to(folder)}",
+        "path": f"trino/client-a/{path.relative_to(folder)}",
         "content": base64.b64encode(path.read_bytes()).decode(),
     }
     for path in sorted(folder.rglob("*"))
     if path.is_file()
 ]
+# The pipeline that validates every pull request, as the platform's CI configuration.
+files.append(
+    {
+        "operation": "create",
+        "path": ".forgejo/workflows/validate.yaml",
+        "content": base64.b64encode(
+            (Path(__file__).parent / "validate.yaml").read_bytes()
+        ).decode(),
+    }
+)
 json.dump({"branch": "main", "message": "The client's folder", "files": files}, sys.stdout)

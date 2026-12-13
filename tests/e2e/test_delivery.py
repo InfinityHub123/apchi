@@ -1,5 +1,6 @@
-"""ADR-0012 end to end: Apchi edits and validates, Argo CD delivers with the delivery package,
-and a failed sync is reverted. Two clusters behind a real Trino Gateway.
+"""ADR-0012 end to end: Apchi edits, the pull request's pipeline validates and Forgejo merges
+it, Argo CD delivers the client's folder, and a failed sync is reverted. Two clusters behind a
+real Trino Gateway.
 
 The scenarios share one environment and run in the order written.
 """
@@ -17,6 +18,7 @@ from tests.e2e.conftest import (
     coordinator_pods,
     delivered,
     forwarded,
+    job_log,
     kubectl,
     query,
     statuses,
@@ -59,7 +61,9 @@ def settled(apchi: httpx.Client) -> None:
     delivered(apchi)
 
 
-def test_a_wrong_password_fails_validation_and_main_does_not_change(apchi: httpx.Client) -> None:
+def test_a_wrong_password_fails_validation_and_main_does_not_change(
+    apchi: httpx.Client, kubeconfig: str
+) -> None:
     before = statuses(apchi)["main"]
     wrong = {**WAREHOUSE, "properties": {**WAREHOUSE["properties"], "connection-password": "no"}}
     assert apchi.put("/catalogs/warehouse", json=wrong).status_code == 200
@@ -67,8 +71,9 @@ def test_a_wrong_password_fails_validation_and_main_does_not_change(apchi: httpx
     verdict = apply(apchi)
 
     assert verdict["state"] == "failure"
-    assert verdict["failures"][0]["file"] == "catalogs/warehouse.properties"
-    assert "password authentication failed" in verdict["failures"][0]["reason"]
+    log = job_log(kubeconfig, verdict["pipeline"])
+    assert "catalogs/warehouse.properties" in log
+    assert "password authentication failed" in log
     assert statuses(apchi)["main"] == before
     assert apchi.post("/candidate/reset").status_code == 204
 

@@ -3,7 +3,7 @@ Trino."""
 
 from fastapi import APIRouter, status
 
-from app.api.deps import OperatorMutationAllowed, RepoDep, SettingsDep
+from app.api.deps import RepoDep, SettingsDep
 from app.api.edit import commit
 from app.api.errors import NotFound, UnprocessablePayload
 from app.sections.catalogs import (
@@ -36,7 +36,6 @@ async def get_catalog(name: CatalogName, repo: RepoDep) -> Catalog:
     "/{name}",
     response_model=Catalog,
     summary="Create or replace a catalog",
-    dependencies=[OperatorMutationAllowed],
 )
 async def put_catalog(
     name: CatalogName, write: CatalogWrite, repo: RepoDep, settings: SettingsDep
@@ -53,7 +52,6 @@ async def put_catalog(
     "/{name}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Remove a catalog",
-    dependencies=[OperatorMutationAllowed],
 )
 async def delete_catalog(name: CatalogName, repo: RepoDep, settings: SettingsDep) -> None:
     candidate = await repo.load()

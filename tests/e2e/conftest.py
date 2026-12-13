@@ -91,16 +91,39 @@ def wait(what: str, check: Callable[[], Any], timeout: float = 600) -> Any:
 
 
 def apply(apchi: httpx.Client) -> dict[str, Any]:
-    """Apply the Candidate and return the verdict."""
-    started = apchi.post("/apply")
-    assert started.status_code == 202, started.text
+    """Apply the Candidate -- which opens its merge request and waits for the pipeline to start
+    -- and return `success` once Forgejo merged it, or the failed pipeline."""
+
+    def started() -> dict[str, Any] | None:
+        response = apchi.post("/apply")
+        if response.status_code == 202:
+            return {"state": "applying"}
+        if "pipeline failed" in response.text:
+            return dict(apchi.get("/apply").json())
+        assert "has not started" in response.text, response.text
+        return None
+
+    begun: dict[str, Any] = wait("the pipeline to start", started)
+    if begun["state"] == "failure":
+        return begun
 
     def verdict() -> dict[str, Any] | None:
         found: dict[str, Any] = apchi.get("/apply").json()
-        return None if found["state"] == "pending" else found
+        if found["merge_request"] is None:
+            return {"state": "success"}
+        return found if found["state"] == "failure" else None
 
-    result: dict[str, Any] = wait("the Apply", verdict)
+    result: dict[str, Any] = wait("the pipeline", verdict)
     return result
+
+
+def job_log(kubeconfig: str, pipeline: str) -> str:
+    """A failed pipeline's job log, from Forgejo."""
+    path = pipeline.split("forgejo.e2e:3000", 1)[1]
+    with forwarded(kubeconfig, "e2e", "svc/forgejo", 3000) as url:
+        response = httpx.get(f"{url}{path}/logs", auth=("apchi", "apchi-e2e"), timeout=60)
+    response.raise_for_status()
+    return response.text
 
 
 def statuses(apchi: httpx.Client) -> dict[str, Any]:

@@ -8,7 +8,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: What Kubernetes injects into every pod for every Service in its namespace, unasked: a
@@ -80,6 +80,41 @@ class Truststore(MountedFile):
         return self
 
 
+class ValidationSettings(BaseSettings):
+    """The settings of `python -m app.validate`, which the merge request's pipeline runs: Vault
+    by its own standard variables, the rest `APCHI_VALIDATION_*`. Vault takes `VAULT_TOKEN`, or
+    else the job's ID token in `VAULT_ID_TOKEN` through Vault's JWT login as `vault_role`."""
+
+    model_config = SettingsConfigDict(env_prefix=f"{_PREFIX}VALIDATION_", extra="ignore")
+
+    vault_addr: str | None = Field(default=None, validation_alias="VAULT_ADDR")
+    vault_token: str | None = Field(default=None, validation_alias="VAULT_TOKEN")
+    vault_id_token: str | None = Field(default=None, validation_alias="VAULT_ID_TOKEN")
+    vault_role: str | None = None
+    #: Where Vault's JWT auth method is mounted.
+    vault_jwt_path: str = "jwt"
+    #: A CA to trust beside the public store, for Vault (see `app.trust`).
+    ca_file: str | None = None
+    #: Where the probe runs: the job's own namespace unless set.
+    namespace: str | None = None
+    #: A coordinator that is not serving by then fails the validation; it must never hang the
+    #: pipeline.
+    timeout_seconds: float = 300.0
+    #: Requests and limits for the probe's container, as a pod spec takes them. Unset means
+    #: none, which a policy requiring limits on every container refuses.
+    resources: dict[str, dict[str, str | int | float]] | None = None
+    #: What the probe trusts, mounted as the chart mounts it on Trino's own pods, so a catalog
+    #: behind an internal CA validates as it will run: the bundle at `CA_BUNDLE_PATH` for
+    #: anything in the image that is not Java, the truststore the JVM is pointed at.
+    ca_bundle: MountedFile | None = None
+    java_truststore: Truststore | None = None
+    #: The cluster assigns every pod its uid and `fsGroup`, as OpenShift's restricted-v2 SCC
+    #: does, so the probe sets neither and gets a writable data directory.
+    restricted_pod_security: bool = False
+    #: Whether a catalog the probe cannot connect to fails the validation rather than warn.
+    unreachable_catalogs_fail: bool = False
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix=_PREFIX, env_file=".env", extra="ignore")
 
@@ -128,11 +163,6 @@ class Settings(BaseSettings):
     #: refusable.
     oidc_login_seconds: float = 300.0
 
-    #: Whether a catalog the validation probe cannot connect to fails the Apply. Off, because
-    #: the probe's network may not be the cluster's, and a firewall between the probe and a
-    #: database would then block every Apply of a configuration that works.
-    catalog_connectivity_blocks_apply: bool = False
-
     #: A CA to trust **in addition to** the public store, for every outbound TLS connection
     #: Apchi makes: the Git provider, Vault and the OIDC provider.
     #:
@@ -171,7 +201,7 @@ class Settings(BaseSettings):
     vault_token: str | None = None
     vault_role: str = "apchi"
 
-    #: The Trino namespace: the probe runs here, and delivery reports here.
+    #: The Trino namespace, where delivery reports.
     kubernetes_namespace: str = "default"
 
     #: The Trino clusters in this namespace. They run one configuration, and delivery rolls it
@@ -185,31 +215,9 @@ class Settings(BaseSettings):
     certificate_expiring_within_days: int = 30
     #: How often Apchi reads delivery's status.
     watch_seconds: float = 15.0
-
-    #: The hard timeout on Validation. A coordinator that never starts serving fails
-    #: Validation; it must never hang the pipeline.
-    validation_timeout_seconds: float = 300.0
-    #: Requests and limits for the Validation pod's one container, in the shape a pod spec
-    #: takes them: `{"requests": {"cpu": "1", "memory": "2Gi"}, "limits": {...}}`. Unset
-    #: means none, which a permissive cluster accepts and a policy that requires limits on
-    #: every container refuses -- and the Validation pod is Apchi's to build, so no chart
-    #: can add them afterwards. A quantity may be a bare number, as Helm renders `cpu: 2`.
-    validation_resources: dict[str, dict[str, str | int | float]] | None = None
-    #: What the Validation pod trusts, mounted the way the chart mounts it on the Cluster's
-    #: own Trino pods -- so a Catalog behind an internal CA validates as it will run. The
-    #: bundle at `CA_BUNDLE_PATH`, for anything in the image that is not Java; the
-    #: truststore at `TRUSTSTORE_PATH`, which the JVM is pointed at, because Java reads only
-    #: its own store and the image's is the public one.
-    validation_ca_bundle: MountedFile | None = None
-    validation_java_truststore: Truststore | None = None
-
-    #: The cluster assigns every pod its uid and its `fsGroup`, as OpenShift's restricted-v2
-    #: SCC does: it refuses any group but the namespace's, and gives a pod that sets none
-    #: exactly that one. So under this setting Apchi builds its Validation pod with no
-    #: `fsGroup` and a writable data directory, and credentials stay 0640, readable through
-    #: the group the platform gives. The rest of the securityContext such a cluster demands
-    #: it adds itself.
-    restricted_pod_security: bool = False
+    #: How long Apply waits for the merge request's pipeline to start before setting auto-merge,
+    #: which with no pipeline would merge at once. Past it, Apply is refused, and pressed again.
+    pipeline_start_seconds: float = 30.0
 
     # None means INFO and console lines; an explicit value always wins, so the level can be
     # raised during a production incident without a rebuild.

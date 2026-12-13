@@ -33,8 +33,8 @@ def repo(settings: Settings) -> Repo:
 
 
 async def _stored(repo: Repo, path: str) -> str | None:
-    request = await repo.merge_request()
-    return None if request is None else (await repo._stored(request.branch))[0].get(path)
+    branch = await repo.branch()
+    return None if branch is None else (await repo._stored(branch))[0].get(path)
 
 
 async def test_a_catalog_is_a_properties_file_with_its_secret_in_vault(

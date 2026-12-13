@@ -9,10 +9,15 @@ from urllib.parse import quote
 
 import httpx
 
-from app.git import SETTLE_SECONDS, STATUS_CONTEXT, Commit, Conflict, MergeRequest, State, Status
+from app.git import SETTLE_SECONDS, Commit, Conflict, MergeRequest, State, Status
 
-#: GitLab's names for the states Apchi posts.
-_POSTED: dict[State, str] = {"pending": "pending", "success": "success", "failure": "failed"}
+#: A pipeline in any other state is still to finish.
+_FINISHED: dict[str, State] = {
+    "success": "success",
+    "failed": "failure",
+    "canceled": "failure",
+    "skipped": "failure",
+}
 
 
 class GitLab:
@@ -87,6 +92,14 @@ class GitLab:
         response.raise_for_status()
         return str(response.json()["id"])
 
+    async def branches(self, prefix: str) -> list[str]:
+        found = await self._get("/repository/branches", search=f"^{prefix}", per_page=100) or []
+        return [str(branch["name"]) for branch in found]
+
+    async def ahead(self, base: str, branch: str) -> int:
+        found = await self._get("/repository/compare", **{"from": base, "to": branch}) or {}
+        return len(found.get("commits") or [])
+
     async def delete_branch(self, branch: str) -> None:
         response = await self._http.delete(
             f"{self._project}/repository/branches/{quote(branch, safe='')}"
@@ -101,6 +114,7 @@ class GitLab:
             target=found["target_branch"],
             head=found["sha"],
             url=found["web_url"],
+            opened=found["created_at"],
         )
 
     async def open_merge_request(self, branch: str, target: str, title: str) -> MergeRequest:
@@ -120,7 +134,7 @@ class GitLab:
         found = await self._get("/merge_requests", state="opened", per_page=100) or []
         return [self._request(request) for request in found]
 
-    async def merge(self, request: MergeRequest, message: str) -> None:
+    async def auto_merge(self, request: MergeRequest, message: str) -> None:
         # GitLab checks a new request's mergeability in the background, and refuses to merge it
         # until it has.
         deadline = time.monotonic() + SETTLE_SECONDS
@@ -130,40 +144,37 @@ class GitLab:
                 raise TimeoutError(f"GitLab did not finish checking merge request {request.number}")
             await asyncio.sleep(1)
         await self._send(
-            "PUT", f"{path}/merge", {"merge_commit_message": message, "sha": request.head}
+            "PUT",
+            f"{path}/merge",
+            {
+                "merge_commit_message": message,
+                "sha": request.head,
+                "merge_when_pipeline_succeeds": True,
+                "should_remove_source_branch": True,
+            },
         )
 
     async def close(self, request: MergeRequest) -> None:
         await self._send("PUT", f"/merge_requests/{request.number}", {"state_event": "close"})
 
-    async def set_status(self, sha: str, state: State, description: str) -> None:
-        await self._send(
-            "POST",
-            f"/statuses/{sha}",
-            {"state": _POSTED[state], "name": STATUS_CONTEXT, "description": description[:255]},
+    async def checks(self, request: MergeRequest) -> Status | None:
+        found = await self._get(f"/merge_requests/{request.number}") or {}
+        pipeline = found.get("head_pipeline")
+        if not pipeline or pipeline.get("sha") != request.head:
+            return None
+        return Status(
+            state=_FINISHED.get(pipeline["status"], "pending"),
+            description=f"Pipeline {pipeline['status']}",
+            url=pipeline.get("web_url") or "",
         )
-
-    async def status(self, sha: str) -> Status | None:
-        for posted in await self._get(f"/repository/commits/{sha}/statuses") or []:
-            if posted["name"] == STATUS_CONTEXT:
-                state = posted["status"]
-                return Status(
-                    state="success"
-                    if state == "success"
-                    else "pending"
-                    if state in ("pending", "running", "created")
-                    else "failure",
-                    description=posted.get("description") or "",
-                )
-        return None
 
     async def history(self, branch: str, limit: int, path: str | None = None) -> list[Commit]:
         return await self._commits(
             ref_name=branch, per_page=limit, **({"path": path} if path else {})
         )
 
-    async def mainline(self, branch: str, limit: int) -> list[Commit]:
-        return await self._commits(ref_name=branch, per_page=limit, first_parent="true")
+    async def mainline(self, branch: str, limit: int, path: str) -> list[Commit]:
+        return await self._commits(ref_name=branch, per_page=limit, first_parent="true", path=path)
 
     async def _commits(self, **params: Any) -> list[Commit]:
         found = await self._get("/repository/commits", **params) or []
