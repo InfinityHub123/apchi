@@ -410,7 +410,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What was applied, newest first */
+        /** The changes to this configuration, newest first */
         get: operations["history_api_v1_history_get"];
         put?: never;
         post?: never;

@@ -79,15 +79,19 @@ class Watcher:
         logger.warning("delivery halt cleared")
 
     async def once(self) -> None:
-        """Revert `main`'s head if a cluster failed to sync it."""
+        """Revert the client's last change on `main` if a cluster failed to sync it."""
         if await self.halted():
             return
-        (head,) = await self._repo.git.history(self._repo.main, 1)
-        change = await self._repo.change_at(head.sha)
+        change = await self._repo.change_at(self._repo.main)
         failed = [s for s in await self.statuses() if s.phase == "failed" and s.change == change]
         if change is None or not failed:
             return
         why = "; ".join(f"{s.cluster}: {s.message or 'the sync failed'}" for s in failed)
+        # In a repository other clients share, `main`'s head is often theirs.
+        head = await self._repo.last_change()
+        if head is None:
+            await self._halt(f"could not find the commit that made {change}: {why}")
+            return
         if head.message.startswith(REVERT_PREFIX):
             await self._halt(f"the revert {head.sha[:12]} failed to sync too: {why}")
             return

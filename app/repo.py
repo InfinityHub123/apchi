@@ -7,9 +7,13 @@ With no open request, the Candidate is `main` itself, and the next edit starts a
 
 Each change set gets a new branch rather than reusing one name: a Git provider deletes a merged
 branch and closes its requests in the background, which would otherwise close the next one.
+
+One repository may hold every client's folder. Each client has its own Candidate, its branches
+named after its folder, and its own history: the commits on `main` that changed its values file.
 """
 
 import logging
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Final, Literal
@@ -29,6 +33,12 @@ MERGE_REQUEST_TITLE: Final = "Apchi: configuration changes"
 REVERT_PREFIX: Final = "Revert "
 
 _SIGNS = {"created": "+", "updated": "~", "removed": "-"}
+
+#: How many commits back along `main` the client's last change is looked for. Other clients'
+#: merges are on the same line, so it is far more than one client's changes in a while.
+_REACH: Final = 100
+#: How many hex digits name a change set's branch after the prefix.
+_ID: Final = 8
 
 
 @dataclass(frozen=True)
@@ -78,9 +88,13 @@ class Repo:
         self.git = git
         self.vault = vault
         self.main = main
-        self.prefix = prefix
+        folder = folder.strip("/")
+        #: How this client's branches start; another client's never match it.
+        self.prefix = "-".join(filter(None, [prefix, folder.replace("/", "-")]))
         #: This client's chart folder in the repository.
-        self.path = f"{folder.strip('/')}/{values.PATH}".lstrip("/")
+        self.path = f"{folder}/{values.PATH}".lstrip("/")
+        #: The values file's blob at each commit; a commit never changes, so neither does it.
+        self._blobs: dict[str, str | None] = {}
 
     async def _stored(self, ref: str) -> tuple[dict[str, str], str, str | None]:
         """The files at `ref` as Git holds them, with the values file's text and blob."""
@@ -118,7 +132,7 @@ class Repo:
         values.apply(doc, after)
         values.stamp(doc, uuid.uuid4().hex)
         message = " ".join(map(str, changes))
-        branch = candidate.branch or f"{self.prefix}-{uuid.uuid4().hex[:8]}"
+        branch = candidate.branch or f"{self.prefix}-{uuid.uuid4().hex[:_ID]}"
         try:
             await self.git.commit(
                 branch,
@@ -145,6 +159,31 @@ class Repo:
         logger.info("committed %s", message, extra={"author": actor().subject})
         return changes
 
+    async def last_change(self) -> Commit | None:
+        """The commit on `main` that last changed this client's values file: a merge, a
+        revert, or an admin's commit. None when it is further back than `_REACH`."""
+        line = await self.git.mainline(self.main, _REACH)
+        for commit, parent in zip(line, [*line[1:], None], strict=True):
+            if parent is None:
+                # The line's end: the repository's first commit, or as far as it was read.
+                first = not commit.parents and await self._blob(commit.sha) is not None
+                return commit if first else None
+            if await self._blob(commit.sha) != await self._blob(parent.sha):
+                return commit
+        return None
+
+    async def history(self, limit: int) -> list[Commit]:
+        """The commits that changed this client's values file, newest first."""
+        return await self.git.history(self.main, limit, self.path)
+
+    async def _blob(self, sha: str) -> str | None:
+        if sha not in self._blobs:
+            if len(self._blobs) >= 4 * _REACH:
+                self._blobs.clear()
+            found = await self.git.read(sha, self.path)
+            self._blobs[sha] = found[1] if found else None
+        return self._blobs[sha]
+
     async def change_at(self, ref: str) -> str | None:
         """The change id the values file at `ref` carries."""
         found = await self.git.read(ref, self.path)
@@ -155,7 +194,8 @@ class Repo:
         found = [
             request
             for request in await self.git.merge_requests()
-            if request.branch.startswith(f"{self.prefix}-") and request.target == self.main
+            if re.fullmatch(rf"{re.escape(self.prefix)}-[0-9a-f]{{{_ID}}}", request.branch)
+            and request.target == self.main
         ]
         return min(found, key=lambda request: request.number) if found else None
 

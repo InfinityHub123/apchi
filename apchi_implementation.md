@@ -69,7 +69,10 @@ fill in the first, and Helm would run the second.
 ## 3. Editing
 
 The **Candidate** is one merge request into `main`, from a branch named
-`apchi-candidate-<id>`. An edit reads the Candidate's files with their secrets resolved,
+`apchi-candidate-<folder>-<id>`. One repository may hold every client's folder: each client has
+its own Candidate, so clients apply independently, and its history is the commits that changed
+its `values.yaml`. The repository merges with merge commits, not fast-forward, or one client's
+merge would leave every other client's request behind. An edit reads the Candidate's files with their secrets resolved,
 changes some, and commits them, named after the caller -- Git's history is the audit trail.
 Each write carries the blob it read, so a stale edit gets 409. The first edit after a merge
 starts a new branch: a Git provider deletes a merged branch, and closes its requests, in the
@@ -141,12 +144,13 @@ makes every cluster sync every change.
 Delivery writes each cluster's status to `apchi-delivery-<cluster>`: the commit, the phase
 (`waiting`, `syncing`, `succeeded`, `failed`, `abandoned`), the step, a summary, and on failure
 the reason and the log lines. Apchi reads it (`GET /delivery`, logs redacted) and, when a
-cluster failed `main`'s head:
+cluster failed the change `main` holds, finds the commit on `main` that made it -- following
+`main`'s own line, since `main`'s head may be another client's:
 
 - it records the change as **abandoned** in `apchi-control`, so a sync of it still waiting for
   the lock stops -- Argo CD does not cancel a running sync when a new commit arrives;
 - it checks Vault still holds every version the earlier commit names, and commits a **revert**
-  with the reason, delivered like any other commit.
+  of the client's `values.yaml` alone, with the reason, delivered like any other commit.
 
 A revert that also fails **halts** delivery: nothing reverts a revert, Applies are refused, and
 an Admin clears the halt once the cause is fixed. A failure of an older commit is ignored. A
