@@ -3,7 +3,7 @@
 Git never holds a secret value. In its place a file holds a placeholder naming the value's Vault
 path and the version it was written as, which the Argo CD Vault Plugin fills in on delivery. A
 property is secret when its key looks like one -- the rule log redaction uses -- and a whole file
-is secret when it is a private key or a Raw File, which can hold anything.
+is secret when it is a private key.
 """
 
 from app import properties
@@ -15,7 +15,7 @@ Known = dict[str, tuple[str, str]]
 
 
 def is_whole(path: str) -> bool:
-    return path.startswith("raw/") or (path.startswith("certificates/") and path.endswith(".key"))
+    return path.startswith("certificates/") and path.endswith(".key")
 
 
 def secrets_of(path: str, content: str) -> dict[str, str]:

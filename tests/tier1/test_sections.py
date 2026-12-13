@@ -195,29 +195,3 @@ async def test_a_certificate_a_catalog_names_cannot_be_removed(client: AsyncClie
     refused = await client.delete(f"{API}/client-certificates/finance")
     assert refused.status_code == 409
     assert "catalogs/finance.properties" in refused.text
-
-
-async def test_server_properties_the_platform_sets_are_refused(client: AsyncClient) -> None:
-    for key in ("query.max-memory", "http-server.authentication.type", "catalog.management"):
-        response = await client.put(f"{API}/admin/server/config", json={"properties": {key: "1"}})
-        assert response.status_code == 422, key
-
-
-async def test_server_properties_are_trinos_own_file(client: AsyncClient, repo: Repo) -> None:
-    body = {"properties": {"query.max-run-time": "1h", "some.password": "x"}}
-    assert (await client.put(f"{API}/admin/server/coordinator", json=body)).status_code == 200
-
-    stored = await _stored(repo, "server/coordinator.properties") or ""
-    assert stored.startswith("query.max-run-time=1h\nsome.password=<path:")
-    assert (await client.get(f"{API}/admin/server/coordinator")).json() == body
-
-
-async def test_a_raw_file_is_listed_without_its_content(client: AsyncClient, repo: Repo) -> None:
-    put = await client.put(f"{API}/admin/files/rules.json", json={"content": '{"a": 1}'})
-    assert put.status_code == 200
-
-    assert (await client.get(f"{API}/admin/files")).json() == [
-        {"name": "rules.json", "path": "/etc/trino/raw/rules.json", "bytes": 8}
-    ]
-    assert (await _stored(repo, "raw/rules.json") or "").startswith("<path:")
-    assert (await client.delete(f"{API}/admin/files/rules.json")).status_code == 204

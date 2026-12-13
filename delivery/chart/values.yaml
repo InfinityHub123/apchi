@@ -84,7 +84,7 @@ trino:
           - {name: apchi-catalogs, mountPath: /catalogs}
           - {name: apchi-catalog-store, mountPath: /store}
 
-  # Certificates, Raw Files and secret properties, which Apchi keeps in Vault.
+  # Certificates, Raw Files and secret properties, their secrets as Vault placeholders.
   secretMounts:
     - name: apchi-certificates
       secretName: "{{ .Release.Name }}-apchi-certificates"

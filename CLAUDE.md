@@ -39,7 +39,7 @@ app/
   vault.py     Vault KV version 2
   git/         the Git provider: GitLab, and Forgejo/Gitea for tests
   sections/    one module per kind of file: catalogs, permissions, resource_groups,
-               certificate_mapping, client_certificates, server, raw_files
+               certificate_mapping, client_certificates
   validate.py  `python -m app.validate <folder>`: the merge request's pipeline runs it, and it
                runs the folder's configuration on a throwaway Trino in the job's namespace
   pipeline/    validation (the probe pod), and watch (revert the client's last change when
