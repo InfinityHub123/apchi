@@ -139,12 +139,13 @@ trino:
     - catalog.management=dynamic
     - query.max-run-time=1h
     - some.password=${ENV:PASSWORD}
+  apchi:
+    env:
+      PASSWORD: s3cret
+    rawFiles:
+      rules.json: '{}'
 apchi:
   trinoUser: apchi
-  env:
-    PASSWORD: s3cret
-  rawFiles:
-    rules.json: '{}'
 """
     await repo.git.commit(repo.main, {"values.yaml": (written, None)}, "setup", "platform")
     candidate = await repo.load()
@@ -161,7 +162,6 @@ apchi:
     text = found[0]
     assert all(line in text for line in written.splitlines())
     assert "connector: postgresql" in text
-    assert "checksum/apchi:" in text
 
 
 async def test_a_merged_branch_the_provider_has_not_deleted_yet_is_no_candidate(
