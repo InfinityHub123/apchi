@@ -27,6 +27,18 @@ async def test_two_clients_have_a_candidate_each_and_apply_independently(
     assert (await b.load(b.main)).files[DOC] == "b"
 
 
+async def test_a_client_edits_the_values_file_its_folder_names(settings: Settings) -> None:
+    # Beside it, the layers an admin owns: the client's parameters and a size profile.
+    repo = repo_for(settings, "trino/acme", "client_values.yaml")
+    candidate = await repo.save(await repo.load(), {DOC: "a"})
+    branch = await repo.branch()
+    assert candidate and branch
+
+    assert await repo.git.read(branch, "trino/acme/client_values.yaml")
+    assert await repo.git.read(branch, "trino/acme/values.yaml") is None
+    assert (await repo.load()).files[DOC] == "a"
+
+
 async def test_a_client_sees_only_its_own_history(settings: Settings) -> None:
     a, b = repo_for(settings, "a"), repo_for(settings, "b")
     await merged(settings, a, {DOC: "1"})

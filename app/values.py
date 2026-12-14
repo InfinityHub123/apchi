@@ -1,9 +1,9 @@
-"""The chart's `values.yaml`, as Apchi reads and writes it (ADR-0012).
+"""A client's values file, as Apchi reads and writes it (ADR-0012).
 
-Each client's folder in the configuration repository is a Helm chart: the official Trino chart,
-the delivery package's templates, and one `values.yaml` that the platform's automation writes
-first and admins edit by hand. Apchi writes only the keys below, and keeps every other byte:
-comments, order, and whatever anybody else wrote.
+Each client has one values file for the official Trino chart and the delivery package's
+templates, which the platform's automation writes first and admins edit by hand. It may be the
+only one, or the last of several Helm layers. Apchi writes only the keys below, and keeps every
+other byte: comments, order, and whatever anybody else wrote.
 
 Inside Apchi the configuration is Trino's own files, by path. This module is the one place that
 knows where each lives in the values:
@@ -36,7 +36,9 @@ annotations can hash it: the official chart restarts Trino when its ConfigMaps c
 platform's values add those Secrets to that.
 """
 
+import copy
 import io
+from collections.abc import Iterable
 from typing import Any, Final
 
 from ruamel.yaml import YAML
@@ -45,7 +47,6 @@ from ruamel.yaml.scalarstring import LiteralScalarString
 
 from app import properties
 
-PATH: Final = "values.yaml"
 #: Where each commit's change id is: delivery reports which change a cluster took by it, since
 #: the chart cannot know the commit it is rendered from.
 CHANGE: Final = ("apchi", "change")
@@ -132,6 +133,25 @@ def dump(doc: CommentedMap) -> str:
     out = io.StringIO()
     _yaml().dump(doc, out)
     return out.getvalue()
+
+
+def merged(docs: Iterable[CommentedMap]) -> CommentedMap:
+    """Values files layered as Helm layers them: a later file wins, maps merge key by key, and
+    null removes a key."""
+    result = CommentedMap()
+    for doc in docs:
+        _merge(result, doc)
+    return result
+
+
+def _merge(into: CommentedMap, over: dict[str, Any]) -> None:
+    for key, value in over.items():
+        if value is None:
+            into.pop(key, None)
+        elif isinstance(value, dict) and isinstance(into.get(key), dict):
+            _merge(into[key], value)
+        else:
+            into[key] = copy.deepcopy(value)
 
 
 def _get(node: Any, keys: tuple[str, ...]) -> Any:

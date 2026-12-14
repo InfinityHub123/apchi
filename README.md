@@ -58,8 +58,9 @@ request, the Trino Gateway, two clusters, and Apchi. See Getting started.
 ## Install
 
 - Apchi: the chart in `charts/apchi`, in the Trino namespace.
-- Delivery: nothing to install in Argo CD. The platform's setup automation copies
-  `delivery/chart` into each client's folder.
+- Delivery: nothing to install in Argo CD. The platform's setup automation creates the chart
+  from `delivery/chart`, in each client's folder or once for every client with the values
+  kept apart (`delivery/README.md`).
 - Validation: the repository's pipeline (`delivery/gitlab-ci.yml`) on a runner in a validation
   namespace (`delivery/validation.yaml`).
 

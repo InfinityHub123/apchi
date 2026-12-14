@@ -98,6 +98,43 @@ async def test_the_command_refuses_an_unpinned_image(
     assert "trino.image.tag (or digest) must be pinned" in capsys.readouterr().out
 
 
+def test_values_files_layer_as_helm_layers_them() -> None:
+    doc = values.merged(
+        [
+            values.load("trino:\n  image:\n    tag: '480'\n  server:\n    workers: 2\n"),
+            values.load("trino:\n  image:\n    tag: '485'\n  server: {workers: null}\n"),
+        ]
+    )
+    assert values.dump(doc) == "trino:\n  image:\n    tag: '485'\n  server: {}\n"
+
+
+def test_the_command_reads_the_layers_the_applications_list(tmp_path: Path) -> None:
+    client = tmp_path / "trino" / "acme"
+    client.mkdir(parents=True)
+    (client / "config.json").write_text('{"infra": {"flavor": "small"}}')
+    settings = ValidationSettings(
+        values_files=f"{tmp_path}/trino/resources/{{infra.flavor}}.yaml {{folder}}/client.yaml",
+        parameters_file="config.json",
+    )
+
+    assert command._layers(str(client), settings) == [
+        tmp_path / "trino" / "resources" / "small.yaml",
+        client / "client.yaml",
+    ]
+
+
+async def test_the_command_refuses_a_layer_it_cannot_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "acme").mkdir()
+    (tmp_path / "acme" / "config.json").write_text("{}")
+    monkeypatch.setenv("APCHI_VALIDATION_VALUES_FILES", "resources/{flavor}.yaml")
+    monkeypatch.setenv("APCHI_VALIDATION_PARAMETERS_FILE", "config.json")
+
+    assert await command.main([str(tmp_path / "acme")]) == 1
+    assert "flavor is not a key of config.json" in capsys.readouterr().out
+
+
 async def test_the_command_fills_in_each_secret_from_vault(
     vault_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
