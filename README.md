@@ -86,7 +86,7 @@ KV version 2, Argo CD with the Argo CD Vault Plugin, and the official Trino char
 | `apchi_implementation.md` | The design |
 | `CONTEXT.md` | The vocabulary |
 | `docs/adr/` | Decisions, ADR-0012 above all |
-| `delivery/` | The delivery package and its contract |
+| `delivery/` | The template for a client's chart, and what it needs from the platform |
 | `openapi.json` | The API contract |
 
 Documentation: <https://infinityhub123.github.io/apchi/>.
