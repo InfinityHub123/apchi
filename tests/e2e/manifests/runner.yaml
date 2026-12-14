@@ -15,7 +15,7 @@ spec:
       serviceAccountName: trino-validation
       containers:
         - name: runner
-          image: apchi-runner:e2e
+          image: localhost/apchi-runner:e2e
           imagePullPolicy: Never
           workingDir: /home/apchi
           command: [sh, -c]
