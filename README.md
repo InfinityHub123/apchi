@@ -1,9 +1,9 @@
 # Apchi
 
 Apchi is a management layer over Trino's configuration: catalogs, permissions, resource groups,
-certificates and Trino's own properties files. People edit them through a REST API (and a Web
-UI); Apchi keeps them in the official Trino chart's `values.yaml` in Git, with their secrets in
-Vault. Every merge request is validated on a real Trino by its pipeline before it merges, and
+client certificates and the certificate mapping. People edit them through a REST API (and a Web
+UI); Apchi keeps them in a client's values file for the official Trino chart in Git, with their
+secrets in Vault. Every merge request is validated on a real Trino by its pipeline before it merges, and
 the platform's GitOps delivery puts each merged change on the clusters.
 
 ```
@@ -18,19 +18,23 @@ package in `delivery/`, which this repository ships for them to pin.
 
 ## What it configures
 
-| Section | In the repository | A change restarts Trino? |
+| Section | In the values | A change restarts Trino? |
 | --- | --- | --- |
-| Catalogs | `catalogs/<name>.properties` | No: applied by SQL |
-| Permissions | `access-control/rules.json` | No: Trino re-reads it (adding it is a restart) |
-| Client certificates | `certificates/<name>.pem`, `.key` | No: read per connection |
-| Certificate mapping | `certificate-mapping/user-mapping.json` | Yes |
-| Resource groups | `resource-groups/resource-groups.json` | Yes |
+| Catalogs | `apchi.catalogs.<name>` | No: applied by SQL |
+| Permissions | `trino.accessControl` | No: Trino re-reads it (adding it is a restart) |
+| Client certificates | `trino.apchi.certificates.<name>` | No: read per connection |
+| Certificate mapping | `trino.coordinator.additionalConfigFiles` | Yes |
+| Resource groups | `trino.resourceGroups` | Yes |
 | Server configuration (Admin, in Git) | `trino.additionalConfigProperties` and the chart's other property lists | Yes |
 | Raw Files (Admin, in Git) | `trino.apchi.rawFiles.<name>` | Yes |
 
-An Admin edits the server configuration and Raw Files in `values.yaml` by hand, in a merge
+An Admin edits the server configuration and Raw Files in the values by hand, in a merge
 request the pipeline validates like any other; Apchi reads them and never writes them. A
 secret goes in Vault, with its `<path:…>` placeholder in the values.
+
+The values are either the chart folder's own `values.yaml`, a copy of the chart per client, or
+the last of several layered files in a repository of their own, one chart serving every client.
+Settings name the folder and the file (`delivery/README.md`).
 
 Clusters restart one at a time, and with a Trino Gateway each coordinator leaves its routing and
 waits for its queries first.
@@ -44,16 +48,24 @@ waits for its queries first.
    (`python -m app.validate`), and GitLab merges it once that passes. After a failure, the next
    Apply runs the pipeline again. An admin's own merge request is validated the same way.
 3. **Delivery.** Argo CD syncs each cluster: it takes a lock every cluster shares, applies the
-   chart, applies catalogs by SQL, verifies the cluster, and releases the lock.
+   chart, applies catalogs by SQL, verifies the cluster, and releases the lock. Where the
+   values are in a repository Argo CD does not render, it sees no commit there: a person
+   refreshes the Applications and syncs them.
 4. **Status.** Each cluster reports how its sync went. If one fails `main`'s head, Apchi reverts
    the commit, and a cluster still waiting for the lock never applies it. If the revert fails
    too, Apchi halts until an Admin clears it.
 
 ## Try it
 
-`tests/e2e/setup.sh` builds the whole thing on [kind](https://kind.sigs.k8s.io): Forgejo, Vault,
-Argo CD with the Vault Plugin's Helm plugin, a Forgejo Actions runner validating each pull
-request, the Trino Gateway, two clusters, and Apchi. See Getting started.
+```sh
+scripts/quickstart.sh
+```
+
+It builds the whole thing on a [kind](https://kind.sigs.k8s.io) cluster of its own: Forgejo
+with a chart repository and a configuration repository, Vault, Argo CD with the Vault Plugin's
+Helm plugin, a Forgejo Actions runner validating each pull request, the Trino Gateway, two
+clusters, and Apchi. `docs/getting-started.md` walks through it; the end-to-end tests run on
+the same environment.
 
 ## Install
 
