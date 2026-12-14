@@ -2,7 +2,7 @@
 # platform's GitLab runner in the validation namespace: a job runs `python -m app.validate`.
 FROM code.forgejo.org/forgejo/runner:11.3.1 AS runner
 
-FROM apchi:e2e
+FROM localhost/apchi:e2e
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
