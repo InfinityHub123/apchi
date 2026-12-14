@@ -8,38 +8,35 @@ nothing outside its own kubeconfig.
 
 ## What you need
 
-Docker, [kind](https://kind.sigs.k8s.io), `kubectl`, `helm`, `jq`, and about 8 GB of memory
-for the cluster.
+Docker, [kind](https://kind.sigs.k8s.io), `kubectl`, `helm`, `jq`,
+[uv](https://docs.astral.sh/uv/), and about 8 GB of memory for the cluster.
 
 ## Bring it up
 
 ```sh
-export KUBECONFIG=$PWD/.e2e/kubeconfig     # a file of its own: your contexts are untouched
-mkdir -p .e2e && tests/e2e/setup.sh
+scripts/quickstart.sh
 ```
 
-When it finishes, both Applications exist but nothing is synced. Argo CD renders `charts`
-and reads the values from `configuration` as it renders, so it never sees a commit to the
-values: after a merge, refresh each Application and sync it. This is how to do it here:
+It creates a kind cluster named `apchi-e2e` with a kubeconfig of its own,
+`~/.kube/apchi-quickstart`, so your contexts are untouched. When it finishes, both clusters
+have synced the first commit. Reach Apchi:
 
 ```sh
-sync() {
-  for app in trino-a trino-b; do
-    kubectl -n argocd annotate application $app argocd.argoproj.io/refresh=hard --overwrite
-    sleep 5
-    kubectl -n argocd patch application $app --type merge -p '{"operation": {"sync": {}}}'
-  done
-}
-sync
-```
-
-The second cluster waits for the first one's lock. Reach Apchi:
-
-```sh
+export KUBECONFIG=~/.kube/apchi-quickstart
 kubectl -n trino port-forward svc/apchi 8000:8000 &
 api=http://localhost:8000/api/v1
 curl -s $api/delivery | jq '.clusters[] | {cluster, phase}'
 ```
+
+Argo CD renders `charts` and reads the values from `configuration` as it renders, so it never
+sees a commit to the values. After a merge, refresh each Application and sync it, as a person
+would:
+
+```sh
+scripts/quickstart.sh sync
+```
+
+The second cluster waits for the first one's lock.
 
 The console is at <http://localhost:8000> and the API reference at
 <http://localhost:8000/docs>. Sign-in is off (`auth.mode=none`), so everyone is an Admin. Every
@@ -80,7 +77,8 @@ connects to the database, with the client's values files layered as the Applicat
 them. Change the password to a wrong one and apply again to see it refused: the pipeline fails,
 its job log says why, and `main` is unchanged.
 
-Once it passes, Forgejo merges. Run `sync`, and each cluster syncs in turn:
+Once it passes, Forgejo merges. Run `scripts/quickstart.sh sync`, and each cluster syncs in
+turn:
 
 ```sh
 curl -s $api/delivery | jq '.clusters[] | {cluster, phase, step, summary}'
@@ -95,7 +93,7 @@ curl -s -X PUT $api/resource-groups -H 'Content-Type: application/json' -d '{
   "rootGroups": [{"name": "all", "hardConcurrencyLimit": 10, "maxQueued": 100}],
   "selectors": [{"group": "all"}]}'
 curl -s -X POST $api/apply
-sync    # once it merged
+scripts/quickstart.sh sync    # once it merged
 ```
 
 Trino reads the resource groups only at startup, so each cluster restarts, one at a time. Each
@@ -112,19 +110,19 @@ curl -s -X PUT $api/resource-groups -H 'Content-Type: application/json' -d '{
   "selectors": [{"group": "none"}]
 }'
 curl -s -X POST $api/apply
-sync    # once it merged
+scripts/quickstart.sh sync    # once it merged
 curl -s $api/history | jq '.[0:2]'
 ```
 
-The first cluster to take it fails, and Apchi reverts the commit; `sync` again delivers the
-revert. The other cluster, waiting for the lock, sees the commit was abandoned and never
+The first cluster to take it fails, and Apchi reverts the commit; `scripts/quickstart.sh sync`
+again delivers the revert. The other cluster, waiting for the lock, sees the commit was abandoned and never
 applies it. `GET /delivery` shows why it failed,
 with the failing pods' last log lines.
 
 ## Clean up
 
 ```sh
-kind delete cluster --name apchi-e2e --kubeconfig .e2e/kubeconfig
+scripts/quickstart.sh delete
 ```
 
 ## Next
