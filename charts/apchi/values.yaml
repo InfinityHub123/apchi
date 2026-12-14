@@ -182,8 +182,9 @@ logging:
   # timing. Never a payload, so it is safe in production; Apchi logs a warning while it is on.
   debug: false
 
-# The Trino clusters in this namespace: each an Argo CD Application of the official Trino chart
-# (trinodb/charts) delivered with Apchi's delivery package, whose name is also its Helm release.
+# The Trino clusters in this namespace, by Helm release name: the name each Argo CD Application
+# renders the official Trino chart and Apchi's delivery package with, which need not be the
+# Application's own name.
 clusters:
   - trino
 
