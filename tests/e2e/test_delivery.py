@@ -177,6 +177,16 @@ def test_a_restart_drains_one_cluster_at_a_time_and_finishes_a_held_query(
         headers = {"X-Trino-User": "e2e"}
         sql = "SELECT orderkey, comment FROM tpch.sf1.lineitem"
         response = httpx.post(f"{trino_a}/v1/statement", content=sql, headers=headers).json()
+
+        def follow(response: dict[str, Any]) -> dict[str, Any]:
+            next_uri = response["nextUri"].replace(response["nextUri"].split("/v1/")[0], trino_a)
+            found: dict[str, Any] = httpx.get(next_uri, headers=headers, timeout=60).json()
+            return found
+
+        # Trino starts a query when its client first follows it: until then a draining
+        # coordinator has nothing to wait for.
+        while "data" not in response and "nextUri" in response:
+            response = follow(response)
         rows = 0
         observer = Observer(apchi)
         groups = {
@@ -185,7 +195,10 @@ def test_a_restart_drains_one_cluster_at_a_time_and_finishes_a_held_query(
         }
         assert apchi.put("/resource-groups", json=groups).status_code == 200
         assert apply(apchi)["state"] == "success"
-        deliver(kubeconfig)
+        # In the background: the query is read on meanwhile, and the drain waits for it only
+        # as long as the coordinator's grace period.
+        syncing = threading.Thread(target=deliver, args=(kubeconfig,))
+        syncing.start()
 
         # Fetch slowly, keeping the query running, until trino-a's coordinator is draining.
         draining = False
@@ -204,11 +217,11 @@ def test_a_restart_drains_one_cluster_at_a_time_and_finishes_a_held_query(
                     assert query(gateway, "SELECT 1") == [[1]]
                 else:
                     time.sleep(2)
-            next_uri = response["nextUri"].replace(response["nextUri"].split("/v1/")[0], trino_a)
-            response = httpx.get(next_uri, headers=headers, timeout=60).json()
+            response = follow(response)
         assert "error" not in response, response.get("error")
         rows += len(response.get("data", []))
 
+    syncing.join()
     assert draining, "trino-a never restarted"
     assert rows == 6001215
     delivered(apchi)
