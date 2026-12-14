@@ -1,8 +1,8 @@
 #!/bin/bash
 # The end-to-end environment on kind, in the kubeconfig $KUBECONFIG names and nowhere else:
 #
-#   e2e         Forgejo (the configuration repository), Vault (dev mode), the Trino Gateway and
-#               a PostgreSQL a catalog reaches
+#   e2e         Forgejo (the chart's repository, and the configuration repository with the
+#               values), Vault (dev mode), the Trino Gateway and a PostgreSQL a catalog reaches
 #   argocd      Argo CD, with the Vault Plugin's Helm plugin, and an Application per cluster
 #   validation  the CI runner whose jobs validate each pull request on a throwaway Trino
 #   trino       Apchi, and the clusters trino-a and trino-b it configures
@@ -46,8 +46,10 @@ fi
 api="http://apchi:apchi-e2e@localhost:3000/api/v1"
 token=$(forgejo curl -sf -X POST "$api/users/apchi/tokens" -H 'Content-Type: application/json' \
   -d "{\"name\": \"e2e-$(date +%s%N)\", \"scopes\": [\"all\"]}" | jq -r .sha1)
-forgejo curl -sf -X POST "$api/user/repos" -H 'Content-Type: application/json' \
-  -d '{"name": "configuration", "auto_init": true, "default_branch": "main"}' > /dev/null || true
+for repository in charts configuration; do
+  forgejo curl -sf -X POST "$api/user/repos" -H 'Content-Type: application/json' \
+    -d "{\"name\": \"$repository\", \"auto_init\": true, \"default_branch\": \"main\"}" > /dev/null || true
+done
 
 echo "== The validation namespace's runner"
 kubectl -n validation apply -f "$root/delivery/validation.yaml" > /dev/null
@@ -61,24 +63,24 @@ kubectl -n validation rollout status deploy/runner --timeout=300s > /dev/null
 echo "== Argo CD $argocd_version, with the Vault Plugin's Helm plugin"
 kubectl -n argocd apply --server-side --force-conflicts -f \
   "https://raw.githubusercontent.com/argoproj/argo-cd/$argocd_version/manifests/install.yaml" > /dev/null
-# Notice a new commit within seconds, rather than the default three minutes.
-kubectl -n argocd patch configmap argocd-cm --type merge \
-  -p '{"data": {"timeout.reconciliation": "10s"}}' > /dev/null
 kubectl -n argocd create configmap avp-helm --from-file=plugin.yaml="$here/manifests/avp-helm.yaml" \
   --dry-run=client -o yaml | kubectl apply -f - > /dev/null
 kubectl -n argocd patch deployment argocd-repo-server --type strategic \
   --patch-file "$here/manifests/argocd-cmp.yaml" > /dev/null
 kubectl -n argocd rollout status deploy argocd-repo-server --timeout=300s > /dev/null
 
-echo "== The client's folder, as the platform's setup automation writes it"
-# The delivery chart, the official chart beside it, and values sized for kind.
-folder=$(mktemp -d)
-cp -r "$root/delivery/chart/." "$folder"
-mkdir -p "$folder/charts"
-helm pull trino --repo https://trinodb.github.io/charts --version "$chart_version" -d "$folder/charts"
-(cd "$root" && uv run python "$here/seed.py" "$folder") |
-  forgejo curl -sf -X POST "$api/repos/apchi/configuration/contents" \
-    -H 'Content-Type: application/json' --data @- > /dev/null || echo "the folder is already there"
+echo "== The chart, and client A's values, as the platform's setup automation writes them"
+chart=$(mktemp -d)
+seeds=$(mktemp -d)
+cp -r "$root/delivery/chart/." "$chart"
+mkdir -p "$chart/charts"
+helm pull trino --repo https://trinodb.github.io/charts --version "$chart_version" -d "$chart/charts"
+(cd "$root" && uv run python "$here/seed.py" "$chart" "$seeds")
+for repository in charts configuration; do
+  forgejo curl -sf -X POST "$api/repos/apchi/$repository/contents" \
+    -H 'Content-Type: application/json' --data @- < "$seeds/$repository.json" > /dev/null ||
+    echo "$repository is already there"
+done
 
 echo "== Apchi"
 kubectl -n trino create secret generic apchi-git --from-literal=token="$token" \
@@ -91,12 +93,14 @@ helm upgrade --install apchi "$root/charts/apchi" -n trino --wait --timeout 300s
   --set git.repository=apchi/configuration --set git.existingSecret=apchi-git \
   --set vault.url=http://vault.e2e:8200 --set vault.mount=secret --set vault.prefix=apchi \
   --set vault.tokenSecret=apchi-vault \
-  --set 'clusters={trino-a,trino-b}' --set git.folder=trino/client-a > /dev/null
+  --set 'clusters={trino-a,trino-b}' --set git.folder=trino/client-a \
+  --set git.valuesFile=client_values.yaml > /dev/null
 # The rollout picks up a rebuilt image of the same tag.
 kubectl -n trino rollout restart deploy/apchi > /dev/null
 kubectl -n trino rollout status deploy/apchi --timeout=300s > /dev/null
 
 echo "== The clusters' Applications"
+# Synced by hand: Argo CD renders the charts repository, and sees no commit to the values.
 for name in trino-a trino-b; do
   kubectl apply -f - > /dev/null <<EOF
 apiVersion: argoproj.io/v1alpha1
@@ -107,16 +111,23 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: http://forgejo.e2e:3000/apchi/configuration.git
+    repoURL: http://forgejo.e2e:3000/apchi/charts.git
     targetRevision: main
-    path: trino/client-a
+    path: trino/chart
     plugin:
-      name: argocd-vault-plugin-helm
+      name: avp-helm
+      parameters:
+        - {name: release-name, string: $name}
+        - {name: values-repository, string: "http://forgejo.e2e:3000/apchi/configuration.git"}
+        - name: values-files
+          string: >-
+            ../../clients/trino/client-a/config.json
+            ../../clients/trino/resources/kind.yaml
+            ../../clients/trino/client-a/client_values.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: trino
   syncPolicy:
-    automated: {}
     retry:
       limit: 0
 EOF

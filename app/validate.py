@@ -1,11 +1,14 @@
 """`python -m app.validate <folder>...`: each client folder's configuration on a throwaway
-Trino, run by the merge request's pipeline from a checkout of the repository (ADR-0012).
+Trino, run by the merge request's pipeline from a checkout of the repository (ADR-0012). The
+configuration is the client's values files layered as Argo CD layers them, so the probe runs
+what the clusters will.
 
 It prints what is wrong and exits 1, so the pipeline fails and the merge request does not merge.
 The probe runs in the job's own namespace, which must reach the clients' databases.
 """
 
 import asyncio
+import json
 import re
 import sys
 import uuid
@@ -22,6 +25,8 @@ from app.trust import verification
 
 #: Every Vault Plugin placeholder: the secret's full path in Vault, and its version.
 _PLACEHOLDER: Final = re.compile(r"<path:([^#>]+)#value#(\d+)>")
+#: A name in a values file's path: `{folder}`, or a key of the parameters file.
+_NAME: Final = re.compile(r"\{([^{}]+)\}")
 #: Where a pod finds its own namespace.
 _NAMESPACE: Final = Path("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
 
@@ -65,8 +70,36 @@ async def _token(vault: httpx.AsyncClient, settings: ValidationSettings) -> str:
     return str(response.json()["auth"]["client_token"])
 
 
+def _flat(found: object, prefix: str = "") -> dict[str, str]:
+    """Nested keys joined with dots, as Argo CD's Git files generator names them."""
+    if isinstance(found, dict):
+        return {
+            k: v for key, item in found.items() for k, v in _flat(item, f"{prefix}{key}.").items()
+        }
+    return {prefix.removesuffix("."): str(found)}
+
+
+def _layers(folder: str, settings: ValidationSettings) -> list[Path]:
+    names = {"folder": folder}
+    if settings.parameters_file:
+        found = json.loads(Path(folder, settings.parameters_file).read_text())
+        names |= _flat(found)
+
+    def name(match: re.Match[str]) -> str:
+        if match.group(1) not in names:
+            raise LookupError(f"{match.group(1)} is not a key of {settings.parameters_file}")
+        return names[match.group(1)]
+
+    return [Path(_NAME.sub(name, path)) for path in settings.values_files.split()]
+
+
 async def _one(folder: str, settings: ValidationSettings, kubernetes: RealKubernetes) -> bool:
-    doc = values.load(Path(folder, values.PATH).read_text())
+    try:
+        layers = _layers(folder, settings)
+        doc = values.merged(values.load(layer.read_text()) for layer in layers)
+    except (OSError, LookupError, json.JSONDecodeError) as unreadable:
+        print(f"{folder}: {unreadable}")
+        return False
     image = values.image(doc)
     if image is None:
         print(f"{folder}: trino.image.tag (or digest) must be pinned to validate what will run")
