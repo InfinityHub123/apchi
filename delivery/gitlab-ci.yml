@@ -1,6 +1,6 @@
 # Trino's part of the configuration repository's pipeline (ADR-0012): every merge request into
-# main that changes a client folder under trino/ -- Apchi's and an admin's alike -- validates
-# each one on a throwaway Trino. Apchi's Apply opens the merge request and has GitLab merge it
+# main that changes a client's values -- Apchi's and an admin's alike -- validates each client it
+# changes on a throwaway Trino. Apchi's Apply opens the merge request and has GitLab merge it
 # once this passes. The repository holds other products too, so their merge requests never
 # start these jobs; include this file from the root .gitlab-ci.yml:
 #
@@ -9,12 +9,19 @@
 #
 # A reference: the platform owns the real one. Pin Apchi's image, and set the runner tag, Vault
 # and the probe's settings to the platform's.
+variables:
+  # Where Trino's clients are, and the file in each client's folder that Apchi edits.
+  TRINO_ROOT: trino
+  TRINO_VALUES_FILE: values.yaml
+
 .trino:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: [trino/**/*]
+      changes: [$TRINO_ROOT/**/*]
 
-# The client folders whose values the merge request changes. Apchi's image has no git.
+# The client folders the merge request changes: a file in a client's folder changes that client,
+# and any other under TRINO_ROOT, such as a layer every client shares, changes them all. Apchi's
+# image has no git.
 trino-changes:
   extends: .trino
   stage: build
@@ -22,8 +29,12 @@ trino-changes:
   interruptible: true
   script:
     - git fetch --quiet origin "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
-    - git diff --name-only "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA"
-      | { grep '^trino/.*/values.yaml$' || true; } | xargs -r -n1 dirname | sort -u > folders.txt
+    - find "$TRINO_ROOT" -name "$TRINO_VALUES_FILE" -exec dirname {} \; | sort > clients.txt
+    - git diff --name-only "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$CI_COMMIT_SHA" -- "$TRINO_ROOT"
+      | while read -r file; do
+          client=$(while read -r c; do case "$file" in "$c"/*) echo "$c";; esac; done < clients.txt);
+          if [ -n "$client" ]; then echo "$client"; else cat clients.txt; fi;
+        done | sort -u > folders.txt
     - cat folders.txt
   artifacts:
     paths: [folders.txt]
@@ -44,6 +55,8 @@ trino-validate:
     VAULT_ADDR: https://vault.example.com
     # A Vault JWT role that reads the clients' secrets, bound to this project's pipelines.
     APCHI_VALIDATION_VAULT_ROLE: trino-validation
+    # The values files Argo CD renders a client with, if not only its own values.yaml:
+    # APCHI_VALIDATION_VALUES_FILES and APCHI_VALIDATION_PARAMETERS_FILE (delivery/README.md).
     # Requests and limits, which a namespace that requires them on every container needs.
     APCHI_VALIDATION_RESOURCES: '{"requests": {"cpu": "1", "memory": "2Gi"}, "limits": {"memory": "2Gi"}}'
   script:

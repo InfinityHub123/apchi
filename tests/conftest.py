@@ -141,7 +141,7 @@ def settings(forgejo: tuple[str, str], vault_url: str, repository: str) -> Setti
     )
 
 
-def repo_for(settings: Settings, folder: str = "") -> Repo:
+def repo_for(settings: Settings, folder: str = "", values_file: str = "values.yaml") -> Repo:
     assert settings.git_url and settings.git_repository and settings.git_token
     assert settings.vault_url
     return Repo(
@@ -153,6 +153,7 @@ def repo_for(settings: Settings, folder: str = "") -> Repo:
             token=settings.vault_token,
         ),
         folder=folder,
+        values_file=values_file,
     )
 
 

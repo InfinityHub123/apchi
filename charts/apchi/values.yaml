@@ -95,8 +95,9 @@ git:
   mainBranch: main
   # Each change set is a merge request from a branch named <candidatePrefix>-<folder>-<id>.
   candidatePrefix: apchi-candidate
-  # This client's chart folder in the repository, holding the values.yaml Apchi edits.
+  # This client's folder in the repository, and the values file in it that Apchi edits.
   folder: ""
+  valuesFile: values.yaml
 
 # Where secret values are kept: a KV version 2 mount, and the path under it. Apchi signs in
 # through Vault's Kubernetes auth as `role` with its service account, or with a token from

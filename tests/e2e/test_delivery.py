@@ -1,6 +1,6 @@
 """ADR-0012 end to end: Apchi edits, the pull request's pipeline validates and Forgejo merges
-it, Argo CD delivers the client's folder, and a failed sync is reverted. Two clusters behind a
-real Trino Gateway.
+it, Argo CD delivers the chart with the client's values once a person refreshes and syncs, and
+a failed sync is reverted. Two clusters behind a real Trino Gateway.
 
 The scenarios share one environment and run in the order written.
 """
@@ -16,11 +16,13 @@ from tests.e2e.conftest import (
     CLUSTERS,
     apply,
     coordinator_pods,
+    deliver,
     delivered,
     forwarded,
     job_log,
     kubectl,
     query,
+    reverted,
     statuses,
     wait,
 )
@@ -57,7 +59,8 @@ class Observer:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def settled(apchi: httpx.Client) -> None:
+def settled(apchi: httpx.Client, kubeconfig: str) -> None:
+    deliver(kubeconfig)
     delivered(apchi)
 
 
@@ -79,7 +82,7 @@ def test_a_wrong_password_fails_validation_and_main_does_not_change(
 
 
 def test_a_failed_sync_is_reverted_and_the_other_cluster_never_takes_it(
-    apchi: httpx.Client,
+    apchi: httpx.Client, kubeconfig: str
 ) -> None:
     """A resource group that refuses every query starts on the probe, which runs none, and
     fails the cluster's verify. The cluster waiting for the lock must not roll it out."""
@@ -93,7 +96,10 @@ def test_a_failed_sync_is_reverted_and_the_other_cluster_never_takes_it(
 
     assert apply(apchi)["state"] == "success"
     bad, bad_commit = statuses(apchi)["change"], statuses(apchi)["main"]
-    reverted = delivered(apchi)
+    deliver(kubeconfig)
+    reverted(apchi)
+    deliver(kubeconfig)
+    after = delivered(apchi)
     observer.stop()
 
     history = apchi.get("/history", params={"limit": 3}).json()
@@ -111,7 +117,7 @@ def test_a_failed_sync_is_reverted_and_the_other_cluster_never_takes_it(
     assert not any(
         s[other]["change"] == bad and s[other]["phase"] == "syncing" for s in observer.seen
     ), f"{other} rolled out the reverted change"
-    assert before != reverted
+    assert before != after
 
 
 def test_a_catalog_with_a_vault_password_needs_no_restart(
@@ -122,6 +128,7 @@ def test_a_catalog_with_a_vault_password_needs_no_restart(
     assert apchi.put("/permissions/grants", json=[]).status_code == 200
     if apchi.get("/review").json()["changes"]:
         assert apply(apchi)["state"] == "success"
+        deliver(kubeconfig)
         delivered(apchi)
     pods = coordinator_pods(kubeconfig)
     assert apchi.put("/catalogs/warehouse", json=WAREHOUSE).status_code == 200
@@ -130,6 +137,7 @@ def test_a_catalog_with_a_vault_password_needs_no_restart(
     assert apchi.put("/permissions/grants", json=[grant]).status_code == 200
 
     assert apply(apchi)["state"] == "success"
+    deliver(kubeconfig)
     delivered(apchi)
 
     assert coordinator_pods(kubeconfig) == pods
@@ -151,6 +159,7 @@ def test_a_rotated_password_reaches_the_catalog_with_no_restart(
     assert apchi.put("/catalogs/warehouse", json=rotated).status_code == 200
 
     assert apply(apchi)["state"] == "success"
+    deliver(kubeconfig)
     delivered(apchi)
 
     assert coordinator_pods(kubeconfig) == pods
@@ -168,6 +177,16 @@ def test_a_restart_drains_one_cluster_at_a_time_and_finishes_a_held_query(
         headers = {"X-Trino-User": "e2e"}
         sql = "SELECT orderkey, comment FROM tpch.sf1.lineitem"
         response = httpx.post(f"{trino_a}/v1/statement", content=sql, headers=headers).json()
+
+        def follow(response: dict[str, Any]) -> dict[str, Any]:
+            next_uri = response["nextUri"].replace(response["nextUri"].split("/v1/")[0], trino_a)
+            found: dict[str, Any] = httpx.get(next_uri, headers=headers, timeout=60).json()
+            return found
+
+        # Trino starts a query when its client first follows it: until then a draining
+        # coordinator has nothing to wait for.
+        while "data" not in response and "nextUri" in response:
+            response = follow(response)
         rows = 0
         observer = Observer(apchi)
         groups = {
@@ -176,6 +195,10 @@ def test_a_restart_drains_one_cluster_at_a_time_and_finishes_a_held_query(
         }
         assert apchi.put("/resource-groups", json=groups).status_code == 200
         assert apply(apchi)["state"] == "success"
+        # In the background: the query is read on meanwhile, and the drain waits for it only
+        # as long as the coordinator's grace period.
+        syncing = threading.Thread(target=deliver, args=(kubeconfig,))
+        syncing.start()
 
         # Fetch slowly, keeping the query running, until trino-a's coordinator is draining.
         draining = False
@@ -194,11 +217,11 @@ def test_a_restart_drains_one_cluster_at_a_time_and_finishes_a_held_query(
                     assert query(gateway, "SELECT 1") == [[1]]
                 else:
                     time.sleep(2)
-            next_uri = response["nextUri"].replace(response["nextUri"].split("/v1/")[0], trino_a)
-            response = httpx.get(next_uri, headers=headers, timeout=60).json()
+            response = follow(response)
         assert "error" not in response, response.get("error")
         rows += len(response.get("data", []))
 
+    syncing.join()
     assert draining, "trino-a never restarted"
     assert rows == 6001215
     delivered(apchi)
@@ -219,6 +242,9 @@ def test_a_failed_revert_halts_delivery_until_an_admin_clears_it(
     try:
         assert apchi.put("/catalogs/scratch", json={"connector": "memory"}).status_code == 200
         assert apply(apchi)["state"] == "success"
+        deliver(kubeconfig)
+        reverted(apchi)
+        deliver(kubeconfig)
 
         halted = wait("the halt", lambda: statuses(apchi)["halted"])
         assert "failed to sync too" in halted
@@ -230,11 +256,7 @@ def test_a_failed_revert_halts_delivery_until_an_admin_clears_it(
         kubectl(kubeconfig, "-n", "e2e", "rollout", "status", "deploy/trino-gateway")
 
     assert apchi.delete("/admin/halt").status_code == 204
-    # The platform syncs the failed cluster again once its cause is fixed.
-    main, change = statuses(apchi)["main"], statuses(apchi)["change"]
-    for cluster in CLUSTERS:
-        kubectl(
-            kubeconfig, "-n", "argocd", "patch", "application", cluster, "--type", "merge",
-            "-p", f'{{"operation": {{"sync": {{"revision": "{main}"}}}}}}',
-        )  # fmt: skip
+    # Someone syncs the failed cluster again once its cause is fixed.
+    change = statuses(apchi)["change"]
+    deliver(kubeconfig)
     assert delivered(apchi) == change

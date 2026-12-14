@@ -30,10 +30,13 @@ namespace, and nothing else: it needs no route to Argo CD.
 
 ## 2. The configuration repository
 
-Each client's folder is a Helm chart, which the platform's setup automation creates from
-`delivery/chart`: the official chart in `charts/`, the delivery templates, and `values.yaml`.
-Apchi edits only its keys in `values.yaml`, keeping every other byte as written -- the
-automation's settings, an admin's hand edits, comments (`app/values.py`, `delivery/README.md`).
+The platform's setup automation creates the chart from `delivery/chart`: the official chart in
+`charts/` and the delivery templates. Each client's values are either the chart folder's own
+`values.yaml`, a copy of the chart per client, or the last of several layers in a folder of a
+repository of their own, one chart serving every client. Settings name the folder and the file;
+nothing in Apchi names a repository or a layout. Apchi edits only its keys in that one file,
+keeping every other byte as written -- the automation's settings, an admin's hand edits,
+comments (`app/values.py`, `delivery/README.md`).
 
 Inside Apchi the configuration is Trino's own files, which `app/values.py` maps to and from those
 keys:
@@ -105,7 +108,8 @@ merge request changes, a job runs `python -m app.validate <folder>` from Apchi's
 runner in a validation namespace of its own. The job logs in to Vault with its ID token, so CI
 holds no credentials for any client's namespace.
 
-**Validation** reads the folder's `values.yaml`, resolves every Vault placeholder, and runs a
+**Validation** layers the folder's values files as the Applications do (a setting lists them),
+resolves every Vault placeholder, and runs a
 coordinator in the job's namespace with the image the values name -- `trino.image`, whose tag
 or digest must be pinned, or the chart would run a version the values do not say. Every file
 is mounted where delivery puts it, with the properties that make Trino read it. A file Trino
@@ -126,14 +130,20 @@ Apply closes it and opens a new one, which runs the pipeline again -- on the sam
 database was briefly down, or on the fix. `GET /apply` reports the pipeline and links to it.
 
 The repository holds other products too. Trino's pipeline runs only for merge requests that
-change `trino/` (`rules: changes`), and validates only its client folders.
+change Trino's folder (`rules: changes`), and validates only the clients they change: a layer
+every client shares changes them all.
 
 ## 5. Delivery
 
-Each cluster's Application renders the client's folder with the Vault Plugin's Helm plugin --
-`helm template <cluster> . | argocd-vault-plugin generate -` -- which the platform already runs:
-the official chart with the values, and beside it the delivery templates' Secrets and hook
-Jobs. `delivery/README.md` is the contract.
+Each cluster's Application renders the chart with the client's values through the Vault
+Plugin's Helm plugin -- `helm template <cluster> . <values files> | argocd-vault-plugin generate -`
+-- which the platform already runs: the official chart, and beside it the delivery templates'
+Secrets and hook Jobs. `delivery/README.md` is the contract.
+
+Argo CD syncs when it sees a commit in the repository it renders. Where the values are in a
+repository of their own, it sees none: after a merge, a person refreshes the client's
+Applications and syncs them, and a revert waits for the same. Until then `GET /delivery` shows
+each cluster on the change before.
 
 A sync, per cluster:
 

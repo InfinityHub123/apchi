@@ -113,6 +113,13 @@ class ValidationSettings(BaseSettings):
     restricted_pod_security: bool = False
     #: Whether a catalog the probe cannot connect to fails the validation rather than warn.
     unreachable_catalogs_fail: bool = False
+    #: The values files a client's clusters are rendered with, in Helm's order and from the
+    #: root of the checkout, as the platform's Argo CD Applications list them. Space separated;
+    #: `{folder}` is the client's folder, and `{<key>}` a key of its parameters file.
+    values_files: str = "{folder}/values.yaml"
+    #: A JSON file in each client's folder whose keys the values files name, as Argo CD's Git
+    #: files generator reads it: nested keys joined with dots.
+    parameters_file: str | None = None
 
 
 class Settings(BaseSettings):
@@ -189,8 +196,9 @@ class Settings(BaseSettings):
     #: The branch that runs, and how the branches of the Candidate's merge requests start.
     git_main_branch: str = "main"
     git_candidate_prefix: str = "apchi-candidate"
-    #: This client's chart folder in the repository: where its `values.yaml` is.
+    #: This client's folder in the repository, and the values file in it that Apchi edits.
     git_folder: str = ""
+    git_values_file: str = "values.yaml"
 
     #: Where secret values are kept: a KV version 2 mount, and the path under it. Apchi signs
     #: in with `vault_token`, or else with its service account through Vault's Kubernetes
