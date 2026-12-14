@@ -49,7 +49,7 @@ jobs:
         run: uv run pytest tests/tier1 -q --timeout=300 --timeout-method=signal
 
   # ADR-0012 end to end on kind: Forgejo, Vault, Argo CD with the Vault Plugin's Helm
-  # plugin, the Trino Gateway and two clusters. See tests/e2e/setup.sh.
+  # plugin, the Trino Gateway and two clusters, brought up by scripts/quickstart.sh.
   e2e:
     name: End to end on kind
     if: startsWith(github.base_ref, 'gitops')
@@ -64,10 +64,11 @@ jobs:
       - uses: helm/kind-action@v1
         with:
           install_only: true
-      - name: The environment
+      - name: The environment, as the quickstart brings it up
         env:
-          KUBECONFIG: ${{ runner.temp }}/kubeconfig
-        run: tests/e2e/setup.sh
+          QUICKSTART_KUBECONFIG: ${{ runner.temp }}/kubeconfig
+          E2E_STATE: ${{ runner.temp }}/e2e.env
+        run: scripts/quickstart.sh
       - name: The scenarios
         env:
           E2E_STATE: ${{ runner.temp }}/e2e.env
