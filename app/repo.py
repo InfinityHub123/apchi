@@ -1,6 +1,6 @@
 """The configuration in Git, its secrets in Vault (ADR-0012).
 
-The configuration is a client's chart folder, and in it the one `values.yaml` Apchi edits
+The configuration is a client's folder, and in it the one values file Apchi edits
 (`app.values`). `main` is what runs. The Candidate is a branch of its own: every edit is a
 commit on it, named after the person who made it. With no branch, the Candidate is `main`
 itself, and the next edit starts one. Apply opens its merge request, whose pipeline validates
@@ -85,6 +85,7 @@ class Repo:
         main: str = "main",
         prefix: str = "apchi-candidate",
         folder: str = "",
+        values_file: str = "values.yaml",
     ) -> None:
         self.git = git
         self.vault = vault
@@ -93,8 +94,8 @@ class Repo:
         self.folder = folder
         #: How this client's branches start; another client's never match it.
         self.prefix = "-".join(filter(None, [prefix, folder.replace("/", "-")]))
-        #: This client's chart folder in the repository.
-        self.path = f"{folder}/{values.PATH}".lstrip("/")
+        #: This client's values file in the repository.
+        self.path = f"{folder}/{values_file}".lstrip("/")
         #: The values file's blob at each commit; a commit never changes, so neither does it.
         self._blobs: dict[str, str | None] = {}
 

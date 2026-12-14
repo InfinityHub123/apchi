@@ -1,8 +1,10 @@
 # Getting started
 
 The quickest way to see Apchi is the environment its end-to-end tests run in: a kind cluster
-with Forgejo, Vault, Argo CD with the delivery package, a Trino Gateway, two Trino clusters
-and Apchi. It takes about ten minutes and nothing outside its own kubeconfig.
+with Forgejo, Vault, Argo CD with the Vault Plugin's Helm plugin, a Trino Gateway, two Trino
+clusters and Apchi. Forgejo holds two repositories: `charts`, the delivery chart beside the
+official one, and `configuration`, each client's values. It takes about ten minutes and
+nothing outside its own kubeconfig.
 
 ## What you need
 
@@ -16,8 +18,22 @@ export KUBECONFIG=$PWD/.e2e/kubeconfig     # a file of its own: your contexts ar
 mkdir -p .e2e && tests/e2e/setup.sh
 ```
 
-When it finishes, both clusters have synced the configuration repository's first commit.
-Reach Apchi:
+When it finishes, both Applications exist but nothing is synced. Argo CD renders `charts`
+and reads the values from `configuration` as it renders, so it never sees a commit to the
+values: after a merge, refresh each Application and sync it. This is how to do it here:
+
+```sh
+sync() {
+  for app in trino-a trino-b; do
+    kubectl -n argocd annotate application $app argocd.argoproj.io/refresh=hard --overwrite
+    sleep 5
+    kubectl -n argocd patch application $app --type merge -p '{"operation": {"sync": {}}}'
+  done
+}
+sync
+```
+
+The second cluster waits for the first one's lock. Reach Apchi:
 
 ```sh
 kubectl -n trino port-forward svc/apchi 8000:8000 &
@@ -43,8 +59,10 @@ curl -s -X PUT $api/catalogs/warehouse -H 'Content-Type: application/json' -d '{
 curl -s $api/review | jq
 ```
 
-The edit is a commit on the Candidate's branch in Forgejo, changing the client's `trino/client-a/values.yaml`
-under `apchi.catalogs`. The password is in Vault: the values hold
+The edit is a commit on the Candidate's branch in Forgejo, changing the client's
+`trino/client-a/client_values.yaml` under `apchi.catalogs`. That file is the last of the
+client's values layers, after its `config.json` and the `trino/resources/kind.yaml` size
+profile it names. The password is in Vault: the values hold
 `<path:secret/data/apchi/catalogs/warehouse/connection-password#value#1>`.
 
 ## Apply it
@@ -58,10 +76,11 @@ Apply opens the merge request, which starts its pipeline.
 
 The pull request's pipeline -- a Forgejo Actions runner in the `validation` namespace -- starts
 a throwaway coordinator there with the client's configuration, creates the catalog on it and
-connects to the database. Change the password to a wrong one and apply again to see it refused:
-the pipeline fails, its job log says why, and `main` is unchanged.
+connects to the database, with the client's values files layered as the Applications layer
+them. Change the password to a wrong one and apply again to see it refused: the pipeline fails,
+its job log says why, and `main` is unchanged.
 
-Once it passes, Forgejo merges, and each cluster syncs in turn:
+Once it passes, Forgejo merges. Run `sync`, and each cluster syncs in turn:
 
 ```sh
 curl -s $api/delivery | jq '.clusters[] | {cluster, phase, step, summary}'
@@ -76,6 +95,7 @@ curl -s -X PUT $api/resource-groups -H 'Content-Type: application/json' -d '{
   "rootGroups": [{"name": "all", "hardConcurrencyLimit": 10, "maxQueued": 100}],
   "selectors": [{"group": "all"}]}'
 curl -s -X POST $api/apply
+sync    # once it merged
 ```
 
 Trino reads the resource groups only at startup, so each cluster restarts, one at a time. Each
@@ -92,11 +112,13 @@ curl -s -X PUT $api/resource-groups -H 'Content-Type: application/json' -d '{
   "selectors": [{"group": "none"}]
 }'
 curl -s -X POST $api/apply
+sync    # once it merged
 curl -s $api/history | jq '.[0:2]'
 ```
 
-The first cluster to take it fails, and Apchi reverts the commit. The other cluster, waiting for
-the lock, sees the commit was abandoned and never applies it. `GET /delivery` shows why it failed,
+The first cluster to take it fails, and Apchi reverts the commit; `sync` again delivers the
+revert. The other cluster, waiting for the lock, sees the commit was abandoned and never
+applies it. `GET /delivery` shows why it failed,
 with the failing pods' last log lines.
 
 ## Clean up

@@ -12,10 +12,18 @@ jobs:
           VAULT_ADDR: http://vault.e2e:8200
           VAULT_TOKEN: e2e
           APCHI_VALIDATION_UNREACHABLE_CATALOGS_FAIL: "true"
+          # The layers the Applications render a client with.
+          APCHI_VALIDATION_PARAMETERS_FILE: config.json
+          APCHI_VALIDATION_VALUES_FILES: >-
+            {folder}/config.json trino/resources/{flavor}.yaml {folder}/client_values.yaml
         run: |
           git clone --quiet "http://e2e:${{ github.token }}@forgejo.e2e:3000/${{ github.repository }}.git" repository
           cd repository
           git checkout --quiet "${{ github.event.pull_request.head.sha }}"
-          folders=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD \
-            | { grep '^trino/.*/values.yaml$' || true; } | xargs -r -n1 dirname | sort -u)
+          find trino -name client_values.yaml -exec dirname {} \; | sort > ../clients.txt
+          folders=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD -- trino \
+            | while read -r file; do
+                client=$(while read -r c; do case "$file" in "$c"/*) echo "$c";; esac; done < ../clients.txt)
+                if [ -n "$client" ]; then echo "$client"; else cat ../clients.txt; fi
+              done | sort -u)
           if [ -n "$folders" ]; then python -m app.validate $folders; fi

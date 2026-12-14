@@ -42,7 +42,8 @@ One Trino cluster: a coordinator and its workers. One Apchi manages one or more 
 and they all run the same configuration.
 
 **Configuration Repository**:
-The Git repository holding each client's folder: the official Trino chart and its values file.
+The Git repository holding each client's folder and the values file Apchi edits in it, beside
+the official Trino chart or apart from it.
 Apchi writes its part of the values; admins may edit the rest by hand. Its main branch is what
 the clusters run.
 

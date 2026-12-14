@@ -22,13 +22,14 @@ the `apchi-delivery` ServiceAccount and Role the delivery package's Jobs run as.
 - **`vault.url`**: a KV version 2 mount (`vault.mount`), and the path under it
   (`vault.prefix`). Apchi signs in through Vault's Kubernetes auth as `vault.role`, or with the
   token in `vault.tokenSecret`. The Vault Plugin needs to read what Apchi writes there.
-- **`clusters`**: each cluster's Application name, which is also its Helm release.
+- **`clusters`**: each cluster's Helm release, as its Application renders it.
 
 ## Values
 
 | Value | Default | What it is |
 |---|---|---|
-| `git.folder` | `""` | This client's chart folder in the repository, holding the `values.yaml` Apchi edits |
+| `git.folder` | `""` | This client's folder in the repository |
+| `git.valuesFile` | `values.yaml` | The values file in `git.folder` that Apchi edits |
 | `git.mainBranch` | `main` | What the clusters run |
 | `git.candidatePrefix` | `apchi-candidate` | How a change set's branch starts, followed by `git.folder` |
 | `trinoUser` | `apchi` | The Trino user delivery's Jobs run as; the delivery package's `trinoUser` |

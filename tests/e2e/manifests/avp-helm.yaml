@@ -1,17 +1,29 @@
-# The Argo CD Vault Plugin's own Helm plugin, as its documentation gives it: the platform's,
-# installed once, not Apchi's.
+# The platform's Vault Plugin Helm plugin, as one that keeps the values apart from the chart
+# runs it: the Application names the release and the values files, and the plugin reads the
+# values repository's main beside the chart -- a platform may read it as a submodule. So Argo CD
+# sees no commit there: a person refreshes the Application and syncs it.
 apiVersion: argoproj.io/v1alpha1
 kind: ConfigManagementPlugin
 metadata:
-  name: argocd-vault-plugin-helm
+  name: avp-helm
 spec:
   allowConcurrency: true
-  discover:
-    find:
-      command: [sh, -c, "find . -name 'Chart.yaml' && find . -name 'values.yaml'"]
+  init:
+    command:
+      - sh
+      - -c
+      - rm -rf ../../clients && git clone --quiet --depth 1 "$PARAM_VALUES_REPOSITORY" ../../clients
   generate:
     command:
       - sh
       - -c
-      - helm template $ARGOCD_APP_NAME -n $ARGOCD_APP_NAMESPACE ${ARGOCD_ENV_HELM_ARGS} . --include-crds | argocd-vault-plugin generate -
+      - >-
+        helm template "$PARAM_RELEASE_NAME" . -n "$ARGOCD_APP_NAMESPACE"
+        $(for file in $PARAM_VALUES_FILES; do printf -- '-f %s ' "$file"; done)
+        | argocd-vault-plugin generate -
+  parameters:
+    static:
+      - {name: release-name}
+      - {name: values-repository}
+      - {name: values-files}
   lockRepo: false
