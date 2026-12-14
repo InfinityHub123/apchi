@@ -28,9 +28,11 @@ for namespace in e2e argocd validation trino; do
 done
 
 echo "== Apchi's image, and the runner built on it"
-docker build -q -t apchi:e2e "$root" > /dev/null
-docker build -q -t apchi-runner:e2e "$here/runner" > /dev/null
-"$kind" load docker-image apchi:e2e apchi-runner:e2e --name "$cluster" > /dev/null
+# Named under localhost/: Podman names a local build so whatever it is asked, and a pod's image
+# has to be the name the node holds it under.
+docker build -q -t localhost/apchi:e2e "$root" > /dev/null
+docker build -q -t localhost/apchi-runner:e2e "$here/runner" > /dev/null
+"$kind" load docker-image localhost/apchi:e2e localhost/apchi-runner:e2e --name "$cluster" > /dev/null
 
 echo "== Forgejo, Vault, the Gateway, the warehouse"
 for manifest in forgejo vault gateway warehouse; do
@@ -88,7 +90,7 @@ kubectl -n trino create secret generic apchi-git --from-literal=token="$token" \
 kubectl -n trino create secret generic apchi-vault --from-literal=token=e2e \
   --dry-run=client -o yaml | kubectl apply -f - > /dev/null
 helm upgrade --install apchi "$root/charts/apchi" -n trino --wait --timeout 300s \
-  --set image.repository=apchi --set image.tag=e2e --set image.pullPolicy=Never \
+  --set image.repository=localhost/apchi --set image.tag=e2e --set image.pullPolicy=Never \
   --set git.provider=forgejo --set git.url=http://forgejo.e2e:3000 \
   --set git.repository=apchi/configuration --set git.existingSecret=apchi-git \
   --set vault.url=http://vault.e2e:8200 --set vault.mount=secret --set vault.prefix=apchi \
